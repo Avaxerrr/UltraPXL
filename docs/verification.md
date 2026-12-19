@@ -39,6 +39,7 @@ The default benchmark keeps the original CSV columns first. All time columns end
 
 | Additional field | Interpretation |
 | --- | --- |
+| `codec` | Added in 0.1.6. The original successful decoder (`jpeg`, `png`, `webp` or `wic`) follows the image through preloading and history. |
 | `source` | `ready` for a decoded neighbor, `in_flight` for a promoted prediction, `history` for a retained previous frame, `demand` for a fresh decode including stale cache fallback. |
 | `lookup_us`, `revision_us` | Selection lookup inside the scheduler and the worker's validation of the selected file's metadata. |
 | `decode_us` | Original file decode including reading, conversion, orientation and output allocation. Can overlap earlier frames. Never add it to navigation wait. |
@@ -66,6 +67,36 @@ For comparisons, use [Compare-UltraPXL.ps1](../tools/Compare-UltraPXL.ps1) with 
 ```
 
 To reproduce the historical 0.1.1 comparison build, extract commit `62c85fd` into another directory. Copy the 0.1.2 desktop `src/benchmark.rs` and `src/main.rs` into that copy and add `Win32_System_ProcessStatus` and `Win32_System_Threading` to its `windows-sys` features. Run `cargo build --release --locked` in the copy. The original 0.1.1 executable has no benchmark command.
+
+### Desktop results for 0.1.6
+
+Compared release builds 0.1.5 (`34f72eb`) and 0.1.6 on the Ryzen 7 7700 / RTX 4070 desktop. The local mixed folder contained 222 JPEGs for this run. Both builds used the same files, synchronized flip presentation and alternating run order. Each row pools transitions after the first file of each trial. Timing is request through Fit submission, in milliseconds, with nearest-rank p95. Private memory is the median of samples taken after drawing. The figures exclude monitor scanout and dedicated GPU memory.
+
+| Route and dwell | Steps per build | 0.1.5 median / p95 | 0.1.6 median / p95 | Private MiB, 0.1.5 → 0.1.6 |
+| --- | ---: | ---: | ---: | ---: |
+| Mixed JPEGs, 2 passes at 100 ms | 442 | 4.81 / 29.47 | 4.34 / 27.76 | 310.10 → 316.28 |
+| 60 progressive 4K JPEGs, 2 passes at 65 ms | 118 | 3.67 / 36.62 | 3.17 / 6.78 | 164.30 → 169.30 |
+| 065–071, 3 roundtrips at 65 ms | 36 | 3.82 / 133.70 | 2.86 / 107.75 | 257.17 → 258.36 |
+| 10 large and neighboring JPEGs, 2 roundtrips at 100 ms | 36 | 61.66 / 170.10 | 54.76 / 148.66 | 364.21 → 359.04 |
+| 14 photographic PNGs, 2 roundtrips at 65 ms | 52 | 2.09 / 83.65 | 1.89 / 63.73 | 127.48 → 123.78 |
+| Eight mixed-format files, 2 roundtrips at 65 ms | 28 | 2.86 / 11.11 | 3.05 / 10.12 | 133.84 → 133.57 |
+| 065–071, 3 Fit-only roundtrips at 0 ms | 36 | 6.44 / 190.53 | 6.22 / 169.27 | 249.68 → 235.25 |
+| Eight mixed formats, 3 Fit-only roundtrips at 0 ms | 42 | 5.61 / 100.56 | 5.64 / 102.20 | 132.67 → 132.47 |
+
+All 790 transitions per build agreed on order and dimensions. The native held-key script completed three rounds per speed (144 steps). At 65 ms, the progressive 4K run had 116 of 118 photos already decoded on selection, up from 75. Across all 120 frames including initial opens, median original decode time fell from 127.26 to 86.89 ms. For the 068 → 069 transition on the short 65 ms route, forward submissions took 74–78 ms before and 45–47 ms after. At 100 ms in the mixed set both builds already had the image ready. The two submissions for 069 were 34.85 and 30.89 ms before, 59.64 and 25.97 ms after. Faster decoding cannot remove a graphics upload or driver wait.
+
+**Costs.** Mixed peak total working set rose from 679.96 to 701.20 MiB and worst submission from 208.47 to 224.71 ms. The worst photographic PNG step rose from 116.48 to 133.15 ms. The short JPEG route peaked at 381.72 → 402.75 MiB. The JPEG path holds a bounded compressed copy during decoding. With 068 open and 069 predicted, private memory at 30 seconds was 24.36 → 24.29 MiB, with zero speculative bytes after five seconds. The executable grew from 1,106,432 to 1,697,792 bytes. These are local observations. No laptop, real display latency or long-running GPU memory measurements were made.
+
+**Choice of codecs.** The independent comparison found pixel differences on all 16 color JPEGs tried with jpeg-decoder 0.3.2. The selected zune-jpeg path matched the reference on all 218 eligible mixed-folder JPEGs. The other four were grayscale and used WIC. A streaming JPEG reader was slower than bounded contiguous input on 069. Splitting ordinary WIC reads into 2 or 8 MiB bands also increased aggregate decode times in local trials. The Rust PNG path improved the photographic samples, but two highly compressible RGBA images decoded about 2.7 times faster in WIC. This led to [selective dispatch](architecture.md#decoding-engine). Each choice is subject to reevaluation when the codecs change.
+
+**Verification.** The opt-in reference test checked 493 files across six folders (222 mixed JPEGs, 14 photo PNGs, 32 other PNGs, eight mixed formats, seven EXIF variants and 210 generated JPEGs). All dimensions and BGRA bytes matched WIC. Of those checks, 420 exercised the Rust JPEG path, 27 the Rust PNG path and 46 the fallback. Eight generated WebPs were compared separately against 0.1.5. A cancellation experiment signaled 50 ms after admission, ten trials each on 069 and a 36 MP PNG. Worker return took 5.2–6.2 ms for JPEG and 3.0–4.8 ms for PNG. The next full decode on the same worker reproduced the original pixels.
+
+To repeat the pixel check, point the test at a folder of valid local files supported by WIC. It checks one directory, skips WebP and holds two full frames per comparison. WebP has its own channel and orientation tests.
+
+```powershell
+$env:ULTRAPXL_PARITY_DIR = 'C:\Pictures\Test Photos'
+cargo test --release --locked -p ultrapxl-image --lib corpus_pixels_match_wic -- --ignored --nocapture
+```
 
 ### Desktop results for 0.1.5
 

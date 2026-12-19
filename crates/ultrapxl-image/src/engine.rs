@@ -1,0 +1,145 @@
+//! One worker-local engine. Native and Rust codecs share a single output
+//! reservation, including when the native decoder takes over after a failure.
+use super::{Image, jpeg, orientation, png, webp, wic};
+use std::{
+    fs::File,
+    io::{BufRead, BufReader, Seek},
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+#[derive(Clone, Default)]
+pub struct Cancellation(Arc<AtomicBool>);
+
+impl Cancellation {
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+    pub fn current(&self) -> bool {
+        !self.0.load(Ordering::Relaxed)
+    }
+}
+
+pub(super) struct Request<'a, A> {
+    pub cancel: &'a Cancellation,
+    admit: Option<A>,
+    reserved: Option<(u32, u32)>,
+}
+
+impl<A: FnOnce(usize) -> bool> Request<'_, A> {
+    pub fn check(&self) -> Result<(), String> {
+        if self.cancel.current() {
+            Ok(())
+        } else {
+            Err("Decode superseded.".into())
+        }
+    }
+
+    pub fn reserve(&mut self, w: u32, h: u32) -> Result<(), String> {
+        self.check()?;
+        let len = Image::byte_len(w, h)?;
+        if let Some(admit) = self.admit.take() {
+            if !admit(len) {
+                return Err("Image exceeds the requested decode budget.".into());
+            }
+            self.reserved = Some((w, h));
+        }
+        if self.reserved != Some((w, h)) {
+            return Err("The image dimensions changed during decoding.".into());
+        }
+        self.check()
+    }
+
+    pub fn allocate(&mut self, w: u32, h: u32) -> Result<Image, String> {
+        self.reserve(w, h)?;
+        Image::blank(w, h)
+    }
+}
+
+#[derive(Default)]
+pub struct Decoder {
+    wic: Option<wic::Context>,
+    backend: &'static str,
+}
+
+impl Decoder {
+    /// Codec that produced the most recent result, empty on failure.
+    pub fn last_backend(&self) -> &'static str {
+        self.backend
+    }
+
+    pub fn decode_bounded(&mut self, path: &Path, limit: usize) -> Result<Image, String> {
+        self.decode_if(path, |bytes| bytes <= limit)
+    }
+
+    pub fn decode_if(
+        &mut self,
+        path: &Path,
+        admit: impl FnOnce(usize) -> bool,
+    ) -> Result<Image, String> {
+        self.decode_while(path, admit, &Cancellation::default())
+    }
+
+    /// Poll for cancellation at codec boundaries and inside supported codecs.
+    /// No stale or partially filled output is returned to the viewer.
+    pub fn decode_while(
+        &mut self,
+        path: &Path,
+        admit: impl FnOnce(usize) -> bool,
+        cancel: &Cancellation,
+    ) -> Result<Image, String> {
+        self.backend = "";
+        let mut request = Request {
+            cancel,
+            admit: Some(admit),
+            reserved: None,
+        };
+        request.check()?;
+        let file = File::open(path).map_err(|e| format!("Could not open this file. {e}"))?;
+        let mut reader = BufReader::with_capacity(64 * 1024, file);
+        let head = reader.fill_buf().map_err(|e| e.to_string())?;
+        let (image, backend) = if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP") {
+            let (image, tag) = webp::decode(reader, &mut request)?;
+            (orientation::apply(image, tag)?, "webp")
+        } else {
+            let is_jpeg = head.starts_with(b"\xff\xd8");
+            let is_png = head.starts_with(b"\x89PNG\r\n\x1a\n");
+            let tag = orientation::read(&mut reader).unwrap_or(1);
+            request.check()?;
+            // For quarter-turn EXIF orientations WIC writes transposed bands
+            // directly to the destination without a second full-size frame.
+            let candidate = if (is_jpeg || is_png) && !matches!(tag, 5..=8) {
+                reader.rewind().map_err(|e| e.to_string())?;
+                if is_jpeg {
+                    jpeg::decode(&mut reader, &mut request)?.map(|img| (img, "jpeg"))
+                } else {
+                    png::decode(&mut reader, &mut request)?.map(|img| (img, "png"))
+                }
+            } else {
+                None
+            };
+            if let Some((image, name)) = candidate {
+                request.check()?;
+                (orientation::apply(image, tag)?, name)
+            } else {
+                request.check()?;
+                let mut file = reader.into_inner();
+                file.rewind().map_err(|e| e.to_string())?;
+                let context = match &self.wic {
+                    Some(context) => context,
+                    None => self.wic.insert(wic::Context::new()?),
+                };
+                (context.decode(&file, tag, &mut request)?, "wic")
+            }
+        };
+        request.check()?;
+        self.backend = backend;
+        Ok(image)
+    }
+}
+
+#[cfg(test)]
+mod tests;

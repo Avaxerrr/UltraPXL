@@ -2,7 +2,7 @@
 
 **A native photo viewer for Windows, written in Rust.** Open a file from Explorer, move through a folder with the arrow keys, and zoom into detail without losing your place.
 
-**Status — 0.1.5 preview for Windows x64.** A working still-image viewer. The design documents describe the longer-term plan, including features outside this preview. The project is intended for open source. A license has yet to be selected.
+**Status — 0.1.6 preview for Windows x64.** A working still-image viewer. The design documents describe the longer-term plan, including features outside this preview. The project is intended for open source. A license has yet to be selected.
 
 ## Try it
 
@@ -28,6 +28,8 @@ Window position, theme, wheel action and held-key speed are saved in `%LOCALAPPD
 ## Photo quality and browsing
 
 **Open quickly, use resources efficiently, and respect the image.** UltraPXL decodes the selected photo at full resolution by default. Fit scales it for display, so you can jump straight to 100% and pan across fine detail without waiting for another decode. Under memory pressure, the viewer cuts back on loading neighboring photos first.
+
+The [decoding engine](docs/architecture.md#decoding-engine) chooses a codec from the file contents. It can stop an obsolete JPEG or PNG decode when you change direction or open a different photo. Windows Imaging Component handles formats and variants outside the optimized paths.
 
 Press **Ctrl+1** to inspect actual pixels. Each decoded pixel maps to one physical screen pixel using nearest-neighbor sampling and pixel-aligned placement. Fit and other resized views use linear interpolation, with multisample smoothing for large reductions where supported. UltraPXL applies EXIF orientation and converts images to premultiplied 8-bit BGRA for display. It adds no sharpening, contrast boost, or creative filters. Viewing never rewrites the file.
 
@@ -87,4 +89,4 @@ Start-Process -Wait -FilePath .\UltraPXL.exe -ArgumentList '--benchmark "C:\Pict
 Start-Process -Wait -FilePath .\UltraPXL.exe -ArgumentList '--benchmark "C:\Pictures\Test Photos" "run-02.csv" 65 roundtrip'
 ```
 
-The CSV includes the rendering backend, per-stage draw times, the source of each frame and the current speculative pixel count. Use `--fit-only` at the end of the command to skip the extra 100% draw. See [how to read the results](docs/verification.md#benchmark-mode) and the [image fidelity requirements](docs/product.md#image-fidelity-and-efficiency).
+The CSV includes the codec used for each file, the rendering backend, per-stage draw times, the source of each frame and the current speculative pixel count. Use `--fit-only` at the end of the command to skip the extra 100% draw. See [how to read the results](docs/verification.md#benchmark-mode) and the [image fidelity requirements](docs/product.md#image-fidelity-and-efficiency).

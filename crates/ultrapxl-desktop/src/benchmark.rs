@@ -182,7 +182,7 @@ fn sample(out: &mut impl Write, phase: &str, v: &Viewer, frame: &Frame) -> Resul
     if let Some(setup) = frame.startup_target_us {
         write!(out, "{setup}")?;
     }
-    writeln!(out, ",{},{}", p.backend, p.present_us)?;
+    writeln!(out, ",{},{},{}", p.backend, p.present_us, load.codec)?;
     out.flush()?;
     Ok(())
 }
@@ -233,7 +233,7 @@ fn measure(input: PathBuf, output: PathBuf, options: Options, entered: Instant) 
         concat!(
             "version,phase,position,width,height,wait_us,fit_draw_us,actual_draw_us,private_ws_bytes,private_commit_bytes,peak_total_ws_bytes,",
             "fit_target_us,fit_upload,fit_upload_us,fit_record_us,fit_end_draw_us,first_fit_us,presentation,",
-            "source,lookup_us,revision_us,decode_us,reserved_bytes,cached_bytes,startup_target_us,backend,fit_present_us"
+            "source,lookup_us,revision_us,decode_us,reserved_bytes,cached_bytes,startup_target_us,backend,fit_present_us,codec"
         )
     )?;
     let mut start = Instant::now();
@@ -449,6 +449,7 @@ mod tests {
                 let value = |key: &str| cells[header.iter().position(|name| *name == key).unwrap()];
                 let us = |key| value(key).parse::<u128>().unwrap();
                 assert_eq!(value("presentation"), mode);
+                assert!(matches!(value("codec"), "wic" | "jpeg" | "png" | "webp"));
                 assert!(matches!(value("backend"), "flip" | "hwnd"));
                 if mode == "immediate" {
                     assert_eq!(value("backend"), "hwnd");

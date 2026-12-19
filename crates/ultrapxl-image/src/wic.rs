@@ -1,6 +1,6 @@
 //! Windows Imaging Component adapter. Its COM objects stay on the calling thread.
 
-use super::{Image, orientation};
+use super::{Image, engine::Request, orientation};
 use std::{fs::File, marker::PhantomData, os::windows::io::AsRawHandle, ptr, rc::Rc};
 use windows::Win32::{
     Foundation::RPC_E_CHANGED_MODE,
@@ -82,7 +82,7 @@ impl Context {
         &self,
         file: &File,
         tag: u16,
-        admit: impl FnOnce(usize) -> bool,
+        request: &mut Request<'_, impl FnOnce(usize) -> bool>,
     ) -> Result<Image, String> {
         // SAFETY: The underlying read handle outlives the decoder and all frames.
         // No concurrent reads occur on this handle. Null arguments select the
@@ -99,12 +99,13 @@ impl Context {
                 .map_err(|_| "This image is unsupported or damaged.")?;
             let frame = frame(&decoder).map_err(|_| "Could not read the image frame.")?;
             let (width, height) = size(&frame)?;
-            let mut image = Image::admitted(width, height, admit)?;
+            let mut image = request.allocate(width, height)?;
             let source = WICConvertBitmapSource(&GUID_WICPixelFormat32bppPBGRA, &frame)
                 .map_err(|_| "Unsupported pixel format.")?;
             if matches!(tag, 5..=8) {
                 std::mem::swap(&mut image.width, &mut image.height);
                 orientation::read_transposed(&mut image, tag, |y, rows, pixels| {
+                    request.check()?;
                     let rect = WICRect {
                         X: 0,
                         Y: y as i32,
@@ -120,6 +121,7 @@ impl Context {
             source
                 .CopyPixels(ptr::null(), width * 4, &mut image.pixels)
                 .map_err(|_| "The image data could not be decoded.")?;
+            request.check()?;
             orientation::apply(image, tag)
         }
     }

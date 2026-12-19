@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 use ultrapxl_core::CachePolicy;
-use ultrapxl_image::Decoder;
+use ultrapxl_image::{Cancellation, Decoder};
 
 const BURST: Duration = Duration::from_secs(1);
 const IDLE: Duration = Duration::from_secs(4);
@@ -24,11 +24,13 @@ pub struct LoadProfile {
     pub lookup_us: u128,
     pub revision_us: u128,
     pub decode_us: u128,
+    pub codec: &'static str,
     pub reserved_bytes: usize,
     pub cached_bytes: usize,
 }
 
 struct Selection {
+    cancel: Cancellation,
     first_neighbor: Option<Arc<OnceLock<PathBuf>>>,
     profile: Option<LoadProfile>,
     id: u64,
@@ -52,17 +54,19 @@ impl Selection {
         if let Some(info) = &mut self.profile {
             info.source = "demand";
         }
-        decode(decoder, &self.path, rev, |_| true)
+        decode(decoder, &self.path, rev, |_| true, &self.cancel)
     }
 }
 
 struct Flight {
+    cancel: Cancellation,
     path: PathBuf,
     bytes: usize,
 }
 
 #[derive(Default)]
 struct Queue {
+    foreground: Cancellation,
     opening: Option<u64>,
     closed: bool,
     profile: Option<LoadProfile>,
@@ -109,7 +113,10 @@ impl Queue {
             },
             ..Default::default()
         });
+        self.foreground.cancel();
+        self.foreground = Cancellation::default();
         self.pending = Some(Selection {
+            cancel: self.foreground.clone(),
             first_neighbor: None,
             profile,
             id,
@@ -151,6 +158,7 @@ impl Queue {
         }
         self.ready.retain(|(path, _)| self.wanted.contains(path));
         self.trim(policy.bytes);
+        self.cancel_unused();
         let now = Instant::now();
         self.thin_at = (self.history.is_some() || self.wanted.len() > 1).then_some(now + BURST);
         self.expiry = Some(now + IDLE);
@@ -170,6 +178,7 @@ impl Queue {
         self.history = None;
         self.wanted.truncate(1);
         self.ready.retain(|(path, _)| self.wanted.contains(path));
+        self.cancel_unused();
     }
 
     fn discard(&mut self) {
@@ -179,6 +188,19 @@ impl Queue {
         self.history = None;
         self.expiry = None;
         self.thin_at = None;
+        self.cancel_unused();
+    }
+
+    fn cancel_unused(&self) {
+        // A prediction promoted to the selection must survive inspection,
+        // expiry and minimize. Canceled speculative allocations stay charged
+        // until finish, even if the plan has already changed.
+        for job in &self.running {
+            let selected = self.pending.as_ref().is_some_and(|s| s.path == job.path);
+            if self.closed || (!selected && !self.wanted.contains(&job.path)) {
+                job.cancel.cancel();
+            }
+        }
     }
 
     fn occupied(&self) -> usize {
@@ -229,7 +251,7 @@ impl Queue {
         self.pending.take()
     }
 
-    fn prediction(&mut self) -> Option<PathBuf> {
+    fn prediction(&mut self) -> Option<(PathBuf, Cancellation)> {
         // Give the nearest frame first access to the budget. The other
         // decoder may start as soon as those dimensions have been read.
         if self.running.iter().any(|job| job.bytes == 0) {
@@ -244,11 +266,13 @@ impl Queue {
                     && !self.history.as_ref().is_some_and(|(back, _)| back == *p)
             })?
             .clone();
+        let cancel = Cancellation::default();
         self.running.push(Flight {
+            cancel: cancel.clone(),
             path: path.clone(),
             bytes: 0,
         });
-        Some(path)
+        Some((path, cancel))
     }
 
     fn reserve(&mut self, path: &Path, bytes: usize, limit: usize) -> bool {
@@ -275,7 +299,12 @@ impl Queue {
     }
 
     fn finish(&mut self, path: PathBuf, photo: Option<Arc<Photo>>, policy: CachePolicy) {
-        self.running.retain(|job| job.path != path);
+        let index = self
+            .running
+            .iter()
+            .position(|job| job.path == path)
+            .unwrap();
+        let job = self.running.swap_remove(index);
         if let Some(pending) = &mut self.pending
             && pending.path == path
         {
@@ -285,8 +314,9 @@ impl Queue {
             if let Some(photo) = photo {
                 self.ready.push((path, photo));
                 self.trim(policy.bytes);
-            } else {
+            } else if job.cancel.current() {
                 // Do not spin on unsupported, unavailable, or oversized files.
+                // A canceled path wanted again after a reversal can retry.
                 self.wanted.retain(|p| p != &path);
             }
         }
@@ -301,7 +331,7 @@ struct Shared {
 
 enum Job {
     Load(Selection),
-    Predict(PathBuf),
+    Predict(PathBuf, Cancellation),
 }
 
 impl Shared {
@@ -312,7 +342,8 @@ impl Shared {
             let job = if foreground {
                 q.selection().map(Job::Load)
             } else {
-                q.prediction().map(Job::Predict)
+                q.prediction()
+                    .map(|(path, cancel)| Job::Predict(path, cancel))
             };
             if job.is_some() {
                 return job;
@@ -330,9 +361,14 @@ impl Shared {
         None
     }
 
-    fn prepare(&self, decoder: &mut Decoder, path: &Path) -> Option<Arc<Photo>> {
+    fn prepare(
+        &self,
+        decoder: &mut Decoder,
+        path: &Path,
+        cancel: &Cancellation,
+    ) -> Option<Arc<Photo>> {
         let limit = budget().bytes;
-        if limit == 0 || path.to_string_lossy().starts_with(r"\\") {
+        if !cancel.current() || limit == 0 || path.to_string_lossy().starts_with(r"\\") {
             return None;
         }
         let m = fs::symlink_metadata(path).ok()?;
@@ -344,11 +380,17 @@ impl Shared {
             return None;
         }
         let rev = Revision(m.creation_time(), m.last_write_time(), m.file_size());
-        decode(decoder, path, rev, |bytes| {
-            let admitted = self.queue.lock().unwrap().reserve(path, bytes, limit);
-            self.wake.notify_all();
-            admitted
-        })
+        decode(
+            decoder,
+            path,
+            rev,
+            |bytes| {
+                let admitted = self.queue.lock().unwrap().reserve(path, bytes, limit);
+                self.wake.notify_all();
+                admitted
+            },
+            cancel,
+        )
         .ok()
     }
 }
@@ -368,9 +410,16 @@ impl Photos {
                     while let Some(job) = pool.next(foreground) {
                         match job {
                             Job::Load(mut s) => {
+                                if !s.cancel.current() {
+                                    continue;
+                                }
                                 let result = s.load(&mut decoder);
+                                if !s.cancel.current() {
+                                    continue;
+                                }
                                 if let (Some(mut info), Ok(photo)) = (s.profile, &result) {
                                     info.decode_us = photo.decode_us;
+                                    info.codec = photo.codec;
                                     pool.queue.lock().unwrap().profile = Some(info);
                                 }
                                 let hint = s
@@ -385,8 +434,8 @@ impl Photos {
                                     pool.wake.notify_all();
                                 }
                             }
-                            Job::Predict(path) => {
-                                let photo = pool.prepare(&mut decoder, &path);
+                            Job::Predict(path, cancel) => {
+                                let photo = pool.prepare(&mut decoder, &path, &cancel);
                                 let policy = budget();
                                 pool.queue.lock().unwrap().finish(path, photo, policy);
                                 pool.wake.notify_all();
@@ -453,6 +502,7 @@ impl Drop for Photos {
     fn drop(&mut self) {
         let mut q = self.0.queue.lock().unwrap();
         q.closed = true;
+        q.foreground.cancel();
         q.discard();
         self.0.wake.notify_all();
     }

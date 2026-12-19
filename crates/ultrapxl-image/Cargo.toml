@@ -1,9 +1,11 @@
 [package]
 name = "ultrapxl-image"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2024"
 publish = false
 
 [dependencies]
 image-webp = "0.2.5"
+png = "0.18.1"
+zune-jpeg = "0.5.17"
 windows = { version = "0.62.2", features = ["Win32_Graphics_Imaging", "Win32_System_Com"] }

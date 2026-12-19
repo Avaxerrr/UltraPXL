@@ -5,7 +5,7 @@ use std::{
     path::Path,
     sync::atomic::{AtomicUsize, Ordering},
 };
-use ultrapxl_image::{Decoder, Image, decode, supported};
+use ultrapxl_image::{Cancellation, Decoder, Image, decode, supported};
 
 // Synthetic 3x2 fixtures with a semi-transparent red pixel in the upper left
 // of the PNG. Use the same JPEG as a baseline to account for lossy decoding.
@@ -154,6 +154,80 @@ fn worker_keeps_decoding_after_a_rejected_frame() {
     let next = decoder.decode_bounded(png, 24).unwrap();
     assert_eq!(next.pixels, grid("png").pixels);
     assert_eq!(first.pixels, grid("jpeg").pixels);
+}
+
+#[test]
+fn cancellation_stops_admission_and_keeps_the_worker_usable() {
+    let mut decoder = Decoder::default();
+    let jpeg = Path::new("tests/fixtures/grid.jpeg");
+    let token = Cancellation::default();
+    let result = decoder.decode_while(
+        jpeg,
+        |len| {
+            assert_eq!(len, 24);
+            token.cancel();
+            true
+        },
+        &token,
+    );
+    assert!(result.is_err());
+    assert!(decoder.last_backend().is_empty());
+    assert!(
+        decoder
+            .decode_while(jpeg, |_| panic!("canceled request"), &token)
+            .is_err()
+    );
+    let image = decoder.decode_bounded(jpeg, 24).unwrap();
+    assert_eq!(decoder.last_backend(), "jpeg");
+    assert_eq!(image.pixels, grid("jpeg").pixels);
+    decoder
+        .decode_bounded(Path::new("tests/fixtures/grid.png"), 24)
+        .unwrap();
+    assert_eq!(decoder.last_backend(), "wic");
+}
+
+#[test]
+fn dense_png_is_admitted_once_and_converts_every_alpha_value() {
+    let mut bytes = Vec::new();
+    let src: Vec<u8> = (0..1_048_576u32)
+        .flat_map(|n| [205, 11, 78, n as u8])
+        .collect();
+    {
+        let mut encoder = png::Encoder::new(&mut bytes, 1024, 1024);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::NoCompression);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&src)
+            .unwrap();
+    }
+    // Dispatch must follow content, even if a file was renamed.
+    let path = std::env::temp_dir().join(format!("ultrapxl-dense-{}.jpg", std::process::id()));
+    File::create_new(&path).unwrap().write_all(&bytes).unwrap();
+    let mut decoder = Decoder::default();
+    let mut calls = 0;
+    let denied = decoder.decode_if(&path, |size| {
+        calls += 1;
+        assert_eq!(size, src.len());
+        false
+    });
+    assert!(denied.is_err());
+    assert_eq!(calls, 1);
+    let image = decoder.decode_bounded(&path, src.len()).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    fs::remove_file(path).unwrap();
+    assert_eq!(decoder.last_backend(), "png");
+    assert_eq!(
+        (image.width, image.height, image.pixels.len()),
+        (1024, 1024, src.len())
+    );
+    for (n, px) in image.pixels.as_chunks::<4>().0.iter().enumerate() {
+        let alpha = n as u8;
+        let multiply = |channel: u32| ((channel * u32::from(alpha) + 127) / 255) as u8;
+        assert_eq!(*px, [multiply(78), multiply(11), multiply(205), alpha]);
+    }
 }
 
 #[test]

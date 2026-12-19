@@ -8,6 +8,7 @@ fn fake() -> Arc<Photo> {
     Arc::new(Photo {
         revision: Revision(0, 0, 0),
         decode_us: 0,
+        codec: "test",
         image: Image {
             width: 1,
             height: 1,
@@ -22,12 +23,12 @@ fn nearest_reserves_first_and_both_decoders_share_one_budget() {
     let near = Path::new("068.jpg");
     let far = Path::new("069.jpg");
     q.predict([Some(near), Some(far)], AMPLE);
-    assert_eq!(q.prediction().unwrap(), near);
+    assert_eq!(q.prediction().unwrap().0, near);
     assert!(q.prediction().is_none());
     let small = 1280 * 845 * 4;
     let large = 12316 * 4218 * 4;
     assert!(q.reserve(near, small, AMPLE.bytes));
-    assert_eq!(q.prediction().unwrap(), far);
+    assert_eq!(q.prediction().unwrap().0, far);
     assert!(!q.reserve(far, large, large));
     assert!(q.reserve(far, large, AMPLE.bytes));
     assert_eq!(q.occupied(), small + large);
@@ -52,10 +53,12 @@ fn selecting_an_in_flight_prediction_reuses_the_result_even_when_minimized() {
     let mut q = Queue::default();
     let path = Path::new("pending.png");
     q.predict([Some(path), None], AMPLE);
-    assert_eq!(q.prediction().unwrap(), path);
+    let (job, cancel) = q.prediction().unwrap();
+    assert_eq!(job, path);
     q.select(7, path, None, NONE, AMPLE);
     assert!(q.selection().is_none(), "never start a second decoder");
     q.discard();
+    assert!(cancel.current(), "minimizing keeps the promoted decode");
     assert!(q.reserve(path, 4, 0), "selected images are exempt");
     let photo = fake();
     q.finish(path.into(), Some(photo.clone()), AMPLE);
@@ -94,15 +97,26 @@ fn failed_prediction_has_no_retry_loop_and_does_not_prevent_opening() {
     assert!(q.selection().unwrap().hit.is_none());
 }
 
+fn fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("ultrapxl-image/tests/fixtures/grid.png")
+}
+
 #[test]
 fn reverse_uses_shared_pixels_and_checks_the_file_revision() {
     let mut q = Queue::default();
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("ultrapxl-image/tests/fixtures/grid.png");
+    let path = fixture();
     let mut decoder = Decoder::default();
-    let actual = decode(&mut decoder, &path, revision(&path).unwrap(), |_| true).unwrap();
+    let actual = decode(
+        &mut decoder,
+        &path,
+        revision(&path).unwrap(),
+        |_| true,
+        &Cancellation::default(),
+    )
+    .unwrap();
     let history = Some((path.clone(), actual.clone()));
     q.select(1, Path::new("next.jpg"), history, NONE, AMPLE);
     q.select(2, &path, None, NONE, AMPLE);
@@ -134,7 +148,7 @@ fn back_and_second_neighbor_expire_early_then_idle_drops_the_last_frame() {
     q.selection().unwrap();
     q.predict([Some(near), Some(far)], AMPLE);
     for path in [near, far] {
-        assert_eq!(q.prediction().unwrap(), path);
+        assert_eq!(q.prediction().unwrap().0, path);
         assert!(q.reserve(path, 4, AMPLE.bytes));
         q.finish(path.into(), Some(fake()), AMPLE);
     }
@@ -162,7 +176,7 @@ fn nearest_can_displace_history_and_pressure_releases_all_predictions() {
     );
     q.selection().unwrap();
     q.predict([Some(near), Some(Path::new("far"))], tiny);
-    assert_eq!(q.prediction().unwrap(), near);
+    assert_eq!(q.prediction().unwrap().0, near);
     assert!(q.reserve(near, 4, tiny.bytes));
     assert!(q.history.is_none());
     q.finish(near.into(), Some(fake()), tiny);
@@ -179,7 +193,7 @@ fn repeating_a_prediction_preserves_ready_pixels_until_pressure_cancels_it() {
     let path = Path::new("photo.tiff");
     let neighbors = [Some(path), None];
     q.predict(neighbors, AMPLE);
-    let job = q.prediction().unwrap();
+    let (job, _) = q.prediction().unwrap();
     assert!(q.reserve(&job, 4, AMPLE.bytes));
     let frame = fake();
     let weak = Arc::downgrade(&frame);
@@ -205,7 +219,7 @@ fn profile_distinguishes_history_ready_and_promoted_decodes() {
     q.select(2, path, None, NONE, AMPLE);
     assert_eq!(q.selection().unwrap().profile.unwrap().source, "ready");
     q.predict([Some(path), None], AMPLE);
-    let job = q.prediction().unwrap();
+    let (job, _) = q.prediction().unwrap();
     q.select(3, path, None, NONE, AMPLE);
     q.finish(job, Some(fake()), AMPLE);
     assert_eq!(q.selection().unwrap().profile.unwrap().source, "in_flight");
@@ -221,7 +235,7 @@ fn startup_hint_never_restores_canceled_or_replaced_work() {
     q.prime(3, near, AMPLE);
     assert!(q.prediction().is_none());
     q.prime(4, near, AMPLE);
-    assert_eq!(q.prediction().unwrap(), near);
+    assert_eq!(q.prediction().unwrap().0, near);
     q.discard();
     q.finish(near.into(), Some(fake()), AMPLE);
     assert_eq!(q.occupied(), 0);
@@ -236,4 +250,88 @@ fn startup_hint_never_restores_canceled_or_replaced_work() {
     q.opening = Some(8);
     q.prime(8, near, CachePolicy { bytes: 0 });
     assert!(q.prediction().is_none());
+}
+
+#[test]
+fn superseded_foreground_stops_but_current_selection_ignores_pressure() {
+    let mut q = Queue::default();
+    let path = fixture();
+    q.select(1, &path, None, NONE, AMPLE);
+    let mut first = q.selection().unwrap();
+    q.select(2, &path, None, NONE, CachePolicy { bytes: 0 });
+    let mut second = q.selection().unwrap();
+    q.thin();
+    q.discard();
+    assert!(!first.cancel.current());
+    assert!(second.cancel.current());
+    let mut decoder = Decoder::default();
+    assert!(first.load(&mut decoder).is_err());
+    let photo = second.load(&mut decoder).unwrap();
+    assert_eq!(photo.image.pixels.len(), 24);
+    assert_eq!(photo.codec, decoder.last_backend());
+    assert!(!photo.codec.is_empty());
+}
+
+#[test]
+fn canceled_flights_stay_charged_and_can_retry_on_reversal() {
+    let mut q = Queue::default();
+    let near = Path::new("near.png");
+    let far = Path::new("far.jpg");
+    let plan = [Some(near), Some(far)];
+    q.predict(plan, AMPLE);
+    let (_, first) = q.prediction().unwrap();
+    assert!(q.reserve(near, 4, AMPLE.bytes));
+    let (_, second) = q.prediction().unwrap();
+    assert!(q.reserve(far, 4, AMPLE.bytes));
+    q.expire(q.thin_at.unwrap());
+    assert!(first.current());
+    assert!(!second.current());
+    assert_eq!(q.reserved(), 8);
+    q.predict(plan, AMPLE);
+    assert!(q.prediction().is_none(), "no parallel duplicate");
+    q.finish(far.into(), None, AMPLE);
+    assert_eq!(q.reserved(), 4);
+    let (job, retry) = q.prediction().unwrap();
+    assert_eq!(job, far);
+    assert!(retry.current());
+    q.predict(plan, CachePolicy { bytes: 0 });
+    assert!(!first.current());
+    assert!(!retry.current());
+    q.finish(far.into(), None, AMPLE);
+    q.finish(near.into(), None, AMPLE);
+    assert_eq!(q.occupied(), 0);
+    assert!(q.prediction().is_none());
+}
+
+#[test]
+fn a_selection_after_cancellation_falls_back_to_foreground_decode() {
+    let mut q = Queue::default();
+    let path = Path::new("one.png");
+    q.predict([Some(path), None], AMPLE);
+    let (_, cancel) = q.prediction().unwrap();
+    q.expire(q.expiry.unwrap());
+    assert!(!cancel.current());
+    q.select(4, path, None, NONE, AMPLE);
+    assert!(q.selection().is_none());
+    q.finish(path.into(), None, AMPLE);
+    let load = q.selection().unwrap();
+    assert!(load.hit.is_none());
+    assert!(load.cancel.current());
+    assert_eq!(load.id, 4);
+}
+
+#[test]
+fn shutdown_cancels_even_a_promoted_prediction() {
+    let photos = Photos(Arc::new(Shared::default()));
+    let (promoted, foreground) = {
+        let mut q = photos.0.queue.lock().unwrap();
+        let path = Path::new("one.jpg");
+        q.predict([Some(path), None], AMPLE);
+        let (_, promoted) = q.prediction().unwrap();
+        q.select(1, path, None, NONE, AMPLE);
+        (promoted, q.foreground.clone())
+    };
+    drop(photos);
+    assert!(!promoted.current());
+    assert!(!foreground.current());
 }

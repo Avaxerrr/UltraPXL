@@ -14,7 +14,7 @@ use std::{
     thread,
 };
 use ultrapxl_core::CachePolicy;
-use ultrapxl_image::{Decoder, Image, supported};
+use ultrapxl_image::{Cancellation, Decoder, Image, supported};
 use windows_sys::Win32::{
     Foundation::HWND,
     System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX},
@@ -39,6 +39,7 @@ pub struct Photo {
     pub revision: Revision,
     // The original decode may have happened entirely before selection.
     decode_us: u128,
+    codec: &'static str,
 }
 
 pub enum Event {
@@ -128,10 +129,14 @@ fn decode(
     path: &Path,
     rev: Revision,
     admit: impl FnOnce(usize) -> bool,
+    cancel: &Cancellation,
 ) -> Result<Arc<Photo>, String> {
     let start = std::time::Instant::now();
-    let image = decoder.decode_if(path, admit)?;
+    let image = decoder.decode_while(path, admit, cancel)?;
     let decode_us = start.elapsed().as_micros();
+    if !cancel.current() {
+        return Err("Decode superseded.".into());
+    }
     if revision(path) != Some(rev) {
         return Err("The file changed while opening. Try again.".into());
     }
@@ -139,6 +144,7 @@ fn decode(
         image,
         revision: rev,
         decode_us,
+        codec: decoder.last_backend(),
     }))
 }
 
@@ -300,6 +306,7 @@ mod tests {
                     pixels: vec![0; 8 << 20],
                 },
                 decode_us: 0,
+                codec: "test",
             })
         };
         let retired = large();
@@ -318,7 +325,14 @@ mod tests {
     fn superseding_an_unread_frame_releases_pixels_and_rejects_late_results() {
         let path = fixture();
         let mut decoder = Decoder::default();
-        let photo = decode(&mut decoder, &path, revision(&path).unwrap(), |_| true).unwrap();
+        let photo = decode(
+            &mut decoder,
+            &path,
+            revision(&path).unwrap(),
+            |_| true,
+            &Cancellation::default(),
+        )
+        .unwrap();
         let weak = Arc::downgrade(&photo);
         let mut queue = Completions::default();
         queue.select(1);
