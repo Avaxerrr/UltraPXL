@@ -1,0 +1,213 @@
+//! Optional controls use the same DIP geometry for draw, hit testing and Fit.
+use super::*;
+use std::sync::Arc;
+use ultrapxl_image::Image;
+use windows::Win32::Graphics::{
+    Direct2D::{Common::*, *},
+    Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+};
+
+const STRIP: f32 = 68.;
+impl Model<'_> {
+    pub fn canvas(&self) -> (f32, f32, f32, f32) {
+        let (x, y, mut w, mut h) = canvas(self.w, self.h, self.fullscreen);
+        if !self.fullscreen {
+            if self.info {
+                w -= (w * 0.48).min(306.);
+            }
+            if self.strip {
+                h = (h - STRIP).max(0.);
+            }
+        }
+        (x, y, w, h)
+    }
+    pub fn on_info(&self, x: f32, y: f32) -> bool {
+        let (_, top, w, h) = self.canvas();
+        self.info
+            && !self.fullscreen
+            && !self.empty
+            && self.error.is_none()
+            && x >= w
+            && y >= top
+            && y < top + h
+    }
+    pub fn info_limit(&self) -> usize {
+        let lines = ((self.canvas().3 - 40.) / 27.).floor().max(1.) as usize;
+        self.rows.len().saturating_sub(lines)
+    }
+    fn tile(&self, n: usize) -> D2D_RECT_F {
+        let (_, top, _, h) = self.canvas();
+        let count = self.tiles.len() as f32;
+        let step = ((self.w - 20.) / count).min(84.);
+        rect(
+            (self.w - count * step) / 2. + n as f32 * step + 3.,
+            top + h + 7.,
+            step - 6.,
+            54.,
+        )
+    }
+    pub fn tile_at(&self, x: f32, y: f32) -> Option<isize> {
+        if self.fullscreen || !self.strip {
+            return None;
+        }
+        self.tiles.iter().enumerate().find_map(|(i, t)| {
+            let r = self.tile(i);
+            (x >= r.left && x < r.right && y >= r.top && y < r.bottom).then_some(t.delta)
+        })
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Resources {
+    tiles: Vec<(Arc<Image>, ID2D1Bitmap)>,
+    grid: Option<(bool, ID2D1BitmapBrush)>,
+}
+
+fn bitmap(rt: &ID2D1RenderTarget, w: u32, h: u32, pixels: &[u8], dpi: f32) -> Result<ID2D1Bitmap> {
+    assert_eq!(pixels.len(), w as usize * h as usize * 4);
+    // SAFETY: tightly packed premultiplied BGRA, copied synchronously.
+    unsafe {
+        rt.CreateBitmap(
+            D2D_SIZE_U {
+                width: w,
+                height: h,
+            },
+            Some(pixels.as_ptr().cast()),
+            w * 4,
+            &D2D1_BITMAP_PROPERTIES {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: dpi,
+                dpiY: dpi,
+            },
+        )
+    }
+}
+impl Ui {
+    pub fn reset_resources(&mut self) {
+        self.panels = Resources::default();
+    }
+    pub fn checker(&mut self, rt: &ID2D1RenderTarget, bounds: D2D_RECT_F, dark: bool) {
+        // SAFETY: brush and source belong to this target and drop on reset.
+        unsafe {
+            if self
+                .panels
+                .grid
+                .as_ref()
+                .is_none_or(|(theme, _)| *theme != dark)
+            {
+                let (a, b) = if dark { (49, 72) } else { (208, 246) };
+                let data = [a, b, b, a].map(|v| [v, v, v, 255]);
+                let Ok(tile) = bitmap(rt, 2, 2, data.as_flattened(), 8.) else {
+                    return;
+                };
+                let props = D2D1_BITMAP_BRUSH_PROPERTIES {
+                    extendModeX: D2D1_EXTEND_MODE_WRAP,
+                    extendModeY: D2D1_EXTEND_MODE_WRAP,
+                    interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                };
+                let Ok(brush) = rt.CreateBitmapBrush(&tile, Some(&props), None) else {
+                    return;
+                };
+                self.panels.grid = Some((dark, brush));
+            }
+            if let Some((_, brush)) = &self.panels.grid {
+                rt.FillRectangle(&bounds, brush);
+            }
+        }
+    }
+}
+impl Resources {
+    pub(super) fn draw(&mut self, p: &Paint<'_>, m: &Model<'_>, c: &Palette) -> Result<()> {
+        self.tiles.retain(|(img, _)| {
+            m.tiles
+                .iter()
+                .any(|t| t.image.as_ref().is_some_and(|a| Arc::ptr_eq(img, a)))
+        });
+        if m.fullscreen {
+            return Ok(());
+        }
+        let (_, y, w, h) = m.canvas();
+        if m.info && !m.empty && m.error.is_none() {
+            let width = m.w - w;
+            p.fill(rect(w, y, width, h), 0., c.title);
+            p.fill(rect(w, y, 1., h), 0., c.edge);
+            p.label("Image information", Style::Label, c.text, w + 14., y + 21.);
+            p.center("×", Style::Body, c.muted, m.w - 19., y + 21.);
+            let skip = m.offset.min(m.info_limit());
+            if m.info_limit() > 0 {
+                let length = h - 44.;
+                let bar = length / (1. + m.info_limit() as f32);
+                p.fill(
+                    rect(m.w - 6., y + 40. + skip as f32 * bar, 3., bar),
+                    1.,
+                    c.muted,
+                );
+            }
+            let mut cy = y + 55.;
+            let label_width = if width < 235. { 0. } else { 97. };
+            for (name, value) in &m.rows[skip..] {
+                if cy + 12. > y + h {
+                    break;
+                }
+                let line = if label_width == 0. {
+                    format!("{name}  {value}")
+                } else {
+                    p.label(name, Style::Meta, c.muted, w + 14., cy);
+                    value.clone()
+                };
+                let text = shorten(&line, width - label_width - 28., |s| {
+                    p.text.width(s, Style::Caption)
+                });
+                p.label(&text, Style::Caption, c.text, w + 14. + label_width, cy);
+                cy += 27.;
+            }
+        }
+        if let Some(note) = m.note {
+            let line = shorten(note, w - 42., |s| p.text.width(s, Style::Meta));
+            p.fill(
+                rect(8., y + 7., p.text.width(&line, Style::Meta) + 20., 28.),
+                6.,
+                c.panel,
+            );
+            p.label(&line, Style::Meta, c.warning, 18., y + 21.);
+        }
+        for (i, t) in m.tiles.iter().enumerate() {
+            let r = m.tile(i);
+            let (cx, cy) = ((r.left + r.right) / 2., (r.top + r.bottom) / 2.);
+            p.fill(r, 6., c.panel);
+            if let Some(img) = &t.image {
+                let b = if let Some((_, b)) = self.tiles.iter().find(|(a, _)| Arc::ptr_eq(a, img)) {
+                    b
+                } else {
+                    self.tiles.push((
+                        img.clone(),
+                        bitmap(p.target, img.width, img.height, &img.pixels, 96.)?,
+                    ));
+                    &self.tiles.last().unwrap().1
+                };
+                let scale =
+                    ((r.right - r.left - 8.) / img.width as f32).min(46. / img.height as f32);
+                let (w, h) = (img.width as f32 * scale, img.height as f32 * scale);
+                // SAFETY: the cached bitmap is owned by this render target.
+                unsafe {
+                    p.target.DrawBitmap(
+                        b,
+                        Some(&rect(cx - w / 2., cy - h / 2., w, h)),
+                        1.,
+                        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                        None,
+                    );
+                }
+            } else {
+                p.center(&format!("{:+}", t.delta), Style::Meta, c.muted, cx, cy);
+            }
+            if t.delta == 0 {
+                p.border(r, 6., c.accent, 2.);
+            }
+        }
+        Ok(())
+    }
+}

@@ -63,12 +63,17 @@ impl<A: FnOnce(usize) -> bool> Request<'_, A> {
 pub struct Decoder {
     wic: Option<wic::Context>,
     backend: &'static str,
+    animation_candidate: bool,
 }
 
 impl Decoder {
     /// Codec that produced the most recent result, empty on failure.
     pub fn last_backend(&self) -> &'static str {
         self.backend
+    }
+
+    pub fn animation_candidate(&self) -> bool {
+        self.animation_candidate
     }
 
     pub fn decode_bounded(&mut self, path: &Path, limit: usize) -> Result<Image, String> {
@@ -101,7 +106,10 @@ impl Decoder {
         let file = File::open(path).map_err(|e| format!("Could not open this file. {e}"))?;
         let mut reader = BufReader::with_capacity(64 * 1024, file);
         let head = reader.fill_buf().map_err(|e| e.to_string())?;
-        let (image, backend) = if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP") {
+        self.animation_candidate = super::animation::candidate(head);
+        let (image, backend) = if let Some(format) = super::still::identify(head, path) {
+            super::still::decode(reader, format, &mut request)?
+        } else if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP") {
             let (image, tag) = webp::decode(reader, &mut request)?;
             (orientation::apply(image, tag)?, "webp")
         } else {
@@ -132,7 +140,7 @@ impl Decoder {
                     Some(context) => context,
                     None => self.wic.insert(wic::Context::new()?),
                 };
-                (context.decode(&file, tag, &mut request)?, "wic")
+                (context.decode_path(&file, tag, &mut request, path)?, "wic")
             }
         };
         request.check()?;

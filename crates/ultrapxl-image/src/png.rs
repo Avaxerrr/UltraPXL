@@ -30,7 +30,7 @@ fn eligible(header: &[u8], bytes: u64) -> bool {
         }
 }
 
-fn row(output: &mut [u8], data: &[u8], kind: ColorType) -> bool {
+pub(super) fn row(output: &mut [u8], data: &[u8], kind: ColorType) -> bool {
     let (out, _) = output.as_chunks_mut::<4>();
     if data.len() != out.len() * kind.samples() {
         return false;

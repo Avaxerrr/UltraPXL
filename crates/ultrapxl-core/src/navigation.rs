@@ -64,6 +64,32 @@ impl Gallery {
                 }
             }
         };
+        self.install(sorted, opened);
+    }
+
+    /// A non-name sort has no natural-order insertion point. Match the opened path
+    /// exactly first, then permit a casing difference like Explorer does.
+    pub fn set_custom_order(&mut self, mut sorted: Vec<PathBuf>) {
+        let Some(current) = self.current() else {
+            return;
+        };
+        let opened = sorted
+            .iter()
+            .position(|p| p == current)
+            .or_else(|| {
+                sorted
+                    .iter()
+                    .position(|p| p.as_os_str().eq_ignore_ascii_case(current.as_os_str()))
+            })
+            .unwrap_or_else(|| {
+                sorted.push(current.to_owned());
+                sorted.len() - 1
+            });
+        sorted[opened] = current.to_owned();
+        self.install(sorted, opened);
+    }
+
+    fn install(&mut self, sorted: Vec<PathBuf>, opened: usize) {
         self.files = sorted;
         self.selected = opened;
         if let Some(pending) = self.pending.take() {

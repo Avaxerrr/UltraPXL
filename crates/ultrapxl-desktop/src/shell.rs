@@ -1,5 +1,7 @@
-//! Windows file dialogs, Explorer, Recycle Bin and clipboard.
+//! Windows file dialogs, Explorer, Recycle Bin, printing and clipboard.
+mod print;
 use crate::runtime::{Photo, Revision, revision};
+pub use print::print;
 use std::{
     ffi::OsStr,
     os::windows::ffi::{OsStrExt, OsStringExt},
@@ -34,6 +36,7 @@ pub fn open(hwnd: HWND) -> Option<PathBuf> {
     let mut name = vec![0u16; 32768];
     let patterns = ultrapxl_image::EXTENSIONS
         .iter()
+        .chain(ultrapxl_image::RAW_EXTENSIONS)
         .map(|x| format!("*.{x}"))
         .collect::<Vec<_>>()
         .join(";");

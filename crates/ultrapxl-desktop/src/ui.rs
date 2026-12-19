@@ -1,5 +1,7 @@
 //! Native custom frame, image controls, and status. All dimensions are DIPs.
 mod draw;
+mod panels;
+
 mod icons;
 mod layout;
 #[cfg(test)]
@@ -34,6 +36,13 @@ pub enum Button {
 }
 
 pub struct Model<'a> {
+    pub checkerboard: bool,
+    pub info: bool,
+    pub offset: usize,
+    pub strip: bool,
+    pub tiles: &'a [crate::runtime::extras::Tile],
+    pub rows: &'a [(&'static str, String)],
+    pub note: Option<&'a str>,
     pub w: f32,
     pub h: f32,
     pub dark: bool,
@@ -109,15 +118,19 @@ impl Palette {
 }
 
 pub struct Ui {
+    panels: panels::Resources,
     text: Text,
 }
 impl Ui {
     pub fn new() -> Result<Self> {
-        Ok(Self { text: Text::new()? })
+        Ok(Self {
+            text: Text::new()?,
+            panels: Default::default(),
+        })
     }
 
     pub fn draw(
-        &self,
+        &mut self,
         rt: &ID2D1RenderTarget,
         brush: &ID2D1SolidColorBrush,
         m: &Model<'_>,
@@ -129,6 +142,7 @@ impl Ui {
         };
         let colors = Palette::new(m.dark);
         let layout = Layout::new(m);
+        self.panels.draw(&p, m, &colors)?;
         if !m.fullscreen {
             title(&p, m, &colors, &layout)?;
         }
@@ -259,7 +273,7 @@ fn empty(p: &Paint<'_>, m: &Model<'_>, c: &Palette, l: &Layout) -> Result<()> {
         let heading = y + if l.show_art { 3. } else { -36. };
         p.center("UltraPXL", Style::Heading, c.text, x, heading);
         p.center(
-            "Drop an image here or press Ctrl+O",
+            "Drop an image here or choose Open image",
             Style::Body,
             c.muted,
             x,

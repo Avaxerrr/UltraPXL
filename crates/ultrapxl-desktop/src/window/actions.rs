@@ -4,7 +4,7 @@ pub(super) fn slides(hwnd: HWND, start: bool) {
     with(|a| a.viewer.playing = start);
     unsafe {
         if start {
-            SetTimer(hwnd, SLIDES, 3500, None);
+            SetTimer(hwnd, SLIDES, with(|a| a.prefs.slide_ms), None);
         } else {
             KillTimer(hwnd, SLIDES);
         }
@@ -19,7 +19,7 @@ pub(super) fn open(hwnd: HWND, path: PathBuf) {
 }
 pub(super) fn menu(hwnd: HWND) {
     hold::cancel(hwnd);
-    let Some(options) = with(|a| Some(commands::Options::from(&a.viewer, a.wheel))) else {
+    let Some(options) = with(|a| Some(commands::Options::from(&a.viewer, &a.prefs))) else {
         return;
     };
     let mut p = POINT::default();
@@ -100,10 +100,11 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
             });
             refresh(hwnd);
         }
-        Copy | CopyPath | Reveal | Properties | Click(Delete) => {
+        Print | Copy | CopyPath | Reveal | Properties | Click(Delete) => {
             slides(hwnd, false);
             if let Some((path, photo, turns)) = with(|a| a.viewer.file()) {
                 match cmd {
+                    Print => shell::print(hwnd, &photo.image, turns),
                     Copy => shell::copy(hwnd, &path, Some((&photo, turns))),
                     CopyPath => shell::copy(hwnd, &path, None),
                     Reveal | Properties => shell::reveal(hwnd, &path, matches!(cmd, Properties)),
@@ -123,14 +124,41 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
         Help => unsafe {
             MessageBoxW(
                 hwnd,
-                wide(commands::HELP).as_ptr(),
+                wide(with(|a| commands::help(&a.prefs.shortcuts))).as_ptr(),
                 w!("UltraPXL shortcuts"),
                 MB_OK,
             );
         },
-        Theme => with(|a| a.viewer.dark = !a.viewer.dark),
-        Wheel => with(|a| a.wheel = !a.wheel),
-        Speed(speed) => with(|a| a.viewer.speed = speed),
+        Info => {
+            with(|a| a.viewer.toggle_info());
+            dimensions(hwnd);
+        }
+        Animation => {
+            with(|a| a.viewer.toggle_animation());
+            animate(hwnd);
+        }
+        Preferences => {
+            slides(hwnd, false);
+            if let Some(prefs) = with(|a| Some(a.prefs))
+                && let Some(new) = crate::settings::show(hwnd, prefs)
+            {
+                apply(hwnd, new);
+            }
+        }
+        Theme | Wheel | Speed(_) | Topmost | Checkerboard | Thumbnails => {
+            if let Some(mut prefs) = with(|a| Some(a.prefs)) {
+                match cmd {
+                    Theme => prefs.dark = !prefs.dark,
+                    Wheel => prefs.wheel = !prefs.wheel,
+                    Speed(speed) => prefs.speed = speed,
+                    Topmost => prefs.topmost = !prefs.topmost,
+                    Checkerboard => prefs.checkerboard = !prefs.checkerboard,
+                    Thumbnails => prefs.thumbnails = !prefs.thumbnails,
+                    _ => unreachable!(),
+                }
+                apply(hwnd, prefs);
+            }
+        }
         _ => with(|a| {
             let v = &mut a.viewer;
             if !v.can_interact() {
@@ -162,5 +190,45 @@ pub(super) fn step(hwnd: HWND, button: ui::Button) {
     let delta = if button == Previous { -1 } else { 1 };
     if with(|a| a.viewer.step(delta, false, Instant::now())) {
         refresh(hwnd);
+    }
+}
+
+pub(super) fn pin(hwnd: HWND, enabled: bool) {
+    // SAFETY: changing only this window's z-order, without an App borrow.
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            if enabled {
+                HWND_TOPMOST
+            } else {
+                HWND_NOTOPMOST
+            },
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
+}
+fn apply(hwnd: HWND, prefs: Settings) {
+    let (repin, resize, reopen) = with(|a| {
+        let old = a.prefs;
+        a.prefs = prefs;
+        let reopen = a.viewer.configure(&prefs);
+        (
+            old.topmost != prefs.topmost,
+            old.thumbnails != prefs.thumbnails,
+            reopen,
+        )
+    });
+    if repin {
+        pin(hwnd, prefs.topmost)
+    }
+    if resize {
+        dimensions(hwnd)
+    }
+    if let Some(path) = reopen {
+        open(hwnd, path);
     }
 }

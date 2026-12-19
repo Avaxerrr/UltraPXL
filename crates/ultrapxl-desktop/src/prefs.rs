@@ -1,4 +1,5 @@
 //! Small, version-independent preferences. No file history is stored.
+use crate::commands::Shortcuts;
 use std::{fs, path::PathBuf, time::Duration};
 use windows_sys::{
     Win32::{
@@ -26,10 +27,41 @@ impl BrowseSpeed {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SortBy {
+    #[default]
+    Name,
+    Date,
+    Size,
+    Type,
+}
+
+impl SortBy {
+    pub const ALL: [Self; 4] = [Self::Name, Self::Date, Self::Size, Self::Type];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Name => "Name",
+            Self::Date => "Date modified",
+            Self::Size => "File size",
+            Self::Type => "File type",
+        }
+    }
+}
+
+pub const SLIDE_RANGE: std::ops::RangeInclusive<u32> = 250..=600_000;
+
+#[derive(Clone, Copy)]
 pub struct Settings {
     pub dark: bool,
     pub wheel: bool,
     pub speed: BrowseSpeed,
+    pub checkerboard: bool,
+    pub topmost: bool,
+    pub thumbnails: bool,
+    pub slide_ms: u32,
+    pub sort: SortBy,
+    pub descending: bool,
+    pub shortcuts: Shortcuts,
     pub bounds: Option<RECT>,
     pub maximized: bool,
 }
@@ -64,11 +96,18 @@ impl Settings {
             .unwrap_or_default();
         Self::parse(&text, system_dark())
     }
-    fn parse(text: &str, dark: bool) -> Self {
+    pub(crate) fn parse(text: &str, dark: bool) -> Self {
         let mut settings = Self {
             dark,
             wheel: false,
             speed: BrowseSpeed::default(),
+            checkerboard: false,
+            topmost: false,
+            thumbnails: false,
+            slide_ms: 3500,
+            sort: SortBy::default(),
+            descending: false,
+            shortcuts: Shortcuts::default(),
             bounds: None,
             maximized: false,
         };
@@ -76,6 +115,24 @@ impl Settings {
             match line.split_once('=') {
                 Some(("dark", v)) => settings.dark = v == "true",
                 Some(("wheel", v)) => settings.wheel = v == "true",
+                Some(("checkerboard", v)) => settings.checkerboard = v == "true",
+                Some(("topmost", v)) => settings.topmost = v == "true",
+                Some(("thumbnails", v)) => settings.thumbnails = v == "true",
+                Some(("descending", v)) => settings.descending = v == "true",
+                Some(("slide_ms", v)) => {
+                    if let Ok(ms) = v.parse()
+                        && SLIDE_RANGE.contains(&ms)
+                    {
+                        settings.slide_ms = ms;
+                    }
+                }
+                Some(("sort", v)) => {
+                    settings.sort = SortBy::ALL
+                        .into_iter()
+                        .find(|mode| mode.label() == v)
+                        .unwrap_or_default();
+                }
+                Some((k, v)) if k.starts_with("key.") => settings.shortcuts.read(&k[4..], v),
                 Some(("browse_ms", v)) => {
                     let ms = v.parse::<u128>().ok();
                     settings.speed = BrowseSpeed::ALL
@@ -107,10 +164,13 @@ impl Settings {
                 _ => {}
             }
         }
+        if settings.shortcuts.conflict().is_some() {
+            settings.shortcuts = Shortcuts::default();
+        }
         settings
     }
     fn serialize(&self, r: RECT) -> String {
-        format!(
+        let mut text = format!(
             "dark={}\nwheel={}\nbrowse_ms={}\nmaximized={}\nbounds={},{},{},{}\n",
             self.dark,
             self.wheel,
@@ -120,7 +180,18 @@ impl Settings {
             r.top,
             r.right,
             r.bottom
-        )
+        );
+        text.push_str(&format!(
+            "checkerboard={}\ntopmost={}\nthumbnails={}\nslide_ms={}\nsort={}\ndescending={}\n",
+            self.checkerboard,
+            self.topmost,
+            self.thumbnails,
+            self.slide_ms,
+            self.sort.label(),
+            self.descending
+        ));
+        self.shortcuts.write(&mut text);
+        text
     }
     pub fn save(&self) {
         if let (Some(file), Some(r)) = (path(), self.bounds) {
@@ -152,5 +223,31 @@ mod tests {
             let text = settings.serialize(RECT::default());
             assert_eq!(Settings::parse(&text, false).speed, speed);
         }
+    }
+
+    #[test]
+    fn viewer_options_are_validated_and_round_trip() {
+        for invalid in ["0", "249", "600001", "35s"] {
+            let s = Settings::parse(&format!("slide_ms={invalid}\nsort=bad"), false);
+            assert_eq!(s.slide_ms, 3500);
+            assert_eq!(s.sort, SortBy::Name);
+        }
+        for sort in SortBy::ALL {
+            let mut s = Settings::parse(
+                "key.open=Ctrl+Shift+Z\nslide_ms=6750\ncheckerboard=true\nthumbnails=true\ntopmost=true\ndescending=true",
+                false,
+            );
+            s.sort = sort;
+            let loaded = Settings::parse(&s.serialize(RECT::default()), true);
+            assert_eq!(loaded.slide_ms, 6750);
+            assert_eq!(loaded.sort, sort);
+            assert!(
+                loaded.checkerboard && loaded.thumbnails && loaded.topmost && loaded.descending
+            );
+            assert_eq!(loaded.shortcuts, s.shortcuts);
+            assert_ne!(loaded.shortcuts, Shortcuts::default());
+        }
+        let conflict = Settings::parse("key.open=Ctrl+C", false);
+        assert_eq!(conflict.shortcuts, Shortcuts::default());
     }
 }

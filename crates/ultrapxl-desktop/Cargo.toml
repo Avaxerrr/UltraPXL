@@ -1,6 +1,6 @@
 [package]
 name = "ultrapxl-desktop"
-version = "0.1.6"
+version = "0.1.8"
 edition = "2024"
 publish = false
 
@@ -9,6 +9,7 @@ name = "UltraPXL"
 path = "src/main.rs"
 
 [dependencies]
+kamadak-exif = "0.6.2"
 ultrapxl-core = { path = "../ultrapxl-core" }
 ultrapxl-image = { path = "../ultrapxl-image" }
 windows-numerics = "0.3.1"
@@ -26,7 +27,7 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_LibraryLoader", "Win32_System_SystemInformation",
     "Win32_System_Registry", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_Common",
-    "Win32_Storage_FileSystem", "Win32_UI_Controls_Dialogs"
+    "Win32_Storage_FileSystem","Win32_Storage_Xps", "Win32_UI_Controls_Dialogs"
 ] }
 
 [build-dependencies]

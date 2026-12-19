@@ -47,7 +47,22 @@ fn compare_with_wic(dir: PathBuf) {
         let path = file.path();
         if !file.file_type().unwrap().is_file()
             || !crate::supported(&path)
-            || path.extension().unwrap().eq_ignore_ascii_case("webp")
+            || !matches!(
+                path.extension().unwrap().to_ascii_lowercase().to_str(),
+                Some(
+                    "jpg"
+                        | "jpeg"
+                        | "jpe"
+                        | "jfif"
+                        | "png"
+                        | "tif"
+                        | "tiff"
+                        | "ico"
+                        | "gif"
+                        | "bmp"
+                        | "apng"
+                )
+            )
         {
             continue;
         }

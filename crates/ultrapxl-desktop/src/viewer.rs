@@ -36,12 +36,22 @@ pub struct Viewer {
     pub error: Option<String>,
     pub loading: bool,
     pub photo: Option<(u64, Arc<Photo>)>,
+    window: usize,
+    animated: bool,
+    paused: bool,
+    player: crate::runtime::playback::Player,
+    checkerboard: bool,
+    thumbnails: bool,
+    info: bool,
+    info_scroll: usize,
+    extras: crate::runtime::extras::Extras,
     session: u64,
     direction: isize,
     minimized: bool,
     fast_browse: bool,
     presented: Option<Instant>,
     taps: VecDeque<isize>,
+    tap_armed: bool,
     title: String,
     position: String,
     details: String,
@@ -68,20 +78,43 @@ impl Viewer {
             error: None,
             loading: false,
             photo: None,
+            window: hwnd as usize,
+            animated: false,
+            paused: false,
+            player: Default::default(),
+            checkerboard: false,
+            thumbnails: false,
+            info: false,
+            info_scroll: 0,
+            extras: Default::default(),
             session: 0,
             direction: 1,
             minimized: false,
             fast_browse: false,
             presented: None,
             taps: VecDeque::new(),
+            tap_armed: false,
             title: String::new(),
             details: String::new(),
             position: String::new(),
             zoom: "Fit".into(),
         }
     }
+    /// Hidden submission benchmarks time the initial still, not playback.
+    pub fn benchmark(hwnd: HWND) -> Self {
+        let mut v = Self::new(hwnd, true);
+        v.window = 0;
+        v
+    }
     pub fn model(&self) -> Model<'_> {
         Model {
+            checkerboard: self.checkerboard,
+            strip: self.thumbnails,
+            tiles: &self.extras.tiles,
+            info: self.info,
+            rows: &self.extras.rows,
+            offset: self.info_scroll,
+            note: self.player.note.as_deref(),
             w: self.w,
             h: self.h,
             dark: self.dark,
@@ -112,7 +145,7 @@ impl Viewer {
         self.w = width as f32 / self.scale;
         self.h = height as f32 / self.scale;
         self.maximized = maximized;
-        let (_, _, w, h) = ui::canvas(self.w, self.h, self.fullscreen);
+        let (_, _, w, h) = self.model().canvas();
         self.view.resize(w * self.scale, h * self.scale);
         if self.view.is_fit() && self.zoom != "Fit" {
             self.update_zoom_label();
@@ -123,8 +156,10 @@ impl Viewer {
             self.minimized = minimized;
             if minimized {
                 self.workers.discard();
+                self.extras.clear();
             } else {
                 self.prepare();
+                self.refresh_extras();
             }
         }
     }
@@ -139,7 +174,7 @@ impl Viewer {
     pub fn update_labels(&mut self) {
         self.update_zoom_label();
         self.details.clear();
-        if let Some((_, photo)) = &self.photo {
+        if let Some((_, photo)) = self.displayed() {
             let (mut w, mut h) = (photo.image.width, photo.image.height);
             if self.view.turns() % 2 == 1 {
                 std::mem::swap(&mut w, &mut h);
@@ -155,7 +190,7 @@ impl Viewer {
         }
     }
     pub fn zoom(&mut self, amount: f32, point: Option<(f32, f32)>) {
-        let (x, y, w, h) = ui::canvas(self.w, self.h, self.fullscreen);
+        let (x, y, w, h) = self.model().canvas();
         let (cx, cy) = point
             .map(|(a, b)| (a - x * self.scale, b - y * self.scale))
             .unwrap_or((0.5 * w * self.scale, 0.5 * h * self.scale));
@@ -215,9 +250,15 @@ impl Viewer {
             return false;
         }
         self.presented.get_or_insert(now);
-        !self.gallery.is_scanning() && !self.taps.is_empty()
+        // An animation repaint must not keep resetting the one-shot timer.
+        if self.gallery.is_scanning() || self.taps.is_empty() || self.tap_armed {
+            return false;
+        }
+        self.tap_armed = true;
+        true
     }
     pub fn advance_pending(&mut self) -> bool {
+        self.tap_armed = false;
         if self.presented.is_none() || self.gallery.is_scanning() {
             return false;
         }
@@ -269,6 +310,15 @@ impl Viewer {
     }
     fn begin(&mut self, previous: Option<(PathBuf, Arc<Photo>)>) {
         self.fast_browse &= previous.is_some();
+        self.tap_armed = false;
+        // Only the original poster is eligible for the navigation cache. Retain
+        // the last composited frame for repaints until its replacement loads.
+        if self.photo.is_some()
+            && let Some((serial, frame)) = self.player.displayed()
+        {
+            self.photo = Some((serial, frame.clone()));
+        }
+        self.stop_media();
         self.presented = None;
         self.error = None;
         self.drag = None;
@@ -312,12 +362,17 @@ impl Viewer {
         match result {
             Event::Listed(session, files) if session == self.session => {
                 let before = self.gallery.generation();
-                self.gallery.set_files(files);
+                if self.workers.order == Default::default() {
+                    self.gallery.set_files(files);
+                } else {
+                    self.gallery.set_custom_order(files);
+                }
                 if self.gallery.generation() != before {
                     self.begin(None);
                 } else {
                     self.identify();
                     if !self.loading {
+                        self.refresh_extras();
                         self.prepare();
                     }
                 }
@@ -331,6 +386,11 @@ impl Viewer {
                             self.workers.release(old);
                         }
                         self.error = None;
+                        if self.window != 0 && self.photo.as_ref().is_some_and(|(_, p)| p.candidate)
+                        {
+                            self.start_animation();
+                        }
+                        self.refresh_extras();
                     }
                     Err(msg) => {
                         self.photo = None;
@@ -364,6 +424,127 @@ impl Viewer {
     fn prepare(&self) {
         self.workers.prepare(self.neighbors());
     }
+    fn stop_media(&mut self) {
+        self.player.stop();
+        self.animated = false;
+        self.paused = false;
+        self.extras.clear();
+    }
+    pub fn display_failed(&mut self) {
+        self.stop_media();
+        self.photo = None;
+        self.error = Some("This image could not be displayed on this graphics device.".into());
+    }
+    pub fn animation_state(&self) -> (bool, bool) {
+        (self.animated, self.paused)
+    }
+    pub fn toggle_info(&mut self) {
+        if self.can_interact() || self.info {
+            self.info = !self.info;
+            self.refresh_extras();
+        }
+    }
+    pub fn scroll_info(&mut self, point: (f32, f32), delta: f32) -> bool {
+        let model = self.model();
+        if !model.on_info(point.0 / self.scale, point.1 / self.scale) {
+            return false;
+        }
+        let limit = model.info_limit();
+        self.info_scroll = self
+            .info_scroll
+            .min(limit)
+            .saturating_add_signed(-delta.signum() as isize)
+            .min(limit);
+        true
+    }
+    pub fn update_extras(&mut self) -> bool {
+        self.extras.drain()
+    }
+    pub fn set_grid(&mut self, visible: bool) {
+        self.checkerboard = visible;
+    }
+    pub fn configure(&mut self, prefs: &crate::prefs::Settings) -> Option<PathBuf> {
+        self.speed = prefs.speed;
+        self.dark = prefs.dark;
+        self.set_grid(prefs.checkerboard);
+        let changed = self.thumbnails != prefs.thumbnails;
+        self.thumbnails = prefs.thumbnails;
+        let order = crate::runtime::Order(prefs.sort, prefs.descending);
+        if order != self.workers.order {
+            self.workers.order = order;
+            return self.gallery.current().map(PathBuf::from);
+        }
+        if changed {
+            self.refresh_extras();
+        }
+        None
+    }
+    fn refresh_extras(&mut self) {
+        self.info_scroll = 0;
+        self.extras.clear();
+        if (self.info || self.thumbnails)
+            && self.can_interact()
+            && !self.minimized
+            && !self.gallery.is_scanning()
+            && let Some(photo) = self.displayed().map(|(_, p)| p.clone())
+        {
+            self.extras.request(
+                self.window,
+                &self.gallery,
+                &photo,
+                self.info,
+                self.thumbnails,
+            );
+        }
+    }
+    pub fn displayed(&self) -> Option<(u64, &Arc<Photo>)> {
+        self.player
+            .displayed()
+            .or_else(|| self.photo.as_ref().map(|(id, p)| (*id, p)))
+    }
+    fn start_animation(&mut self) {
+        if let Some((_, photo)) = &self.photo
+            && let Some(path) = self.gallery.current()
+        {
+            self.player
+                .start(self.window, path.to_owned(), photo.revision);
+            self.animated = true;
+            self.paused = false;
+        }
+    }
+    pub fn toggle_animation(&mut self) {
+        if !self.animated || !self.can_interact() {
+            return;
+        }
+        if !self.player.active() {
+            self.start_animation();
+        } else {
+            self.paused = !self.paused;
+        }
+    }
+    pub fn tick(&mut self, now: Instant) -> (bool, Option<Duration>) {
+        if self.paused || self.minimized || !self.animated {
+            return (false, None);
+        }
+        let Some((_, source)) = &self.photo else {
+            return (false, None);
+        };
+        let first = self.player.displayed().is_none();
+        let changed = self.player.tick(source, now);
+        if first
+            && let Some((_, p)) = self.player.displayed()
+            && (source.image.width, source.image.height) != (p.image.width, p.image.height)
+        {
+            self.view.set_image(p.image.width, p.image.height);
+            self.update_labels();
+            self.refresh_extras();
+        }
+        if !self.player.active() {
+            self.animated = self.player.displayed().is_some();
+            self.paused = self.animated;
+        }
+        (changed, self.player.remaining(now))
+    }
     pub fn can_interact(&self) -> bool {
         !self.loading
             && self
@@ -375,7 +556,7 @@ impl Viewer {
         if !self.can_interact() {
             return None;
         }
-        let (_, photo) = self.photo.as_ref()?;
+        let (_, photo) = self.displayed()?;
         Some((
             self.gallery.current()?.into(),
             photo.clone(),

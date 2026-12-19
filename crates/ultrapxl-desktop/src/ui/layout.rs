@@ -44,7 +44,7 @@ pub(super) struct Layout {
 impl Layout {
     pub fn new(m: &Model<'_>) -> Self {
         use Button::*;
-        let (_, top, _, height) = canvas(m.w, m.h, m.fullscreen);
+        let (_, top, _, height) = m.canvas();
         let mut l = Self {
             controls: Vec::with_capacity(16),
             title_end: m.w,

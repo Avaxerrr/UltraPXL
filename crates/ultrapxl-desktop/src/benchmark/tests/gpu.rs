@@ -9,7 +9,7 @@ fn capture(surface: &Surface, renderer: &mut Renderer, v: &Viewer) -> Result<Pai
         v.scale * 96.,
         &v.model(),
         &v.view,
-        v.photo.as_ref().map(|(id, photo)| (*id, photo)),
+        v.displayed(),
         Some(&mut p),
     )?;
     Ok(p)
@@ -115,5 +115,66 @@ fn large_textures_replace_cleanly_and_pan_to_the_last_pixel() -> Result<()> {
             &corner[..3]
         );
     }
+    Ok(())
+}
+
+#[test]
+fn animated_frames_upload_and_keep_the_current_view() -> Result<()> {
+    let surface = Surface::new(false)?;
+    let mut renderer = Renderer::new()?;
+    let mut v = Viewer::new(surface.hwnd, true);
+    v.fullscreen = true;
+    v.chrome = false;
+    v.resize(240, 180, 96, false);
+    for ext in ["apng", "gif", "webp"] {
+        v.open(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../ultrapxl-image/src/animation/fixtures/slide.{ext}"
+        )));
+        wait_for_frame(&mut v)?;
+        v.view.actual();
+        let mut now = Instant::now();
+        let limit = now + Duration::from_secs(4);
+        for expected in [[0u8, 0, 255], [255, 0, 0]] {
+            while !v.tick(now).0 {
+                assert!(Instant::now() < limit);
+                std::thread::yield_now();
+            }
+            let mut frame = capture(&surface, &mut renderer, &v)?;
+            if frame.backend != "flip" {
+                return Ok(());
+            }
+            let bytes = frame.capture.take().unwrap();
+            let i = (90 * 240 + 119) * 4;
+            assert_eq!(bytes[i..i + 3], expected, "{ext}");
+            assert!(!v.view.is_fit());
+            now += Duration::from_secs(1);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn checkerboard_stays_inside_the_image_and_does_not_reupload() -> Result<()> {
+    let surface = Surface::new(false)?;
+    let mut renderer = Renderer::new()?;
+    let mut v = Viewer::new(surface.hwnd, true);
+    v.fullscreen = true;
+    v.chrome = false;
+    v.resize(240, 180, 96, false);
+    v.open(fixtures().join("grid.png"));
+    wait_for_frame(&mut v)?;
+    let before = capture(&surface, &mut renderer, &v)?;
+    if before.backend != "flip" {
+        return Ok(());
+    }
+    let a = before.capture.unwrap();
+    v.set_grid(true);
+    let after = capture(&surface, &mut renderer, &v)?;
+    assert_eq!(after.upload, "none");
+    let b = after.capture.unwrap();
+    let i = (89 * 240 + 119) * 4;
+    assert_ne!(&a[i..i + 3], &b[i..i + 3]);
+    assert_eq!(&a[..i], &b[..i]);
+    assert_eq!(&a[i - 4..i], &b[i - 4..i]);
     Ok(())
 }

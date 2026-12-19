@@ -1,5 +1,8 @@
 //! Directory discovery and photo scheduling run independently.
+pub mod extras;
 mod photos;
+pub mod playback;
+use crate::prefs::SortBy;
 pub use photos::LoadProfile;
 use photos::Photos;
 
@@ -37,6 +40,7 @@ pub fn revision(path: &Path) -> Option<Revision> {
 pub struct Photo {
     pub image: Image,
     pub revision: Revision,
+    pub candidate: bool,
     // The original decode may have happened entirely before selection.
     decode_us: u128,
     codec: &'static str,
@@ -83,7 +87,7 @@ impl Completions {
 // Reuse the directory worker, which is normally idle during browsing, to
 // release large pixel allocations off the input thread. A scan always wins.
 enum FolderJob {
-    Scan(u64, PathBuf, Option<Arc<OnceLock<PathBuf>>>),
+    Scan(u64, PathBuf, Option<Arc<OnceLock<PathBuf>>>, Order),
     Release(Arc<Photo>),
 }
 struct Mailbox<T> {
@@ -145,10 +149,33 @@ fn decode(
         revision: rev,
         decode_us,
         codec: decoder.last_backend(),
+        candidate: decoder.animation_candidate(),
     }))
 }
 
-fn list(path: &Path) -> Vec<PathBuf> {
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct Order(pub SortBy, pub bool);
+
+impl Order {
+    fn apply(self, files: &mut [PathBuf]) {
+        // Always resolve ties in deterministic natural name order.
+        ultrapxl_core::sort_paths(files);
+        match self.0 {
+            SortBy::Name => {}
+            SortBy::Date => {
+                files.sort_by_cached_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok())
+            }
+            SortBy::Size => files.sort_by_cached_key(|p| fs::metadata(p).ok().map(|m| m.len())),
+            SortBy::Type => {
+                files.sort_by_cached_key(|p| p.extension().unwrap_or_default().to_ascii_lowercase())
+            }
+        }
+        if self.1 {
+            files.reverse();
+        }
+    }
+}
+fn list(path: &Path, order: Order) -> Vec<PathBuf> {
     let Some(dir) = path.parent().and_then(|p| fs::read_dir(p).ok()) else {
         return Vec::new();
     };
@@ -158,12 +185,13 @@ fn list(path: &Path) -> Vec<PathBuf> {
         .map(|e| e.path())
         .filter(|p| supported(p))
         .collect();
-    ultrapxl_core::sort_paths(&mut files);
+    order.apply(&mut files);
     files
 }
 
 pub struct Workers {
     scan: Mailbox<FolderJob>,
+    pub order: Order,
     photos: Photos,
     results: Arc<Mutex<Completions>>,
     #[cfg(test)]
@@ -193,10 +221,18 @@ impl Workers {
         };
         let scanned = notify.clone();
         let scan = Mailbox::spawn("folder", move |job| match job {
-            FolderJob::Scan(session, path, hint) => {
-                let files = list(&path);
+            FolderJob::Scan(session, path, hint, order) => {
+                let files = list(&path, order);
                 if let Some(hint) = hint
-                    && let Some(next) = ultrapxl_core::next_after(&files, &path)
+                    && let Some(next) = if order == Order::default() {
+                        ultrapxl_core::next_after(&files, &path)
+                    } else {
+                        files
+                            .iter()
+                            .position(|p| p == &path)
+                            .and_then(|i| files.get(i + 1))
+                            .map(PathBuf::as_path)
+                    }
                 {
                     let _ = hint.set(next.to_owned());
                 }
@@ -207,6 +243,7 @@ impl Workers {
         let photos = Photos::spawn(notify);
         Self {
             scan,
+            order: Order::default(),
             photos,
             results,
             #[cfg(test)]
@@ -225,7 +262,8 @@ impl Workers {
             results.session = session;
             results.listing = None;
         }
-        self.scan.send(FolderJob::Scan(session, path, hint))
+        self.scan
+            .send(FolderJob::Scan(session, path, hint, self.order))
     }
     pub fn select(
         &self,
@@ -307,6 +345,7 @@ mod tests {
                 },
                 decode_us: 0,
                 codec: "test",
+                candidate: false,
             })
         };
         let retired = large();

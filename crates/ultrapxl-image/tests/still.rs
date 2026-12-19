@@ -1,0 +1,247 @@
+//! Two synthetic 8×8 squares encoded independently with Pillow, libheif,
+//! libavif and libjxl. Keep separate from the tiny WIC regression grids.
+
+use std::{
+    fs::{self, File},
+    io::Write,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
+};
+use ultrapxl_image::{Cancellation, Decoder, Image, decode, supported};
+
+fn fixture(format: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/still")
+        .join(format!("colors.{format}"))
+}
+
+#[test]
+fn raw_requires_a_real_windows_camera_decoder() {
+    for ext in ultrapxl_image::RAW_EXTENSIONS {
+        assert!(ultrapxl_image::camera_raw(&fixture(&ext.to_uppercase())));
+        assert!(supported(&fixture(ext)));
+    }
+    assert!(!ultrapxl_image::camera_raw(&fixture("tif")));
+    for data in [include_bytes!("fixtures/grid.tiff").as_slice(), b"broken"] {
+        let err = decode_bytes(data, "NEF").unwrap_err();
+        assert!(err.contains("Raw Image Extension"), "{err}");
+    }
+}
+
+fn psd(compression: u16, resources: &[u8]) -> Vec<u8> {
+    let mut bytes = b"8BPS\0\x01\0\0\0\0\0\0\0\x03".to_vec();
+    bytes.extend(1u32.to_be_bytes());
+    bytes.extend(3u32.to_be_bytes());
+    bytes.extend([0, 8, 0, 3]);
+    bytes.extend([0; 4]);
+    bytes.extend((resources.len() as u32).to_be_bytes());
+    bytes.extend(resources);
+    bytes.extend([0; 4]);
+    bytes.extend(compression.to_be_bytes());
+    bytes
+}
+
+#[test]
+fn psd_preview_decodes_uncompressed_and_packbits_planes() {
+    assert!(supported(&fixture("PSD")));
+    let mut plain = psd(0, &[]);
+    plain.extend([10, 20, 30, 4, 4, 4, 22, 21, 20]);
+    let mut rle = psd(1, b"8BIM\x04\x21\0\0\0\0\0\x05\0\0\0\x01\x01\0");
+    rle.extend([0, 4, 0, 2, 0, 5, 2, 10, 20, 30, 254, 4, 128, 2, 22, 21, 20]);
+    for bytes in [plain, rle] {
+        let frame = decode_bytes(&bytes, "psd").unwrap();
+        assert_eq!(
+            frame.pixels,
+            [22, 4, 10, 255, 21, 4, 20, 255, 20, 4, 30, 255]
+        );
+        assert!(decode_bytes(&bytes[..bytes.len() - 1], "psd").is_err());
+    }
+}
+
+#[test]
+fn psd_preview_rejects_missing_composite_unsupported_and_overlong_runs() {
+    let mut missing = psd(0, b"8BIM\x04\x21\0\0\0\0\0\x05\0\0\0\x01\0\0");
+    missing.extend([0; 9]);
+    assert!(
+        decode_bytes(&missing, "psd")
+            .unwrap_err()
+            .contains("Maximize Compatibility")
+    );
+    let mut huge = psd(0, &[]);
+    huge[18..22].copy_from_slice(&u32::MAX.to_be_bytes());
+    let mut alpha = psd(0, &[]);
+    alpha[13] = 4;
+    let mut bad = psd(1, &[]);
+    bad.extend([0, 2, 0, 2, 0, 2, 253, 4, 254, 4, 254, 4]);
+    for bytes in [huge, alpha, bad, psd(2, &[])] {
+        assert!(decode_bytes(&bytes, "psd").is_err());
+    }
+}
+
+fn decode_bytes(bytes: &[u8], ext: &str) -> Result<Image, String> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let temp = std::env::temp_dir().join(format!(
+        "ultrapxl-still-{}-{}.{ext}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    File::create_new(&temp).unwrap().write_all(bytes).unwrap();
+    let result = decode(&temp);
+    fs::remove_file(temp).unwrap();
+    result
+}
+
+const FORMATS: [&str; 5] = ["heic", "avif", "jxl", "qoi", "tga"];
+
+#[test]
+fn svg_rasterizes_paths_at_intrinsic_size_with_single_premultiplication() {
+    let xml = br##"<?xml version="1.0"?>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3 2">
+           <path fill="#c80064" fill-opacity="0.5" d="M0 0H2V2H0Z"/>
+        </svg>"##;
+    let frame = decode_bytes(xml, "SVG").unwrap();
+    assert_eq!((frame.width, frame.height), (3, 2));
+    for row in frame.pixels.as_chunks::<12>().0 {
+        assert_eq!(row, &[50, 0, 100, 128, 50, 0, 100, 128, 0, 0, 0, 0]);
+    }
+}
+
+#[test]
+fn svg_rejects_external_images_scripts_text_and_excessive_canvases() {
+    for content in [
+        "<image href='local.png'/>",
+        "<script/>",
+        "<foreignObject/>",
+        "<text>unsupported</text>",
+        "<filter/>",
+        "<mask/>",
+        "<animate/>",
+        "<pattern/>",
+    ] {
+        let xml =
+            format!("<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'>{content}</svg>");
+        assert!(decode_bytes(xml.as_bytes(), "svg").is_err(), "{content}");
+    }
+    for xml in [
+        "<svg xmlns='http://www.w3.org/2000/svg' width='6400' height='6400'/>",
+        "<svg xmlns='http://www.w3.org/2000/svg' width='20000' height='1'/>",
+        "<!DOCTYPE svg [<!ENTITY name 'test'>]><svg xmlns='http://www.w3.org/2000/svg'/>",
+        "<svg><broken>",
+    ] {
+        assert!(decode_bytes(xml.as_bytes(), "svg").is_err(), "{xml}");
+    }
+    assert!(decode_bytes(&vec![b' '; 4 * 1024 * 1024 + 1], "svg").is_err());
+}
+
+#[test]
+fn still_codecs_preserve_color_alpha_and_full_size() {
+    let mut decoder = Decoder::default();
+    for format in FORMATS {
+        let path = fixture(format);
+        assert!(supported(&path));
+        let mut calls = 0;
+        let image = decoder
+            .decode_if(&path, |bytes| {
+                calls += 1;
+                bytes == 16 * 8 * 4
+            })
+            .unwrap_or_else(|e| panic!("{format}: {e}"));
+        assert_eq!(calls, 1);
+        assert_eq!(decoder.last_backend(), format);
+        assert_eq!((image.width, image.height), (16, 8));
+        for (i, pixel) in image.pixels.as_chunks::<4>().0.iter().enumerate() {
+            let expected = if i % 16 < 8 {
+                [30, 60, 240, 255]
+            } else {
+                [112, 60, 12, 128]
+            };
+            // HEIC and AVIF round RGB through YCbCr. Other fixtures are lossless.
+            let tolerance = if matches!(format, "heic" | "avif") {
+                3
+            } else {
+                0
+            };
+            assert_eq!(pixel[3], expected[3], "{format}");
+            assert!(
+                pixel
+                    .iter()
+                    .zip(expected)
+                    .all(|(x, y)| x.abs_diff(y) <= tolerance),
+                "{format} pixel {i}: {pixel:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn new_codecs_obey_budget_and_recover_on_same_worker() {
+    let mut decoder = Decoder::default();
+    for format in FORMATS {
+        let path = fixture(format);
+        assert!(decoder.decode_bounded(&path, 511).is_err());
+        let token = Cancellation::default();
+        assert!(
+            decoder
+                .decode_while(
+                    &path,
+                    |_| {
+                        token.cancel();
+                        true
+                    },
+                    &token
+                )
+                .is_err()
+        );
+        assert_eq!(
+            decoder.decode_bounded(&path, 512).unwrap().pixels.len(),
+            512
+        );
+        let data = fs::read(path).unwrap();
+        assert!(
+            decode_bytes(&data[..data.len() / 2], format).is_err(),
+            "{format}"
+        );
+    }
+}
+
+#[test]
+fn content_overrides_extension_except_for_signatureless_tga() {
+    for format in ["heic", "avif", "jxl", "qoi"] {
+        let data = fs::read(fixture(format)).unwrap();
+        assert_eq!(
+            decode_bytes(&data, "jpg").unwrap().pixels,
+            decode(&fixture(format)).unwrap().pixels
+        );
+    }
+    assert_eq!(
+        decode_bytes(&fs::read(fixture("heic")).unwrap(), "HEIF")
+            .unwrap()
+            .width,
+        16
+    );
+    assert_eq!(
+        decode_bytes(include_bytes!("fixtures/grid.jpeg"), "tga")
+            .unwrap()
+            .width,
+        3
+    );
+}
+
+#[test]
+fn netpbm_rgb_grayscale_bitmap_and_alpha() {
+    for ext in ["pBm", "pGm", "pPm", "pAm", "pNm"] {
+        assert!(supported(&fixture(ext)));
+    }
+    for (bytes, expected) in [
+        (b"P1\n1 1\n0\n".as_slice(), [255,255,255,255]),
+        (b"P2\n1 1\n255\n128\n", [128,128,128,255]),
+        (b"P3\n1 1\n255\n10 20 30\n", [30,20,10,255]),
+        (b"P4\n1 1\n\x80", [0,0,0,255]),
+        (b"P5\n1 1\n65535\n\x80\x80", [128,128,128,255]),
+        (b"P6\n1 1\n255\n\x01\x02\x03", [3,2,1,255]),
+        (b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n\x18\x78\xe0\x80",[112,60,12,128]),
+    ] {
+        assert_eq!(decode_bytes(bytes,"pnm").unwrap().pixels,expected);
+    }
+    assert!(decode_bytes(b"P6\n20000 1\n255\n", "pnm").is_err());
+}

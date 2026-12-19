@@ -152,3 +152,15 @@ fn large_folder_keeps_selected_identity() {
     assert_eq!(gallery.index(), Some(4999));
     assert_eq!(gallery.neighbor(1), Some(Path::new("album/shot5000.jpg")));
 }
+
+#[test]
+fn custom_listing_preserves_relative_navigation_and_spelling() {
+    let mut gallery = ultrapxl_core::Gallery::default();
+    gallery.open("B.jpg".into());
+    gallery.navigate(1);
+    gallery.set_custom_order(vec!["z.jpg".into(), "b.jpg".into(), "a.jpg".into()]);
+    assert_eq!(gallery.current().unwrap(), std::path::Path::new("a.jpg"));
+    assert_eq!(gallery.neighbor(-1).unwrap(), std::path::Path::new("B.jpg"));
+    gallery.set_custom_order(vec![]);
+    assert_eq!(gallery.current().unwrap(), std::path::Path::new("a.jpg"));
+}

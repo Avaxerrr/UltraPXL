@@ -4,9 +4,9 @@
 
 **Architecture — a modular monolith with a functional core and a Windows host.** Ship one process and one executable. Keep viewer decisions in plain Rust. The host performs I/O and owns native resources. Small typed messages connect them.
 
-### Current 0.1.6 implementation
+## Current implementation
 
-- [Core](../crates/ultrapxl-core/src/lib.rs) owns gallery navigation, natural order, viewport math, and cache limits. The [decoding engine](../crates/ultrapxl-image/src/engine.rs) dispatches to Rust JPEG, PNG and WebP codecs or Windows Imaging Component (WIC). Both crates are independent.
+- [Core](../crates/ultrapxl-core/src/lib.rs) owns gallery navigation, natural order, viewport math, and cache limits. The [decoding engine](../crates/ultrapxl-image/src/engine.rs) dispatches to dedicated Rust codecs or Windows Imaging Component (WIC). Both crates are independent.
 - [Viewer](../crates/ultrapxl-desktop/src/viewer.rs) coordinates the gallery, viewport, presentation, and generation checks. [Runtime](../crates/ultrapxl-desktop/src/runtime.rs) separates directory discovery from [photo scheduling](../crates/ultrapxl-desktop/src/runtime/photos.rs). One worker handles selections. Two others can decode predicted neighbors. Each owns its decoder. A selection matching work in flight reuses the result. An unrelated selection can proceed while prediction is busy. The scheduler lock covers bookkeeping and never wraps a file read or decode.
 - [Window](../crates/ultrapxl-desktop/src/window.rs) dispatches native messages through separate frame, action, and pointer modules. [UI](../crates/ultrapxl-desktop/src/ui.rs) owns controls, layout, and hit testing. [Rendering](../crates/ultrapxl-desktop/src/render.rs) uses a Direct2D device context on a [DXGI swap chain](../crates/ultrapxl-desktop/src/render/flip.rs) when available. A Direct2D window target remains the fallback.
 - The folder worker checks once whether all filenames share the same byte offset. If so, the natural comparator can use those suffixes directly. Irregular paths use the general comparator. Both handle numeric runs, ASCII case and native path tie breakers identically. A binary search locates the exact opened path for the first prediction. The gallery still handles spelling differences and missing entries.
@@ -18,16 +18,37 @@ Opening a file, clicking Next, and pressing Right all follow the same update pat
 
 ## Decoding engine
 
-Each worker owns one decoder. The engine reads the signature, applies a format policy and returns one oriented, tightly packed BGRA8 image. A request reserves the exact output size before allocating the frame. If a specialized codec declines or fails, its buffers drop before WIC retries on the same file handle. The fallback can reuse only an identical approved shape. Cancellation and budget rejection end the request. No fallback bypasses those decisions.
+UltraPXL owns the selection, memory limits, cancellation, orientation and pixel conversion around existing codecs. Implementing JPEG or PNG decoding algorithms from scratch would add a maintenance burden. The [codec experiments](verification.md#desktop-results-for-016) measured speed and pixel differences against WIC to decide which files benefit from a dedicated Rust path.
+
+Each worker owns one decoder. The engine reads the signature, applies a format policy and returns one oriented, tightly packed BGRA8 image. A request reserves the exact output size before allocating the frame. When a JPEG or PNG adapter requests fallback, its buffers drop before WIC retries on the same file handle. WebP uses a dedicated decoder and returns errors directly. The fallback can reuse only an identical approved shape. Cancellation and budget rejection end the request. No fallback bypasses those decisions.
 
 | Path | When used | Resource behavior |
 | --- | --- | --- |
 | [JPEG](../crates/ultrapxl-image/src/jpeg.rs) | Strict [zune-jpeg](https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg) decoding for three-component YCbCr files with supported sampling, a readable header in the first 64 KiB and at most 16 MiB of encoded data | Probe before loading the file. Write straight to BGRA. The compressed copy lasts for one decode and is separate from the speculative pixel budget. The codec polls the cancellation token. |
 | [PNG](../crates/ultrapxl-image/src/png.rs) | Static non-interlaced 8-bit images of at least one million pixels. Minimum file bytes per pixel are 0.5 for RGB, grayscale and indexed files, 1 for grayscale with alpha and 1.5 for RGBA. | The [PNG reader](https://docs.rs/png/0.18.1/png/struct.Reader.html) streams rows into the final buffer. Check cancellation every 32 rows. The [decoder limit](https://docs.rs/png/0.18.1/png/struct.Decoder.html#method.set_limits) is 8 MiB for its tracked intermediate allocations. Highly compressible images usually benefit from WIC. |
 | [WebP](../crates/ultrapxl-image/src/webp.rs) | RIFF WebP content, independent of Windows extensions | Decode through image-webp. Expand opaque RGB backwards in groups of four pixels or premultiply RGBA in place. |
+| [Additional stills](../crates/ultrapxl-image/src/still.rs) | HEIC/HEIF and AVIF via `heifer`, JPEG XL via `jxl`, QOI, TGA and Netpbm via `image` | Verify output dimensions and reserve full-size storage. The primary image or first visible frame is used. TGA requires its filename extension and a plausible header. |
+| [SVG](../crates/ultrapxl-image/src/still/svg.rs) and [PSD](../crates/ultrapxl-image/src/still/psd.rs) | Restricted static SVG rendering via `resvg` and RGB PSD version 1 merged previews | No SVG image fetching. Skip Photoshop layer data and decode only the compatibility image. See [limits](../README.md#formats-and-limits). |
 | [WIC](../crates/ultrapxl-image/src/wic.rs) | Remaining formats, unsupported variants, and JPEG or PNG requiring a quarter-turn transpose | Use [CopyPixels](https://learn.microsoft.com/en-us/windows/win32/api/wincodec/nf-wincodec-iwicbitmapsource-copypixels) on the worker. Transposed reads poll between bands. A single native decode or WebP call may run to completion. |
 
 A new selection cancels the previous foreground token. Removing a prediction from the active plan cancels its token unless it became the selection. Active reservations stay charged until work exits. Returning to a canceled prediction permits a retry after it exits. Generation and file revision checks still control delivery. Cancellation saves work and never changes tap ordering or the held-key interval.
+
+### Animated images
+
+[Animation readers](../crates/ultrapxl-image/src/animation.rs) stream GIF, APNG and animated WebP frames. A signature check marks potential animations during still decoding. The selected image starts a [playback worker](../crates/ultrapxl-desktop/src/runtime/playback.rs) on demand. Folder predictions only decode the initial still. WIC or the WebP still decoder must be able to open that image first.
+
+- The worker sends one composited frame and waits for acknowledgement. Dropping the session disconnects its channels so old frames cannot enter a newer session. A separate frame identifier forces a texture update without changing gallery identity. The navigation cache retains the original still.
+- The viewer uses the encoded delays with a 10 ms floor. Windows timers and decoding can extend them. The worker reopens the stream at loop boundaries and checks file revision. A finite animation stops on its last frame.
+- Pausing and minimizing stop advancement. The selected still, displayed frame, one pending frame, composition buffers and codec memory can coexist. The 48 MiB limit is per canvas. Playback errors leave the available image visible. An APNG may have a separate static poster.
+- A repaint can arm the timer for a queued arrow tap only once. Animation frames or metadata updates must never indefinitely postpone a discrete step.
+
+### Optional photo tools
+
+[Settings](../crates/ultrapxl-desktop/src/settings.rs) works on a copy of the [preferences](../crates/ultrapxl-desktop/src/prefs.rs). [Shortcut definitions](../crates/ultrapxl-desktop/src/commands/shortcuts.rs) feed the editor, help, menu labels and dispatch. Changing sort reopens the current path and requests a fresh listing. The worker resolves ties by natural name and reverses the resulting order for descending sorts. The core keeps pending jumps relative to the opened path.
+
+The [details worker](../crates/ultrapxl-desktop/src/runtime/extras.rs) reads up to 2 MiB for selected EXIF fields and produces thumbnail tiles on request. Thumbnails use the selected pixels or a separate sequential decode with a limit of 64 MiB or the current prediction budget, whichever is smaller. This temporary allocation is separate from the normal neighbor cache. The worker keeps up to 12 small thumbnails, each at most 128 × 96 pixels. Numbered placeholders cover oversized, inaccessible or skipped files. [Panel geometry](../crates/ultrapxl-desktop/src/ui/panels.rs) is shared by rendering, zoom and hit testing. Closing a panel or navigating cancels obsolete requests.
+
+[Printing](../crates/ultrapxl-desktop/src/shell/print.rs) uses the current full-size frame, applies view rotation and composites transparency over white. The Windows printer chooser and driver submission run synchronously. A slow driver can block the viewer. See [color management](color-management.md) for display and print limitations.
 
 ## Full-resolution inspection
 
@@ -47,108 +68,64 @@ These implementation choices preserve full-resolution inspection.
 
 ## Dependency rules
 
-Arrows show allowed **compile-time dependencies** between project crates. Decoding and presentation run in the same process on different threads.
+The arrows show the [desktop package's](../crates/ultrapxl-desktop/Cargo.toml) direct dependencies on other workspace members in 0.1.8. The [core](../crates/ultrapxl-core/Cargo.toml) has no dependencies. The [image crate](../crates/ultrapxl-image/Cargo.toml) uses Windows imaging APIs and Rust codecs independently of the core.
 
 ```mermaid
 flowchart LR
-    host["ultrapxl-desktop<br/>Windows executable"] --> core["ultrapxl-core<br/>State, actions, policies"]
-    host --> image["ultrapxl-image<br/>Still and animated decoders"]
-    image -->|media contracts only| core
+    host["ultrapxl-desktop<br/>Windows application"] --> core["ultrapxl-core<br/>Navigation, viewport and cache policy"]
+    host --> image["ultrapxl-image<br/>Still-image decoding"]
 ```
 
-| Owner | Owns | Keep out |
-| --- | --- | --- |
-| `ultrapxl-core` | Selection, folder order, navigation, viewport math, command availability, cache policy, typed requests and outcomes | Windows APIs, file access, codecs, wall clock, threads, GPU handles, pixel buffers in viewer state |
-| `ultrapxl-image` | Decoder registry, metadata, orientation extraction, scaled and full decode, format-specific safety checks, output pixel buffers | Window state, navigation, global caches, GPU uploads, direct UI callbacks |
-| `ultrapxl-desktop` | Composition, message loop, native frame, file and shell adapters, worker scheduling, settings persistence, cache storage, rendering | Duplicate navigation, selection, zoom, and eviction rules |
+## Source map
 
-The core exports a narrow `media` module for shared value types such as source identity, requested size, pixel format, orientation, and error kind. It never imports an adapter. Keep the decoder dependent only on these types. Enforce crate edges through manifests and check module-level conventions in review. Extract a contracts crate only if independent backends make that worthwhile.
-
-## Proposed source map
-
-This is a placement guide for implementation. Create files as behavior arrives. Each leaf under `src/` stands for a Rust module or a file. Configure the desktop package to produce `UltraPXL.exe`. Keep workspace members private to the repository with Cargo's `publish = false` until there is a reason to publish a package.
-
-```text
-Cargo.toml                       workspace and release profiles
-crates/
-  ultrapxl-core/src/
-    lib.rs                       small public surface
-    viewer.rs                    route actions and compose transitions
-    navigation.rs                folder order, selection, pending movement
-    viewport.rs                  fit, actual size, anchor, pan, rotation
-    loading.rs                   request generations and quality upgrades
-    cache.rs                     byte budgets, admission and eviction policy
-    media.rs                     plain media types and failure categories
-  ultrapxl-image/src/
-    lib.rs                       supported formats and decode entry point
-    limits.rs                    checked dimensions, strides, frame limits
-    jpeg.rs, png.rs              adapters as required by decoder choice
-  ultrapxl-desktop/src/
-    main.rs                      construct dependencies and run the host
-    runtime/                     event dispatch, workers, job and buffer ownership
-    platform/                    Win32 window, input, DPI, shell, accessibility
-    ui/                          layout, command bindings, theme, toolbar
-    render/                      device, upload, textures, draw and present
-    storage/                     directory reads, file identity, local preferences
-    metrics.rs                   optional local performance markers
-```
+| Responsibility | Where to look |
+| --- | --- |
+| File selection, folder order | Core [gallery](../crates/ultrapxl-core/src/navigation.rs) and [natural ordering](../crates/ultrapxl-core/src/ordering.rs) |
+| View geometry and memory policy | Core [viewport](../crates/ultrapxl-core/src/viewport.rs) and [cache limits](../crates/ultrapxl-core/src/cache.rs) |
+| Decoded image contract, dimensions, file extensions | Image [public types and limits](../crates/ultrapxl-image/src/lib.rs), [codec selection](#decoding-engine) and [orientation](../crates/ultrapxl-image/src/orientation.rs) |
+| Startup, preferences, shell and clipboard | Desktop [entry point](../crates/ultrapxl-desktop/src/main.rs), [preferences](../crates/ultrapxl-desktop/src/prefs.rs) and [shell](../crates/ultrapxl-desktop/src/shell.rs) |
+| Keyboard, menus, frame and mouse | [Commands](../crates/ultrapxl-desktop/src/commands.rs), [action dispatch](../crates/ultrapxl-desktop/src/window/actions.rs), [frame](../crates/ultrapxl-desktop/src/window/frame.rs) and [pointer handling](../crates/ultrapxl-desktop/src/window/pointer.rs) |
+| Selection, presentation state, tap queue | Desktop [viewer](../crates/ultrapxl-desktop/src/viewer.rs) and [held-key timer](../crates/ultrapxl-desktop/src/window/hold.rs) |
+| Directory scans, file revisions, decoding jobs and preloading | [Runtime](../crates/ultrapxl-desktop/src/runtime.rs) and [photo scheduler](../crates/ultrapxl-desktop/src/runtime/photos.rs) |
+| Control layout, drawing and presentation | [Layout](../crates/ultrapxl-desktop/src/ui/layout.rs), [drawing](../crates/ultrapxl-desktop/src/ui/draw.rs), [renderer](../crates/ultrapxl-desktop/src/render.rs) and [flip presentation](../crates/ultrapxl-desktop/src/render/flip.rs) |
+| Measurement | [Benchmark entry point and report writer](../crates/ultrapxl-desktop/src/benchmark.rs) and [test methods](verification.md#benchmark-mode) |
 
 Keep fields private to the module that maintains their invariants. Use functions for calculations, enums for a fixed set of actions and outcomes, and traits where implementations actually vary. Avoid an application-wide service locator, shared mutable viewer singleton, generic event bus, or a miscellaneous `utils.rs`. Pass the smallest inputs required. Split a file when it acquires a second independent responsibility.
 
 ## The update path
 
-Only the window thread updates the viewer model. Its synchronous operation is conceptually `update(state, action) -> effects`. It may mutate exclusively owned state. Given the same state and action sequence, it should produce the same transitions and effects. Supply elapsed time, pressure signals, and worker outcomes explicitly.
+Only the window thread updates the viewer. To trace a press of Right through the application, follow these steps.
 
-```mermaid
-flowchart TD
-    input["Key, click, drop or completion"] --> action["Typed action"]
-    action --> update["Core update"]
-    update --> view["Read-only view model"]
-    view --> render["Layout and draw"]
-    update --> effect["Requested work"]
-    effect --> host["Host dispatch"]
-    host --> worker["File or decoder worker"]
-    worker -->|queued result| action
-```
+1. The window routes a discrete step or a timed repeat to `Viewer::step`. An early tap can wait for the preceding selection to draw. Repeats do not accumulate.
+2. `Viewer::advance` asks the core gallery to move. A changed generation starts a request through `Viewer::begin`. Opening a new file also starts a folder scan.
+3. The scheduler looks for a reusable frame or a matching decode already in flight. Otherwise a worker reads the file and decodes it. Workers publish owned results and post a wake-up to the window.
+4. `Viewer::drain` accepts `Event::Listed` for the current folder session and `Event::Loaded` for the current selection generation. A successful photo resets the viewport to the new dimensions. An error clears the old image.
+5. The renderer uploads changed pixels and draws the scene. `Viewer::did_paint` records the first successful presentation of a photo or error so the next queued step can proceed.
 
-| Input | Core decision | Host effect or result |
-| --- | --- | --- |
-| `Open(path)` | Start a new folder session, clear pending moves, select the requested file | Prioritize visible decode. Start directory discovery independently. |
-| `Navigate(+1)` | Move in the current order, or accumulate pending intent | Reuse a matching ready frame, otherwise request the new target. Cancel obsolete work. |
-| `Wheel(anchor, delta)` | Compute anchored transform from oriented image dimensions | Invalidate the canvas and reuse the current bitmap. |
-| `DecodeReady(token, frame_id, info)` | Accept only a matching, useful result | Bind the buffer to a renderable frame or release it. Schedule a repaint. |
-| `DeleteRequested` | Check action availability and bind the selected source | Confirm, recheck the source, request recycling, then report success, cancellation, or failure. |
-
-The UI projects the state. It never changes selection during paint. Shortcuts, menus, and toolbar buttons dispatch identical semantic actions. A file result carries values and identifiers, never a pointer to a window or mutable model. Dispatch completions through a queue to avoid recursive state updates from callbacks.
-
-### Example change — add a Fit toggle
-
-1. In `viewport.rs`, test and implement switching between Fit and actual pixels while keeping the image center stable where possible.
-2. In `viewer.rs`, handle one toggle action and request a redraw using the loaded image.
-3. Bind the toolbar and keyboard to that action in `ui/`. The renderer draws the resulting transform without knowing which input produced it.
-
-No file reader or codec needs to know about a new button. If the feature requires a second zoom formula in the toolbar, revisit the ownership boundary.
+Zooming, panning and rotating an already loaded image reuse its pixels. For example, the zoom control dispatches through `window/actions.rs`, uses `Viewport::fit` or `Viewport::actual` and requests a repaint. No codec change is needed to adjust a shortcut.
 
 ## Correctness under rapid navigation
 
-Separate **requested selection** from **presented content**. A selected photo can be loading, ready at full resolution, or failed. List discovery is independent. A readable photo stays viewable even if folder access fails. Preview cases below describe safeguards for a future experiment.
+Separate **requested selection** from **presented content**. A selected photo can be loading, ready at full resolution, or failed. List discovery is independent. A readable photo stays viewable even if folder access fails. The [viewer tests](../crates/ultrapxl-desktop/src/viewer/tests.rs) exercise ordering and stale completions.
 
-1. Assign a session ID to each Open and a monotonically increasing generation to every selection, including revisits. Tag folder results by session. Tag visible work by session, generation, source revision, and requested representation.
-2. Key reusable content by source identity and revision, decode size, and pixel/color representation. Obtain file metadata off the UI thread. Never key by list index. Revalidate on replacement or explicit reload.
-3. Keep the previous visible frame until a replacement is ready if doing so avoids a flash. Indicate loading, keep its label accurate, and disable file actions. Remove the old frame on terminal failure. A delayed result cannot replace a newer selection or downgrade a sharp image to a preview.
-4. Cancellation saves work. The acceptance check ensures correctness even for non-interruptible decoders. Speculative completions may fill the budgeted cache but cannot change the visible frame. A cache hit is bound to the current request through the same acceptance path.
-
-**Example.** A → B → A creates generations 1, 2, 3. A full image for 3 arrives first. The preview for 3, the error for 2, and the completion for 1 arrive later. The full image for 3 remains visible. All discarded buffers and reservations are released. [Test this sequence directly](verification.md#deterministic-core-tests).
+- **Selection.** A folder session rejects late listings after another Open. The gallery generation distinguishes visits to the same path. In A → B → A, the result of the first A cannot replace the final selection simply because both paths match.
+- **File revision.** Workers compare creation time, last write time and encoded length. These checks can miss a replacement that preserves all three fields. Explicit reload starts a new session. The viewer has no live directory watcher.
+- **Presentation.** Keep the last photo visible while the next loads. File actions require a matching displayed image. A terminal error clears the old frame. Cancellation saves work while the acceptance checks also protect against late results from non-interruptible codecs.
+- **Future previews.** If reduced-resolution decoding is ever introduced, also track representation quality. A late preview must never replace a full frame. See the [test plan](verification.md#deterministic-core-tests).
 
 ## Scheduling and memory
 
-- **Window thread.** Pump messages, apply actions, lay out controls, submit bounded uploads, draw, and present. No synchronous decoding, directory walks, waits on workers, or blocking queue sends. Offload potentially slow shell work to a suitable apartment or use asynchronous shell operations.
-- **Sequential navigation.** Decode completion alone never unlocks another arrow step. Wait for a successful draw of the selected image or its error. Keep discrete taps in order, then use a short one-shot timer between queued steps. The first native repeat starts a [one-shot timer sequence](../crates/ultrapxl-desktop/src/window/hold.rs). Recheck the elapsed time since the first successful draw, using the saved 65, 100 or 150 ms interval. Release cancels further repeats. Loading and idle windows need no repeat polling. A fresh Open, Home, End or direct wheel jump clears pending taps.
-- **Large folders.** Run enumeration and the core's pure ordering function on a worker. Hand off an immutable sorted snapshot with an identity-to-index lookup. The window thread validates the session and swaps the snapshot without sorting or walking the whole folder. Use native path types throughout, including non-UTF-8 paths.
-- **Handoff.** Place owned buffers in a bounded result queue, wake the window once per pending batch, and drain within a frame budget. Use a separate reliable path for control outcomes. Drop stale or speculative data first. Never lose the latest visible request when backpressure clears.
-- **Memory.** Reserve before allocating. Include stride padding and decoder scratch estimates. Use checked arithmetic and hard per-image limits. If a selected image exceeds a limit or cannot be allocated, explain the failure and keep navigation available.
-- **Adaptive policy.** Preserve the selected image at full resolution. Reduce or stop prediction under pressure and release unused preloads on idle or minimize. Never silently lower visible detail to meet a cache budget. Avoid forcing working-set trims that can move the cost to the next interaction.
-- **Shutdown.** Close intake, invalidate the session, cancel work, wake blocked workers, and release resources on their owning threads. Ensure workers can exit without the UI draining completions. Tear down the window without waiting on a hung file read in its callback. Verify process exit in tests.
+- **Window thread.** Directory enumeration and decoding run on workers. The window handles input, viewport changes, uploads and presentation. Shell dialogs, clipboard operations and recycling currently run on the window thread.
+- **Sequential navigation.** The first native repeat starts a [one-shot timer sequence](../crates/ultrapxl-desktop/src/window/hold.rs). Recheck elapsed time since the first successful draw using the saved 65, 100 or 150 ms interval. Release cancels further repeats. A fresh Open, Home, End or direct wheel jump clears pending taps.
+- **Large folders.** The directory worker sorts paths before publishing the listing. It can pass the next path to the first decode worker to start prediction early. The viewer applies the result to the gallery on the window thread.
+- **Preloading.** Prediction skips UNC-style paths, reparse points, files marked offline or for recall, and encoded files over budget. These checks apply to speculative reads. Explicitly opening a file can still cause network access through Windows.
+- **Memory.** The [speculative budget](#current-implementation) covers decoded output. Under pressure, reduce or stop prediction and preserve the selected image at full resolution. Check memory outside that budget separately, especially codec scratch space, clipboard copies and GPU allocations.
+
+## Design constraints for future changes
+
+- Keep handoffs bounded. Stale results can be discarded, but the latest visible request must still reach the window. Avoid blocking sends and waits on the window thread.
+- On shutdown, stop new work and invalidate old requests. Workers must be able to exit without the window draining their results. Test closing during a slow read.
+- If measured delays warrant moving more shell work off the window thread, preserve COM apartment rules, confirmation and file revision checks. Recheck the selected source before applying a delayed result.
 
 ## Windows and rendering
 
@@ -166,11 +143,11 @@ Keep unsafe Rust in small platform or codec adapters, with documented safety inv
 | --- | --- | --- |
 | Add a still format | Decoder adapter, capability list, fixtures | Opens and browses via existing commands. No window branch for the extension. |
 | Add a shortcut | Input mapping or command binding | Matches the existing command and disabled state. |
-| Change prefetch distance | Core policy and policy tests | No decoder or renderer edit. |
+| Change prefetch distance | Viewer neighbor selection, scheduler and cache policy tests | No decoder or renderer edit. |
 | Replace renderer | Host rendering adapter and startup wiring | Same viewport and selection tests pass. |
 | Add video later | Playback adapter, media-specific commands and toolbar, timed presentation | Switching files ends sound and discards late frames. Photo-only startup initializes no playback services. |
 
-Keep a future playback clock, seeking, audio synchronization, and bounded frame queue inside the playback subsystem. The core owns play intent and selected source. The renderer consumes the current frame. Leave room for GPU-backed video surfaces without forcing every frame through a CPU image buffer. Evaluate Media Foundation, FFmpeg, and libmpv when the mixed-media milestone begins. Avoid speculative plugin APIs now.
+Keep a future playback clock, seeking, audio synchronization, and bounded frame queue inside the playback subsystem. Keep playback commands tied to the selected source. The renderer consumes the current frame. Leave room for GPU-backed video surfaces without forcing every frame through a CPU image buffer. Evaluate Media Foundation, FFmpeg, and libmpv when the mixed-media milestone begins. Avoid speculative plugin APIs now.
 
 ## Review rules
 

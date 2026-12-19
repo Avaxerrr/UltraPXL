@@ -224,7 +224,7 @@ fn measure(input: PathBuf, output: PathBuf, options: Options, entered: Instant) 
     }
     let surface = Surface::new(options.immediate)?;
     let mut renderer = Renderer::new()?;
-    let mut v = Viewer::new(surface.hwnd, true);
+    let mut v = Viewer::benchmark(surface.hwnd);
     v.workers.enable_profile();
     v.resize(WIDTH, HEIGHT, 96, false);
     let mut out = BufWriter::new(File::create_new(output)?);

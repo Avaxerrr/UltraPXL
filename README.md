@@ -2,7 +2,9 @@
 
 **A native photo viewer for Windows, written in Rust.** Open a file from Explorer, move through a folder with the arrow keys, and zoom into detail without losing your place.
 
-**Status — 0.1.6 preview for Windows x64.** A working still-image viewer. The design documents describe the longer-term plan, including features outside this preview. The project is intended for open source. A license has yet to be selected.
+**0.1.8 preview · Windows x64 · Photos and animated images**
+
+[Build from source](#build-on-windows) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [License status](#license-status)
 
 ## Try it
 
@@ -10,20 +12,56 @@ Launch `UltraPXL.exe`, then choose **Open image** or drop a picture onto the win
 
 | Action | Input |
 | --- | --- |
+| Open / reload | Ctrl+O or drop a file / right-click → Reload file |
 | Browse the folder | Left / Right or Page Up / Page Down, Home / End |
 | Adjust continuous browsing | Right-click → Speed when holding arrow keys → Fast (65 ms), Medium (100 ms) or Slow (150 ms) |
-| Zoom and pan | Wheel at the pointer, then drag. Zooming out stops at Fit. |
+| Zoom and pan | Wheel at the pointer or + / − at the center. Drag to pan. Zooming out stops at Fit. |
 | Switch wheel action | Hold Ctrl, or change the default from the menu |
 | Fit / actual pixels | Ctrl+0 / Ctrl+1, or click the zoom value |
 | Rotate right / left, view only | Ctrl+R / Ctrl+Shift+R |
 | Fullscreen | Double-click the photo or press F11 |
-| Start / stop slideshow | F5 or Space, 3.5 seconds per picture |
+| Start / stop slideshow | F5 or Space, 3.5 seconds per picture by default |
+| Pause, resume or replay an animation | A |
+| Show image details and EXIF / thumbnail strip | I / T in windowed mode |
+| Transparency grid / always on top | B / Ctrl+T |
+| Print the current image | Ctrl+P |
+| Settings and shortcut editor | Ctrl+, |
 | Copy image / path | Ctrl+C / Ctrl+Shift+C |
-| More options | Right-click, Shift+F10, or the title-bar menu |
+| Show in Explorer / file properties | Right-click → Show in folder / Alt+Enter |
+| Request a move to the Recycle Bin | Delete, then review the path and confirm on a local fixed drive |
+| Stop slideshow, then leave fullscreen | Esc, once for each active mode |
+| Help / more options | F1 / right-click, Shift+F10, or the title-bar menu |
 
-JPEG/JFIF, PNG, BMP, WebP, GIF, TIFF and ICO are supported. Animated images display their first frame, TIFF uses page one, and ICO selects a large entry. The decoder caps each side at 16,384 pixels and the decoded frame at 384 MiB. Graphics hardware can impose smaller limits. Clipboard images are flattened on white.
+By default, UltraPXL browses the current folder in natural filename order (`2.jpg` before `10.jpg`). It stops at each end and leaves subfolders alone. If the folder changes, use **Reload file** (F2) to reopen the selection and refresh the list.
 
-Window position, theme, wheel action and held-key speed are saved in `%LOCALAPPDATA%\UltraPXL\window.ini`. There is no media library or background service. Video, printing, automatic file associations, and an installer are deferred.
+## Formats and limits
+
+| Files listed in the viewer | What opens |
+| --- | --- |
+| JPEG (`.jpg`, `.jpeg`, `.jfif`, `.jpe`), PNG, BMP | Still image |
+| GIF, WebP, APNG (`.png` or `.apng`) | Still or automatic animation playback, respecting frame delays and loop counts |
+| HEIC / HEIF, AVIF | Primary still image using bundled codecs |
+| JPEG XL (`.jxl`) | First visible frame |
+| QOI, TGA, Netpbm (`.pbm`, `.pgm`, `.ppm`, `.pam`, `.pnm`) | Raster image |
+| SVG | Static preview at intrinsic size. Text, linked or embedded images, animations, masks, filters and patterns are unsupported. |
+| PSD | Merged 8-bit RGB preview with three channels, uncompressed or PackBits. Requires compatibility data. |
+| Camera RAW | Experimental. Requires a compatible Windows Imaging Component decoder for the specific camera and file. |
+| TIFF (`.tif`, `.tiff`) | First page |
+| ICO | Largest readable entry by pixel area among the first 256 entries |
+
+The [extension list](crates/ultrapxl-image/src/lib.rs) controls folder browsing and the Open dialog. The decoder checks the file contents. Each side is limited to 16,384 pixels and a decoded frame to 384 MiB. Graphics hardware can impose smaller limits. Video, automatic file associations and an installer are planned for later.
+
+Playback has a separate limit of 48 MiB per decoded canvas. Larger animations keep their still image when decodable. SVG previews are limited to 4 MiB of UTF-8 input and 16,777,216 pixels. The [RAW extension list](crates/ultrapxl-image/src/still.rs) identifies candidates for Windows to decode. Camera support varies, and a successful RAW decode has yet to be verified on the development system.
+
+## Files and settings
+
+- **Copy image** puts the full image on the Windows clipboard, including rotation, with transparency flattened over white. **Copy file path** copies text. Neither command saves an edited file.
+- **Delete** asks for confirmation and checks the file's size and timestamps again before requesting recycling through Windows. Cancel if the path is unexpected or Windows warns about permanent deletion. While a new selection loads, file actions are unavailable.
+- **Image information** shows dimensions, file size, decoder and available EXIF tags. Scroll over the panel for more rows. **Thumbnail strip** shows up to five nearby files. Click a tile to navigate. Numbered tiles remain usable when a preview is unavailable.
+- **Print** opens the Windows printer dialog and fits the whole oriented frame on one page. Transparent areas print over white. For an animation, pause on the desired frame first.
+- **Settings** lets you change the theme, wheel behavior, arrow speed, slideshow interval, sorting and 18 shortcuts. Choose name, date modified, file size or file type and optionally reverse the order. Changing sort reopens the selected file. **F1** lists your current keys.
+- On normal close, window placement and preferences are saved in `%LOCALAPPDATA%\UltraPXL\window.ini`. To reset them, close all viewer windows and rename that file.
+- UltraPXL keeps no photo history in its settings and runs no library service or telemetry. Opening a file reads its folder and can preload nearby photos. Windows may fetch data for network or cloud-backed paths. Use local copies for offline tests.
 
 ## Photo quality and browsing
 
@@ -33,23 +71,26 @@ The [decoding engine](docs/architecture.md#decoding-engine) chooses a codec from
 
 Press **Ctrl+1** to inspect actual pixels. Each decoded pixel maps to one physical screen pixel using nearest-neighbor sampling and pixel-aligned placement. Fit and other resized views use linear interpolation, with multisample smoothing for large reductions where supported. UltraPXL applies EXIF orientation and converts images to premultiplied 8-bit BGRA for display. It adds no sharpening, contrast boost, or creative filters. Viewing never rewrites the file.
 
-The current viewer has no end-to-end ICC color management. A 100% view describes pixel geometry. Colors may differ from a color-managed editor.
+The current viewer has no end-to-end [ICC color management](docs/color-management.md). A 100% view describes pixel geometry. Colors may differ from a color-managed editor.
 
 Single taps and clicks start as soon as the current image has been drawn. Navigation keeps the current photo on screen while the next one loads. A 75 ms timer controls when the progress label appears during keyboard browsing. A ready image displays immediately. Hold an arrow key to browse in order. Once Windows starts repeating, UltraPXL allows at least **65 ms per drawn photo** by default. Slower files can take longer. Releasing the key cancels further repeats. A step already in progress can finish.
 
-UltraPXL prepares one full-resolution neighbor on open. For quick steps within 350 ms of a draw, it can prepare a second photo ahead. It briefly keeps the previous photo for reversals when memory permits. Zooming in from Fit or switching to actual pixels releases the extra predictions. This trades more memory during active browsing for shorter waits. The [shared cache budget](docs/architecture.md#current-014-implementation) adapts to available memory and tops out at 224 MiB. The displayed photo, foreground decoding, codec scratch space and graphics memory are separate. The cache shrinks after one second without navigation and clears after four seconds or on minimize. A photo too large to preload can still open at full detail within the viewer's image limits.
+When memory permits, UltraPXL prepares one full-resolution neighbor on open. For quick steps within 350 ms of a draw, it can prepare a second photo ahead. It briefly keeps the previous photo for reversals when memory permits. Zooming in from Fit or switching to actual pixels releases the extra predictions. This trades more memory during active browsing for shorter waits. The [shared cache budget](docs/architecture.md#current-implementation) adapts to available memory and tops out at 224 MiB. The displayed photo, foreground decoding, codec scratch space and graphics memory are separate. The cache shrinks after one second without navigation and clears after four seconds or on minimize. A photo too large to preload can still open at full detail within the viewer's image limits.
+
+For example, a 12,316 × 4,218 JPEG expands to about 198 MiB in memory (width × height × 4 bytes), regardless of its compressed file size. That buffer stays available while the photo is on screen. To compare idle memory across viewers, open the same photo, let preloading settle and measure the same [memory counter](docs/verification.md#benchmark-mode) in each process.
 
 ## Build on Windows
 
-Use stable Rust with the x64 MSVC toolchain, Visual Studio C++ Build Tools and a Windows SDK including the resource compiler. The preview was built using Rust 1.100.0, Visual Studio 2022 Build Tools, and Windows SDK 10.0.26100.0. Cargo resolves the dependencies in `Cargo.lock`.
+Install stable Rust for `x86_64-pc-windows-msvc`, the Visual Studio C++ Build Tools and a Windows SDK with the resource compiler (`rc.exe`). The development build used Rust 1.100.0, Visual Studio 2022 Build Tools and Windows SDK 10.0.26100.0. Minimum versions have yet to be established.
+
+From the repository root in PowerShell, build the executable and open a [bundled test image](crates/ultrapxl-image/tests/fixtures/grid.png).
 
 ```powershell
 cargo build --release --locked
-.\target\release\UltraPXL.exe
-cargo run --release --locked -- "C:\Pictures\sample.jpg"
+.\target\release\UltraPXL.exe .\crates\ultrapxl-image\tests\fixtures\grid.png
 ```
 
-The build writes `target\release\UltraPXL.exe`. The convenient copy in the local project root is separate and ignored by Git. Refresh it after rebuilding with `Copy-Item -LiteralPath .\target\release\UltraPXL.exe -Destination .\UltraPXL.exe` while the root copy is closed.
+Launch `.\target\release\UltraPXL.exe` without arguments for an empty window. To open a different image, pass its path in quotes. The [build script](crates/ultrapxl-desktop/build.rs) generates the icon and embeds Windows resources.
 
 ### Development checks
 
@@ -59,34 +100,31 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
-## Start here
+## Documentation
 
-| If you're deciding… | Read |
+| Question | Guide |
 | --- | --- |
-| What belongs in the first release? | [Product scope and roadmap](docs/product.md) |
-| How should the window look and behave? | [Interface and interaction](docs/interface.md) |
-| Where should a change live? | [Architecture and module boundaries](docs/architecture.md) |
-| How do we prove it works and feels fast? | [Tests and performance](docs/verification.md) |
-
-## Decisions
-
-| Agreed direction | Engineering proposal to validate |
-| --- | --- |
-| Windows 10 and 11, x64, written in Rust | A native Win32 window and Direct2D rendering over Direct3D 11 and DXGI |
-| Classic Photo Viewer speed and familiar controls in a modern custom frame | A quiet title bar, centered floating toolbar, and a single image canvas |
-| Full-resolution inspection and responsive navigation | Adapt background loading to available memory and account for CPU and graphics allocations separately |
-| Photos first, video later | One executable with three internal Rust crates and a future playback component |
-| Open source, with packaging deferred | Choose a license and review dependency terms before public distribution |
-
-The plans use **agreed** for product decisions, **proposed** for defaults we can change after testing, and **later** for work outside the first photo release. Timings are targets until measured.
+| What has changed in each preview? | [Changelog](CHANGELOG.md) |
+| What belongs in the first photo release and what comes later? | [Product scope and roadmap](docs/product.md) |
+| Which controls work today and how should the interface evolve? | [Interface and interaction](docs/interface.md) |
+| Where does each part of the viewer live? | [Architecture and module boundaries](docs/architecture.md) |
+| How can I reproduce the checks or report a problem? | [Contributor guide](CONTRIBUTING.md) |
+| How were speed, memory and fidelity measured? | [Tests and performance](docs/verification.md) |
 
 ## Measuring performance
 
-For a local test, pass an image or a folder of test photos and a new CSV filename. Folder mode visits all supported images directly in that folder. Optionally add a dwell time in milliseconds and `roundtrip` to return through the folder in reverse order. Single-image mode samples memory for 30 seconds. Both modes use the real decoder and a hidden Direct2D window. Normal browsing creates no report.
+For a local test, pass an image or a folder of test photos and a new CSV filename. Folder mode visits all supported images directly in that folder. Optionally add a dwell time in milliseconds and `roundtrip` to return through the folder in reverse order. Single-image mode samples memory for 30 seconds. Both modes use the real decoder and a hidden Direct2D window. They measure the initial still for animations, with playback and optional panels disabled. Normal browsing creates no report.
+
+The following round trip uses the five bundled images. Expect nine rows. Choose a fresh filename for each run.
 
 ```powershell
-Start-Process -Wait -FilePath .\UltraPXL.exe -ArgumentList '--benchmark "C:\Pictures\Test Photos" "run-01.csv"'
-Start-Process -Wait -FilePath .\UltraPXL.exe -ArgumentList '--benchmark "C:\Pictures\Test Photos" "run-02.csv" 65 roundtrip'
+$run = Start-Process -Wait -PassThru -WindowStyle Hidden -FilePath .\target\release\UltraPXL.exe -ArgumentList '--benchmark "crates\ultrapxl-image\tests\fixtures" "target\smoke.csv" 65 roundtrip'
+if ($run.ExitCode -ne 0) { throw 'Benchmark failed. Check the input and use a new CSV filename.' }
+Import-Csv .\target\smoke.csv | Format-Table position, width, height, codec, source
 ```
 
-The CSV includes the codec used for each file, the rendering backend, per-stage draw times, the source of each frame and the current speculative pixel count. Use `--fit-only` at the end of the command to skip the extra 100% draw. See [how to read the results](docs/verification.md#benchmark-mode) and the [image fidelity requirements](docs/product.md#image-fidelity-and-efficiency).
+The CSV includes the codec used for each file, the rendering backend, per-stage draw times, the source of each frame and the bytes held and reserved for preloading. Use `--fit-only` at the end of the command to skip the extra 100% draw. See [how to read the results](docs/verification.md#benchmark-mode) and the [image fidelity requirements](docs/product.md#image-fidelity-and-efficiency).
+
+## License status
+
+UltraPXL is preparing for an open-source release. No project license has been selected yet. The [publication checklist](CONTRIBUTING.md#before-publication) tracks the remaining decisions.

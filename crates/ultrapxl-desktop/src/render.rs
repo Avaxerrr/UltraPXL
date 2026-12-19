@@ -102,6 +102,7 @@ impl Renderer {
     pub fn reset(&mut self) {
         // A failed device must not trap the retry on the same backend.
         self.legacy = true;
+        self.ui.reset_resources();
         self.bitmap = None;
         self.target = None;
     }
@@ -253,7 +254,7 @@ impl Renderer {
             rt.BeginDraw();
             rt.Clear(Some(&ui::background(m.dark)));
             if let (Some((_, b)), Some((_, p))) = (&self.bitmap, photo) {
-                let (x, y, w, h) = ui::canvas(m.w, m.h, m.fullscreen);
+                let (x, y, w, h) = m.canvas();
                 rt.PushAxisAlignedClip(
                     &D2D_RECT_F {
                         left: x,
@@ -276,6 +277,22 @@ impl Renderer {
                 let dy = y * ratio + cy - (s * width + a * height) * 0.5;
                 let actual = view.scale() == 1.;
                 let snap = |v: f32| if actual { v.round() / ratio } else { v / ratio };
+                if m.checkerboard {
+                    let left = snap(dx.min(dx + a * width - s * height)).max(x);
+                    let top = snap(dy.min(dy + s * width + a * height)).max(y);
+                    let right = snap(dx.max(dx + a * width - s * height)).min(x + w);
+                    let bottom = snap(dy.max(dy + s * width + a * height)).min(y + h);
+                    self.ui.checker(
+                        rt,
+                        D2D_RECT_F {
+                            left,
+                            top,
+                            right,
+                            bottom,
+                        },
+                        m.dark,
+                    );
+                }
                 rt.SetTransform(&Matrix3x2 {
                     M11: a,
                     M12: s,

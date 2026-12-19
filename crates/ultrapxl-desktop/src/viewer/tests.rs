@@ -347,3 +347,142 @@ fn second_prediction_follows_cadence_and_stops_on_inspection() {
     v.set_minimized(true);
     assert_eq!(v.neighbors(), [None, None]);
 }
+
+#[test]
+fn frequent_animation_repaints_do_not_starve_queued_taps() {
+    let mut v = Viewer::new(null_mut(), false);
+    v.open(sample("grid.bmp"));
+    let now = Instant::now();
+    assert!(!v.step(1, false, now));
+    settle(&mut v);
+    assert!(v.did_paint(now));
+    for ms in 1..=32 {
+        assert!(!v.did_paint(now + Duration::from_millis(ms)));
+    }
+    assert!(v.advance_pending());
+    settle(&mut v);
+    assert_eq!(v.gallery.index(), Some(1));
+}
+
+#[test]
+fn animated_selection_pauses_copies_displayed_pixels_and_cancels_on_navigation() {
+    for ext in ["gif", "webp", "apng"] {
+        let mut v = Viewer::new(null_mut(), false);
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../ultrapxl-image/src/animation/fixtures/slide.{ext}"
+        ));
+        v.open(path);
+        settle(&mut v);
+        assert!(v.file().unwrap().1.candidate);
+        v.start_animation();
+        let now = Instant::now();
+        let limit = now + Duration::from_secs(4);
+        while !v.tick(now).0 {
+            assert!(Instant::now() < limit);
+            std::thread::yield_now();
+        }
+        let frame = v.file().unwrap().1;
+        assert_eq!(&frame.image.pixels[..4], &[0, 0, 255, 255]);
+        v.toggle_animation();
+        let later = now + Duration::from_millis(100);
+        assert_eq!(v.tick(later), (false, None));
+        v.set_minimized(true);
+        v.toggle_animation();
+        assert_eq!(v.tick(later), (false, None));
+        v.set_minimized(false);
+        while !v.tick(later).0 {
+            assert!(Instant::now() < limit);
+            std::thread::yield_now();
+        }
+        let frame = v.file().unwrap().1;
+        assert_eq!(&frame.image.pixels[..4], &[255, 0, 0, 255]);
+        v.open(sample("grid.png"));
+        assert!(Arc::ptr_eq(&frame, v.displayed().unwrap().1));
+        assert!(v.file().is_none());
+        assert!(!v.animated);
+        settle(&mut v);
+        assert_eq!(v.tick(later), (false, None));
+        assert_eq!(v.file().unwrap().1.image.width, 3);
+    }
+}
+
+#[test]
+fn custom_order_and_optional_panels_follow_selection() {
+    use crate::{prefs::SortBy, runtime::Order};
+    let mut v = Viewer::new(null_mut(), false);
+    v.info = true;
+    v.thumbnails = true;
+    v.resize(1024, 768, 96, false);
+    for by in [SortBy::Name, SortBy::Size, SortBy::Type, SortBy::Date] {
+        v.workers.order = Order(by, true);
+        v.open(sample("grid.png"));
+        settle(&mut v);
+        assert_eq!(v.gallery.current(), Some(sample("grid.png").as_path()));
+        let limit = Instant::now() + Duration::from_secs(5);
+        loop {
+            v.extras.drain();
+            if v.extras.rows.len() > 3
+                && v.extras.tiles.len() == 5
+                && v.extras.tiles.iter().all(|t| t.image.is_some())
+            {
+                break;
+            }
+            assert!(Instant::now() < limit);
+            std::thread::yield_now();
+        }
+        assert_eq!(v.extras.rows[0].1, "3 × 2");
+        let (_, top, width, height) = v.model().canvas();
+        assert!(width < v.w);
+        for (n, t) in v.extras.tiles.iter().enumerate() {
+            assert_eq!(
+                v.model()
+                    .tile_at(512. + (n as f32 - 2.) * 84., top + height + 34.),
+                Some(t.delta)
+            );
+        }
+        v.navigate(isize::MIN);
+        settle(&mut v);
+        assert_eq!(v.gallery.index(), Some(0));
+        let paths: Vec<_> = (0..5).map(|n| v.gallery.neighbor(n).unwrap()).collect();
+        for pair in paths.windows(2) {
+            let [a, b] = [pair[0], pair[1]];
+            assert!(match by {
+                SortBy::Name | SortBy::Type => a.extension() >= b.extension(),
+                SortBy::Size => a.metadata().unwrap().len() >= b.metadata().unwrap().len(),
+                SortBy::Date =>
+                    a.metadata().unwrap().modified().unwrap()
+                        >= b.metadata().unwrap().modified().unwrap(),
+            });
+        }
+    }
+}
+
+#[test]
+fn display_failure_stops_playback_and_late_panels() {
+    let mut v = Viewer::new(null_mut(), false);
+    v.resize(480, 300, 96, false);
+    v.open(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../ultrapxl-image/src/animation/fixtures/slide.gif"),
+    );
+    settle(&mut v);
+    v.start_animation();
+    v.toggle_info();
+    v.extras
+        .rows
+        .extend(vec![("Key", String::from("Value")); 8]);
+    assert!(!v.scroll_info((10., 90.), -1.));
+    assert!(v.scroll_info((460., 90.), -1.));
+    assert_eq!(v.info_scroll, 1);
+    v.display_failed();
+    assert!(v.file().is_none());
+    assert!(v.displayed().is_none());
+    assert!(v.model().rows.is_empty());
+    assert!(!v.update_extras());
+    assert_eq!(v.animation_state(), (false, false));
+    assert_eq!(v.tick(Instant::now()), (false, None));
+    v.open(sample("grid.png"));
+    settle(&mut v);
+    assert!(v.can_interact());
+    assert_eq!(v.info_scroll, 0);
+}

@@ -2,6 +2,13 @@ use super::*;
 
 fn model() -> Model<'static> {
     Model {
+        checkerboard: false,
+        info: false,
+        offset: 0,
+        strip: false,
+        tiles: &[],
+        rows: &[],
+        note: None,
         w: 800.,
         h: 480.,
         dark: false,
@@ -120,7 +127,7 @@ fn directwrite_measures_actual_labels_for_the_smallest_layout() {
     let text = Text::new().unwrap();
     for (label, style, available) in [
         ("UltraPXL", Style::Label, 84.),
-        ("Drop an image here or press Ctrl+O", Style::Body, 320.),
+        ("Drop an image here or choose Open image", Style::Body, 320.),
         ("Open image", Style::Label, 110.),
         ("1600%", Style::Label, 58.),
     ] {

@@ -45,7 +45,7 @@ use pointer::{hit_test, local, point, pointer_move};
 struct App {
     viewer: Viewer,
     renderer: Renderer,
-    wheel: bool,
+    prefs: Settings,
     restore: Option<WINDOWPLACEMENT>,
     scroll: f32,
     held: Option<hold::HeldKey>,
@@ -69,6 +69,26 @@ const HIDE: usize = 2;
 const NEXT_TAP: usize = 3;
 const REPEAT: usize = 4;
 const PROGRESS: usize = 5;
+const ANIMATE: usize = 6;
+fn animate(hwnd: HWND) {
+    let (changed, due) = with(|a| a.viewer.tick(Instant::now()));
+    // SAFETY: the window owns one one-shot timer. A worker notification
+    // wakes it again if the following frame was still decoding.
+    unsafe {
+        KillTimer(hwnd, ANIMATE);
+        if let Some(delay) = due {
+            SetTimer(
+                hwnd,
+                ANIMATE,
+                delay.as_nanos().div_ceil(1_000_000).max(1) as u32,
+                None,
+            );
+        }
+    }
+    if changed {
+        repaint(hwnd);
+    }
+}
 const MOUSE_LEAVE: u32 = 0x02A3;
 fn repaint(hwnd: HWND) {
     // SAFETY: null rect invalidates this window's client area.
@@ -148,7 +168,7 @@ fn paint(hwnd: HWND) {
                 v.scale * 96.,
                 &v.model(),
                 &v.view,
-                v.photo.as_ref().map(|(id, p)| (*id, p)),
+                v.displayed(),
             )
         };
         if draw(&mut a.renderer)
@@ -169,8 +189,8 @@ fn paint(hwnd: HWND) {
             }
             return false;
         }
-        if v.photo.take().is_some() {
-            v.error = Some("This image could not be displayed on this graphics device.".into());
+        if v.photo.is_some() {
+            v.display_failed();
             a.renderer.reset();
             return true;
         }
@@ -213,6 +233,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 with(|a| a.viewer.set_minimized(wp == SIZE_MINIMIZED as usize));
                 if wp != SIZE_MINIMIZED as usize {
                     dimensions(hwnd);
+                    animate(hwnd);
                     repaint(hwnd);
                 } else {
                     hold::cancel(hwnd);
@@ -234,6 +255,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             WM_DROPFILES => {
                 if let Some(path) = shell::dropped(wp as _) {
                     open(hwnd, path);
+                }
+            }
+            runtime::playback::FRAME => animate(hwnd),
+            WM_TIMER if wp == ANIMATE => animate(hwnd),
+            runtime::extras::UPDATED => {
+                if with(|a| a.viewer.update_extras()) {
+                    repaint(hwnd);
                 }
             }
             runtime::READY => {
@@ -279,7 +307,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 }
             }
             WM_KEYDOWN => {
-                if let Some(cmd) = commands::key(wp as u16) {
+                if let Some(cmd) = with(|a| commands::key(wp as u16, &a.prefs.shortcuts)) {
                     if let Click(b @ (Next | Previous)) = cmd {
                         hold::keydown(hwnd, wp as u16, b, lp & (1 << 30) != 0);
                     } else if lp & (1 << 30) == 0 || matches!(cmd, Click(ZoomIn | ZoomOut)) {
@@ -305,7 +333,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 hold::cancel(hwnd);
                 let delta = (wp >> 16) as i16 as f32 / 120.;
                 let point = local(hwnd, lp);
-                let navigate = with(|a| a.wheel) != commands::down(VK_CONTROL);
+                if with(|a| a.viewer.scroll_info(point, delta)) {
+                    repaint(hwnd);
+                    return 0;
+                }
+                let navigate = with(|a| a.prefs.wheel) != commands::down(VK_CONTROL);
                 if navigate {
                     let count = with(|a| {
                         a.scroll += delta;
@@ -339,11 +371,30 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 hold::cancel(hwnd);
                 let p = point(lp);
                 let (x, y) = (p.x as f32, p.y as f32);
+                if with(|a| {
+                    let v = &a.viewer;
+                    let (dx, dy) = (x / v.scale, y / v.scale);
+                    v.model().on_info(dx, dy) && dx >= v.w - 38. && dy < ui::TITLE_HEIGHT + 40.
+                }) {
+                    dispatch(hwnd, Info);
+                    return 0;
+                }
+                if let Some(delta) = with(|a| {
+                    a.viewer
+                        .model()
+                        .tile_at(x / a.viewer.scale, y / a.viewer.scale)
+                }) {
+                    if delta != 0 && msg == WM_LBUTTONDOWN {
+                        with(|a| a.viewer.navigate(delta));
+                        refresh(hwnd);
+                    }
+                    return 0;
+                }
                 let hit = with(|a| a.viewer.hit(x, y));
                 let canvas_hit = with(|a| {
                     let v = &a.viewer;
-                    let (_, top, _, height) = ui::canvas(v.w, v.h, v.fullscreen);
-                    (top..top + height).contains(&(y / v.scale))
+                    let (_, top, width, height) = v.model().canvas();
+                    x / v.scale < width && (top..top + height).contains(&(y / v.scale))
                 });
                 if msg == WM_LBUTTONDBLCLK && hit.is_none() && canvas_hit {
                     if with(|a| a.viewer.gallery.is_empty()) {
@@ -391,9 +442,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     Settings {
                         dark: a.viewer.dark,
                         speed: a.viewer.speed,
-                        wheel: a.wheel,
                         bounds: Some(p.rcNormalPosition),
                         maximized: p.showCmd == SW_SHOWMAXIMIZED as u32,
+                        ..a.prefs
                     }
                     .save()
                 });
@@ -464,7 +515,7 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
             return Err(Error::from_thread());
         }
         let mut viewer = Viewer::new(hwnd, prefs.dark);
-        viewer.speed = prefs.speed;
+        viewer.configure(&prefs);
         if let Some(path) = path {
             viewer.open(path);
         }
@@ -473,7 +524,7 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
             *slot.borrow_mut() = Some(App {
                 viewer,
                 renderer,
-                wheel: prefs.wheel,
+                prefs,
                 restore: None,
                 scroll: 0.,
                 held: None,
@@ -482,6 +533,9 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
             })
         });
         DragAcceptFiles(hwnd, 1);
+        if prefs.topmost {
+            actions::pin(hwnd, true);
+        }
         dimensions(hwnd);
         refresh(hwnd);
         ShowWindow(

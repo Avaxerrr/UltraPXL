@@ -4,6 +4,7 @@ mod commands;
 mod prefs;
 mod render;
 mod runtime;
+mod settings;
 mod shell;
 mod ui;
 mod viewer;

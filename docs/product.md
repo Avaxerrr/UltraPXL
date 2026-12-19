@@ -2,6 +2,8 @@
 
 [Project home](../README.md) · [Interface](interface.md) · [Architecture](architecture.md) · [Verification](verification.md)
 
+**Scope of this document.** The [current preview](../README.md#try-it) supports still images, animated GIF, WebP and APNG, printing and configurable slideshow timing. This roadmap includes proposed acceptance criteria beyond the preview. See the [changelog](../CHANGELOG.md) for implemented milestones.
+
 ## What should feel familiar
 
 The reference is classic Windows Photo Viewer. The selected photo gets the window immediately. Previous, next, zoom, fit, rotate, slideshow, and delete stay within easy reach. A modern custom frame gives the image more room.
@@ -20,7 +22,7 @@ The defining test is a folder of large photos. Double-click one near the middle.
 - **Respect the source.** Viewing and rotating leave the file and metadata intact. Apply orientation and display scaling without automatic sharpening, denoising, saturation, contrast, or other creative adjustments. Copy uses the full oriented image, even when the window shows a smaller view.
 - **Spend memory where it helps.** A 50 MP photo needs about 191 MiB for one 4-byte-per-pixel buffer. Look for duplicate buffers, redundant work, and unused preloads. Preserve responsive controls and ordered navigation. Evaluate both peak and settled memory alongside the time to see and inspect the image.
 
-Reduced-resolution browsing is a possible future opt-in experiment. It would need a clear indication of incomplete detail, original-resolution inspection and copying, and checks for changes in sharpness or zoom latency. There is no such mode in 0.1.6.
+Reduced-resolution browsing is a possible future opt-in experiment. It would need a clear indication of incomplete detail, original-resolution inspection and copying, and checks for changes in sharpness or zoom latency. There is no such mode in 0.1.8.
 
 Color fidelity is a separate goal. The current 8-bit display path does not provide end-to-end ICC color management. Future work should test embedded profiles, monitor profiles, wide-gamut images and higher bit depths against known references before claiming color accuracy.
 
@@ -52,9 +54,8 @@ The following scope is proposed. Each row describes a user-visible acceptance co
 
 | Stage | Proposed coverage | Conditions |
 | --- | --- | --- |
-| First milestone | JPEG, including common JFIF files, and PNG | Check orientation, transparency, dimensions, malformed data, and memory bounds. |
-| Photo release | Add BMP, static WebP, GIF including animation, TIFF, and ICO | For multipage TIFF show page one and identify it. Pick a suitable ICO size. Test GIF timing, looping, and disposal. Document any unsupported variants. |
-| Later images | HEIC/HEIF, AVIF, JPEG XL, animated WebP, APNG, SVG, TGA, QOI, PSD previews, camera RAW | Evaluate decoder availability, fidelity, licensing, memory use, and startup cost per format. Clearly label embedded previews. |
+| 0.1.8 preview | [Current format matrix](../README.md#formats-and-limits), including HEIC, AVIF, JPEG XL, GIF, APNG, WebP and additional raster formats | Still-image limits, a separate animation budget, limited SVG and merged PSD previews, and optional Windows camera decoding |
+| Further image work | Broader vector and layered document support, camera-specific testing and [color management](color-management.md) | Validate against reference files and profiles, document limitations and measure memory costs. |
 | Later video | Start with one local MP4 sample with H.264 video and audio. Evaluate MOV, MKV, WebM, AVI, M4V, WMV, HEVC, VP9, and AV1 | Test container, video codec, audio codec, and available acceleration together before advertising support. |
 
 Validate content during decoding. A recognized extension alone does not guarantee support. Keep a single capability list for the Open dialog, folder filtering, and error messages.
@@ -63,19 +64,11 @@ Validate content during decoding. A recognized extension alone does not guarante
 
 **Mixed media.** In a folder containing a JPEG, MP4, and PNG, Right should eventually open the video in the same window. Right again should stop its audio and show the PNG. Use the same frame and navigation, swapping in a scrubber, time, play/pause, volume, and fullscreen controls. Start playback services only on demand. Decide autoplay and mute defaults before that milestone.
 
-**Further candidates.** Seeking, single-frame stepping, playback speed, looping, subtitles, snapshots, hardware decoding, and HDR are separate playback milestones. For photos, consider an on-demand thumbnail strip, EXIF panel, comparison, color management, pixel sampling, and always-on-top. Editing, catalog management, and a plugin system are outside the first release.
+**Further candidates.** Seeking, single-frame stepping, playback speed, looping, subtitles, snapshots, hardware decoding, and HDR are separate playback milestones. For photos, consider comparison, color management and pixel sampling. Editing, catalog management, and a plugin system are outside the first release.
 
 ## Delivery order
 
-**0.1.6.** Choose between specialized Rust decoders and Windows Imaging Component. Cancel obsolete work where supported. Require the same full-size output, orientation and admission limits for every decoder.
-
-**0.1.5.** Use synchronized DXGI presentation with a Direct2D window fallback. Limit large texture reuse and accelerate sorting and the initial neighbor lookup. Keep the same image decoding, Fit, actual pixels, navigation pacing and prediction budget.
-
-**0.1.4.** Limit two-photo lookahead to rapid browsing, trim extra frames during inspection, avoid flashing a loading label on fast keyboard steps and speed up EXIF rotations. [Benchmark reports](verification.md#benchmark-mode) now distinguish cache hits, decode costs, texture uploads and presentation waits.
-
-**0.1.3.** Prepare full-resolution neighbors ahead of travel, reuse the previous image briefly when space permits, and reduce speculative memory on idle. The [held-key speed](interface.md#continuous-browsing) setting applies only during continuous browsing. Full-resolution inspection and copying stay available immediately on a successful load.
-
-**0.1.2.** Zoom-out stops at Fit. The viewer reuses decoder and graphics resources, reduces temporary copies, and includes an [opt-in benchmark](verification.md#benchmark-mode). The stages below describe the wider release plan. Several features across stages 1–4 are already available in the [current build](../README.md#try-it).
+Several parts of stages 1–4 are already available. The exit conditions below describe work to verify before release.
 
 | Stage | Deliverable | Exit condition |
 | --- | --- | --- |

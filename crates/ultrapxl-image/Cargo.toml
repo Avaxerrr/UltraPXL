@@ -1,11 +1,16 @@
 [package]
 name = "ultrapxl-image"
-version = "0.1.6"
+version = "0.1.8"
 edition = "2024"
 publish = false
 
 [dependencies]
+gif = { version = "0.14.2", default-features = false, features = ["std"] }
+image = { version = "0.25.9", default-features = false, features = ["qoi", "tga", "pnm"] }
 image-webp = "0.2.5"
 png = "0.18.1"
 zune-jpeg = "0.5.17"
 windows = { version = "0.62.2", features = ["Win32_Graphics_Imaging", "Win32_System_Com"] }
+heifer = { version = "1.7.0", default-features = false, features = ["heic", "avif"] }
+jxl = "0.8.0"
+resvg = { version = "0.51.0", default-features = false }

@@ -4,6 +4,8 @@
 
 **Status — preview validation.** The 0.1 workspace covers navigation, sorting, zoom, rotation, image decoding, control geometry, cache pressure, asynchronous navigation, missing files, and stale completions. Run the [development checks](../README.md#development-checks) on Windows. A deliberate malformed JPEG test can print a decoder diagnostic even when the test passes.
 
+For a fresh checkout, start with the [contributor commands](../CONTRIBUTING.md#set-up-a-checkout) and the [nine-frame smoke test](../README.md#measuring-performance). The [0.1.8 measurements](#desktop-results-for-018) use a larger local collection outside this repository. File numbers such as 068 and 069 refer to positions in that collection. The [first milestone](#first-milestone) and following sections are a test plan, including future features. Performance targets are goals until measured.
+
 Manual checks on the development machine covered a 3840 × 2400 JPEG, a four-photo folder, keyboard navigation, rotation, actual pixels, fullscreen, slideshow advancement, and exit. Launch latency, frame pacing at 180 Hz, and empty-window memory targets remain unmeasured.
 
 ## 0.1.1 memory and navigation regression check
@@ -39,7 +41,7 @@ The default benchmark keeps the original CSV columns first. All time columns end
 
 | Additional field | Interpretation |
 | --- | --- |
-| `codec` | Added in 0.1.6. The original successful decoder (`jpeg`, `png`, `webp` or `wic`) follows the image through preloading and history. |
+| `codec` | Added in 0.1.6. The original successful decoder (for example `jpeg`, `png`, `webp` or `wic`) follows the image through preloading and history. |
 | `source` | `ready` for a decoded neighbor, `in_flight` for a promoted prediction, `history` for a retained previous frame, `demand` for a fresh decode including stale cache fallback. |
 | `lookup_us`, `revision_us` | Selection lookup inside the scheduler and the worker's validation of the selected file's metadata. |
 | `decode_us` | Original file decode including reading, conversion, orientation and output allocation. Can overlap earlier frames. Never add it to navigation wait. |
@@ -58,17 +60,48 @@ Append `--fit-only` to skip the extra draw at actual pixels. Its timing column w
 
 **Custom routes in 0.1.3.** Add an optional nonnegative whole number of milliseconds after the CSV filename to override the dwell. Add `roundtrip` to turn around after the last image, visiting N images in 2N − 1 draws. The benchmark verifies each index and the folder count. A zero dwell still draws each frame before requesting the next. These are discrete navigation requests, independent of the held-key timer and its saved preference.
 
-For native input stress testing, run `./tools/Test-UltraPXL.ps1 -Executable ./UltraPXL.exe -Rounds 2` in PowerShell on Windows. The script uses isolated preferences and ten numbered PNG copies. It checks selection order, release, focus loss and preference round trips at all speeds, and reports process handles and private commit. It forces hidden-window paints, so it cannot measure refresh cadence. Separate Rust tests verify every pixel and index through a 500-step mixed-format route including intentional missing files, and through rapid reopens and reversals.
+For native input stress testing, run `./tools/Test-UltraPXL.ps1 -Executable ./target/release/UltraPXL.exe -Rounds 1` in PowerShell on Windows. The script uses isolated preferences and ten numbered PNG copies. It checks selection order, release, focus loss and preference round trips at all speeds, and reports process handles and private commit. It forces hidden-window paints, so it cannot measure refresh cadence. Separate Rust tests verify every pixel and index through a 500-step mixed-format route including intentional missing files, and through rapid reopens and reversals.
 
 For comparisons, use [Compare-UltraPXL.ps1](../tools/Compare-UltraPXL.ps1) with two builds that support the same benchmark command. Each trial runs both builds and alternates the order between trials. It checks the sequence of positions and dimensions and saves individual reports and `Summary.csv` under a fresh results directory. Use the same local files throughout. Both builds must support optional `-DwellMs` and `-Roundtrip` arguments if used. Pass `-FitOnly` to compare two builds that support `--fit-only`. The summary gives the median, nearest-rank p95, worst Fit submission, worker wait and private memory. The default loop does not enforce the held-key interval.
 
+Build the baseline revision first. Save a copy under a new name before changing the source. Use the same toolchain and release profile for the candidate.
+
 ```powershell
-.\tools\Compare-UltraPXL.ps1 -InputPath 'C:\Pictures\Test Photos' -Baseline '.\UltraPXL-0.1.1-Benchmark.exe' -Candidate '.\UltraPXL.exe' -Trials 3 -OutputDirectory '.\target'
+cargo build --release --locked
+Copy-Item -LiteralPath .\target\release\UltraPXL.exe -Destination .\target\baseline.exe
+
+# After applying the change under test, rebuild and compare.
+cargo build --release --locked
+.\tools\Compare-UltraPXL.ps1 -InputPath .\crates\ultrapxl-image\tests\fixtures -Baseline .\target\baseline.exe -Candidate .\target\release\UltraPXL.exe -Trials 2 -OutputDirectory .\target -DwellMs 65 -Roundtrip
 ```
 
-To reproduce the historical 0.1.1 comparison build, extract commit `62c85fd` into another directory. Copy the 0.1.2 desktop `src/benchmark.rs` and `src/main.rs` into that copy and add `Win32_System_ProcessStatus` and `Win32_System_Threading` to its `windows-sys` features. Run `cargo build --release --locked` in the copy. The original 0.1.1 executable has no benchmark command.
+The bundled grids verify that both builds visit the same positions and dimensions. For useful timings, replace `-InputPath` with a local folder containing representative images. Include a mix of small and large files, EXIF rotations and transparent images. Record their order, dimensions and sizes. The [measurement protocol](#measurement-protocol) explains which runs are comparable.
+
+The historical 0.1.1 comparison used an instrumented build based on `62c85fd` with the 0.1.2 benchmark harness. The original 0.1.1 executable has no benchmark command. The intermediate 0.1.2 and 0.1.3 builds and that instrumented executable are unavailable in the tracked source. For a historical comparison between two tracked versions, use 0.1.5 (`34f72eb`) and 0.1.6 (`ff974d3`).
+
+### Desktop results for 0.1.8
+
+The hidden benchmark measures first stills with default sorting, no playback and no optional panels. The [native input test](../tools/Test-UltraPXL.ps1) with `-Features` and the [GPU tests](../crates/ultrapxl-desktop/src/benchmark/tests/gpu.rs) exercise the interactive paths separately.
+
+**Regression checks.** The Windows x64 build passed 120 tests in each of debug and release. The separate corpus check matched all 451 reference decodes against WIC, including 432 JPEGs, 14 PNGs and five bundled fixtures. That comparison covers the existing paths. New codec fixtures and animation tests run separately. A 14-file gallery with three animations, SVG, PSD and nine still samples completed all 27 positions in a round trip.
+
+The final native input run completed 96 navigation steps over three speeds and two rounds, with 505 handles at each sample. Seven additional selections exercised animation controls, remapped keys, a 350 ms slideshow and saved preferences. GPU readback tests checked the displayed pixels. Printing was tested on an in-memory drawing surface. No printer job was submitted. The installed Windows RAW decoder failed to initialize, so successful decoding of a real camera file remains unverified.
+
+**Browsing comparison.** On the Ryzen 7 7700 / RTX 4070 desktop, alternating release builds visited the same positions and dimensions across 1,098 transitions per build. Each cell shows 0.1.6 → 0.1.8. The figures pool trials after the initial open. Fit time includes waiting and submitting the draw, excluding monitor scanout. The p95 uses nearest rank. Private memory is the median resident private working set sampled after each draw. Peak refers to the highest total process working set.
+
+| Route and dwell | Trials | Steps per build | Median Fit (ms) | p95 Fit (ms) | Private (MiB) | Peak (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 222 mixed JPEGs, 100 ms | 2 | 442 | 4.57 → 4.34 | 28.83 → 26.83 | 289.3 → 295.1 | 687.0 → 697.0 |
+| 60 4K JPEGs, 65 ms | 8 | 472 | 3.17 → 3.17 | 5.82 → 5.88 | 172.3 → 171.5 | 228.6 → 239.6 |
+| 10 large JPEGs, round trip, 100 ms | 2 | 36 | 54.94 → 54.78 | 169.44 → 155.41 | 352.8 → 357.5 | 543.0 → 551.7 |
+| 14 photographic PNGs, round trip, 65 ms | 2 | 52 | 1.99 → 2.05 | 63.66 → 66.90 | 134.4 → 124.2 | 418.1 → 410.6 |
+| JPEGs 065–071, round trip, 65 ms | 8 | 96 | 2.81 → 3.75 | 107.03 → 107.27 | 252.2 → 240.6 | 402.6 → 402.9 |
+
+The median forward transition from 068 to the 51.9 MP panorama 069 was 48.44 → 47.19 ms over eight runs. The short route overall slowed by 0.94 ms at the median. The two mixed JPEG trials also took longer to reach the first Fit in 0.1.8 (188–206 ms versus 169–173 ms). The 4K and short routes include two trials each after the final UI and drawing error handling changes. Small samples, caches and background activity limit what these differences predict for other folders. The larger set of bundled decoders increased the release executable from about 1.7 to 8.8 MB.
 
 ### Desktop results for 0.1.6
+
+**Checkout verification.** A fresh export of `ff974d3` on Windows x64 passed formatting, Clippy with warnings denied, a locked release build and 88 tests in each of debug and release. The one ignored corpus check ran separately on the five bundled files (one Rust JPEG and four WIC results). The hidden native test passed 48 steps across the three speeds. The benchmark visited positions 1, 2, 3, 4, 5, 4, 3, 2, 1. Comparing two copies of that build verified the comparison script. The performance results below come from separate runs.
 
 Compared release builds 0.1.5 (`34f72eb`) and 0.1.6 on the Ryzen 7 7700 / RTX 4070 desktop. The local mixed folder contained 222 JPEGs for this run. Both builds used the same files, synchronized flip presentation and alternating run order. Each row pools transitions after the first file of each trial. Timing is request through Fit submission, in milliseconds, with nearest-rank p95. Private memory is the median of samples taken after drawing. The figures exclude monitor scanout and dedicated GPU memory.
 
@@ -91,11 +124,18 @@ All 790 transitions per build agreed on order and dimensions. The native held-ke
 
 **Verification.** The opt-in reference test checked 493 files across six folders (222 mixed JPEGs, 14 photo PNGs, 32 other PNGs, eight mixed formats, seven EXIF variants and 210 generated JPEGs). All dimensions and BGRA bytes matched WIC. Of those checks, 420 exercised the Rust JPEG path, 27 the Rust PNG path and 46 the fallback. Eight generated WebPs were compared separately against 0.1.5. A cancellation experiment signaled 50 ms after admission, ten trials each on 069 and a 36 MP PNG. Worker return took 5.2–6.2 ms for JPEG and 3.0–4.8 ms for PNG. The next full decode on the same worker reproduced the original pixels.
 
-To repeat the pixel check, point the test at a folder of valid local files supported by WIC. It checks one directory, skips WebP and holds two full frames per comparison. WebP has its own channel and orientation tests.
+### Reference pixel check
+
+To repeat the pixel check, substitute an absolute path to a folder of valid local files supported by WIC. The example uses the bundled grids. It checks one directory of JPEG, PNG/APNG, GIF, TIFF, BMP and ICO files and holds two full frames per comparison. Dedicated codec tests cover WebP and the added still formats.
 
 ```powershell
-$env:ULTRAPXL_PARITY_DIR = 'C:\Pictures\Test Photos'
-cargo test --release --locked -p ultrapxl-image --lib corpus_pixels_match_wic -- --ignored --nocapture
+$previous = $env:ULTRAPXL_PARITY_DIR
+try {
+    $env:ULTRAPXL_PARITY_DIR = (Resolve-Path .\crates\ultrapxl-image\tests\fixtures).Path
+    cargo test --release --locked -p ultrapxl-image --lib corpus_pixels_match_wic -- --ignored --nocapture
+} finally {
+    $env:ULTRAPXL_PARITY_DIR = $previous
+}
 ```
 
 ### Desktop results for 0.1.5
@@ -125,7 +165,7 @@ Compared the 0.1.4 release at `d4cd60e` with 0.1.5 on the same Ryzen 7 7700 and 
 
 ### Desktop results for 0.1.4
 
-Keep the 0.1.3 executable before building 0.1.4. Use the same machine for each pair, alternate run order and compare the same routes. The first hidden draw now overlaps device creation and decode. The historical viewer already started its decoder before drawing the window, so the change in the benchmark's first row alone cannot quantify real startup improvement.
+The first hidden draw now overlaps device creation and decode. The historical viewer already started its decoder before drawing the window, so the change in the benchmark's first row alone cannot quantify real startup improvement.
 
 The table compares the final 0.1.4 release build with the saved 0.1.3 build on the same Ryzen 7 7700 and RTX 4070 desktop. The runs alternate which build goes first. Navigation excludes opening the first photo. Latency combines the request-to-ready wait and Fit draw submission. Percentiles use the nearest rank. Private working set is sampled after Fit and the additional actual-size draw. Peaks include shared pages. All measurements use the default presentation mode.
 
@@ -240,7 +280,7 @@ Run these scenarios with a release build. Use synthetic fixtures or files we hav
 
 ## Deterministic core tests
 
-Drive the core with explicit actions and collect effects. Use fake source revisions, a manual clock, a controlled completion queue, and byte counts instead of real textures. No sleeps, real file system, native window, or graphics driver are needed for these tests.
+Keep pure gallery, viewport and cache policy cases in `ultrapxl-core`. Test coordination in the desktop crate where the [viewer](../crates/ultrapxl-desktop/src/viewer.rs) and [scheduler](../crates/ultrapxl-desktop/src/runtime/photos.rs) live. The matrix includes proposed cases for future changes. Use controlled clocks, source revisions and completion order where possible.
 
 | Policy | Cases and invariants |
 | --- | --- |

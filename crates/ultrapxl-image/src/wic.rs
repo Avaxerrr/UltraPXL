@@ -78,12 +78,25 @@ impl Context {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn decode(
         &self,
         file: &File,
         tag: u16,
         request: &mut Request<'_, impl FnOnce(usize) -> bool>,
     ) -> Result<Image, String> {
+        self.decode_path(file, tag, request, std::path::Path::new(""))
+    }
+
+    pub(super) fn decode_path(
+        &self,
+        file: &File,
+        tag: u16,
+        request: &mut Request<'_, impl FnOnce(usize) -> bool>,
+        path: &std::path::Path,
+    ) -> Result<Image, String> {
+        let raw = super::camera_raw(path);
+        const RAW_HINT: &str = "Windows could not decode this camera RAW file. Check Raw Image Extension and camera support.";
         // SAFETY: The underlying read handle outlives the decoder and all frames.
         // No concurrent reads occur on this handle. Null arguments select the
         // default vendor and the whole source rectangle. CopyPixels writes to a
@@ -96,7 +109,21 @@ impl Context {
                     ptr::null(),
                     WICDecodeMetadataCacheOnDemand,
                 )
-                .map_err(|_| "This image is unsupported or damaged.")?;
+                .map_err(|_| {
+                    if raw {
+                        RAW_HINT
+                    } else {
+                        "This image is unsupported or damaged."
+                    }
+                })?;
+            // Some RAW files also look like TIFFs. Reject generic decoders that
+            // could expose a thumbnail or Bayer data as a full-color photo.
+            if raw {
+                let kind = decoder.GetContainerFormat().map_err(|_| RAW_HINT)?;
+                if kind != GUID_ContainerFormatRaw && kind != GUID_ContainerFormatAdng {
+                    return Err(RAW_HINT.into());
+                }
+            }
             let frame = frame(&decoder).map_err(|_| "Could not read the image frame.")?;
             let (width, height) = size(&frame)?;
             let mut image = request.allocate(width, height)?;

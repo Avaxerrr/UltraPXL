@@ -1,0 +1,232 @@
+//! Full-resolution still codecs that do not require Windows Store extensions.
+
+use super::{Image, MAX_BYTES, engine::Request, premultiply_rgba};
+use image::{ImageDecoder, ImageFormat};
+use jxl::api::{self, JxlSignature};
+use std::{fs::File, io::BufReader, path::Path};
+
+mod psd;
+mod svg;
+
+/// Candidates only. WIC support varies with installed codecs and camera model.
+pub const RAW_EXTENSIONS: &[&str] = &[
+    "cr2", "cr3", "nef", "nrw", "dng", "arw", "orf", "rw2", "raf", "pef", "srw",
+];
+
+pub fn camera_raw(path: &Path) -> bool {
+    path.extension().is_some_and(|suffix| {
+        RAW_EXTENSIONS
+            .iter()
+            .any(|ext| suffix.eq_ignore_ascii_case(ext))
+    })
+}
+
+pub(super) enum Format {
+    Heif,
+    Jxl,
+    Svg,
+    Psd,
+    Raster(ImageFormat, &'static str),
+}
+
+pub(super) fn identify(head: &[u8], path: &Path) -> Option<Format> {
+    match head {
+        b if matches!(
+            api::check_signature(b),
+            JxlSignature::Codestream | JxlSignature::Container
+        ) =>
+        {
+            Some(Format::Jxl)
+        }
+        [_, _, _, _, b'f', b't', b'y', b'p', ..]
+            if matches!(
+                heifer::check_file_type(head),
+                heifer::FileTypeResult::Supported | heifer::FileTypeResult::MayBe
+            ) =>
+        {
+            Some(Format::Heif)
+        }
+        [b'q', b'o', b'i', b'f', ..] => Some(Format::Raster(ImageFormat::Qoi, "qoi")),
+        [b'8', b'B', b'P', b'S', ..] => Some(Format::Psd),
+        [b'P', b'1'..=b'7', c, ..] if c.is_ascii_whitespace() => {
+            Some(Format::Raster(ImageFormat::Pnm, "pnm"))
+        }
+        [b'<' | 0xef | b' ' | b'\t' | b'\n' | b'\r', ..]
+            if head.starts_with(b"<svg")
+                || path
+                    .extension()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("svg")) =>
+        {
+            Some(Format::Svg)
+        }
+        // TGA has no fixed magic. Require both plausible header fields and a suffix.
+        [_, 0 | 1, 1..=3 | 9..=11, ..]
+            if head.len() >= 18
+                && path
+                    .extension()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("tga")) =>
+        {
+            Some(Format::Raster(ImageFormat::Tga, "tga"))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn decode(
+    reader: BufReader<File>,
+    format: Format,
+    request: &mut Request<'_, impl FnOnce(usize) -> bool>,
+) -> Result<(Image, &'static str), String> {
+    match format {
+        Format::Heif => heif(reader, request),
+        Format::Jxl => jpeg_xl(reader, request).map(|i| (i, "jxl")),
+        Format::Svg => svg::decode(reader, request).map(|i| (i, "svg")),
+        Format::Psd => psd::decode(reader, request).map(|i| (i, "psd")),
+        Format::Raster(kind, name) => raster(reader, kind, request).map(|i| (i, name)),
+    }
+}
+
+fn heif(
+    mut reader: BufReader<File>,
+    request: &mut Request<'_, impl FnOnce(usize) -> bool>,
+) -> Result<(Image, &'static str), String> {
+    // Reader mode only gathers the primary item's extents. Container rotation,
+    // mirroring and cropping are included in both reported size and output.
+    let info = heifer::read_info_reader(&mut reader).map_err(|e| e.to_string())?;
+    if !info.has_primary_image {
+        return Err("HEIF file has no primary still image.".into());
+    }
+    request.reserve(info.width, info.height)?;
+    request.check()?;
+    let options = heifer::Options::new()
+        .with_max_threads(2)
+        .with_max_pixels(MAX_BYTES / 4);
+    let cancel = request.cancel.clone();
+    let control = heifer::DecodeControl::new();
+    let stop = control.clone();
+    let control = control.with_progress(move |_| {
+        if !cancel.current() {
+            stop.cancel();
+        }
+    });
+    let frame = heifer::decode_reader_rgba8_with_control(reader, &options, &control)
+        .map_err(|e| e.to_string())?;
+    request.reserve(frame.width, frame.height)?;
+    if frame.data.len() != Image::byte_len(frame.width, frame.height)? {
+        return Err("Unexpected HEIF pixel layout.".into());
+    }
+    let mut pixels = frame.data;
+    premultiply_rgba(&mut pixels);
+    Ok((
+        Image {
+            width: frame.width,
+            height: frame.height,
+            pixels,
+        },
+        info.kind.as_str(),
+    ))
+}
+
+fn jpeg_xl(
+    mut reader: BufReader<File>,
+    request: &mut Request<'_, impl FnOnce(usize) -> bool>,
+) -> Result<Image, String> {
+    use api::{AlphaMode, Event, JxlDecoder, JxlDecoderOptions, JxlOutputBuffer, JxlPixelFormat};
+
+    let mut options = JxlDecoderOptions::default();
+    // Premultiply after quantization. Doing it in the codec can dither even
+    // lossless RGBA8 samples and alter otherwise uniform transparent areas.
+    options.alpha_mode = AlphaMode::Unpremultiplied;
+    // Counts color and extra channels, including hidden reference frames.
+    options.sample_limit = Some(MAX_BYTES as usize);
+    let mut decoder = JxlDecoder::new(options);
+    let start = decoder
+        .process(&mut reader, None, None)
+        .map_err(|e| e.to_string())?;
+    if start != Event::BasicInfo {
+        return Err("Incomplete JPEG XL header.".into());
+    }
+    let info = decoder.basic_info().ok_or("Missing JPEG XL dimensions.")?;
+    let (width, height) = info.size;
+    let format = JxlPixelFormat::rgba8(info.extra_channels.len());
+    decoder
+        .set_pixel_format(format)
+        .map_err(|e| e.to_string())?;
+    let mut image = request.allocate(
+        width.try_into().map_err(|_| "Invalid JPEG XL width.")?,
+        height.try_into().map_err(|_| "Invalid JPEG XL height.")?,
+    )?;
+    let mut buffers = [JxlOutputBuffer::new(&mut image.pixels, height, width * 4)];
+    loop {
+        request.check()?;
+        match decoder
+            .process(&mut reader, Some(&mut buffers), None)
+            .map_err(|e| e.to_string())?
+        {
+            Event::FrameHeader => continue,
+            Event::FrameComplete { .. } => {
+                request.check()?;
+                premultiply_rgba(&mut image.pixels);
+                return Ok(image);
+            }
+            _ => return Err("Incomplete JPEG XL frame.".into()),
+        }
+    }
+}
+
+fn raster(
+    reader: BufReader<File>,
+    kind: ImageFormat,
+    request: &mut Request<'_, impl FnOnce(usize) -> bool>,
+) -> Result<Image, String> {
+    let decoder = image::ImageReader::with_format(reader, kind)
+        .into_decoder()
+        .map_err(|e| e.to_string())?;
+    let (width, height) = decoder.dimensions();
+    request.reserve(width, height)?;
+    request.check()?;
+    // Most of these formats fit in the output allocation. Expand packed RGB
+    // and grayscale from the end so reads cannot overlap an earlier write.
+    let channels = match decoder.color_type() {
+        image::ColorType::L8 => 1,
+        image::ColorType::La8 => 2,
+        image::ColorType::Rgb8 => 3,
+        image::ColorType::Rgba8 => 4,
+        _ => {
+            // 16-bit Netpbm needs a separate source buffer for conversion.
+            if decoder.total_bytes() > MAX_BYTES {
+                return Err("Netpbm source buffer exceeds the decoder limit.".into());
+            }
+            let source = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+            request.check()?;
+            let mut pixels = source.into_rgba8().into_raw();
+            premultiply_rgba(&mut pixels);
+            return Ok(Image {
+                width,
+                height,
+                pixels,
+            });
+        }
+    };
+    let mut frame = request.allocate(width, height)?;
+    let bytes = &mut frame.pixels;
+    let count = bytes.len() / 4;
+    decoder
+        .read_image(&mut bytes[..count * channels])
+        .map_err(|e| e.to_string())?;
+    request.check()?;
+    if channels < 4 {
+        for i in (0..count).rev() {
+            let pos = i * channels;
+            let v = bytes[pos];
+            let rgba = match channels {
+                1 => [v, v, v, 255],
+                2 => [v, v, v, bytes[pos + 1]],
+                _ => [v, bytes[pos + 1], bytes[pos + 2], 255],
+            };
+            bytes[4 * i..4 * i + 4].copy_from_slice(&rgba);
+        }
+    }
+    premultiply_rgba(bytes);
+    Ok(frame)
+}

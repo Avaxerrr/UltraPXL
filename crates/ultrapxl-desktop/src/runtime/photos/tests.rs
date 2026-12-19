@@ -9,6 +9,7 @@ fn fake() -> Arc<Photo> {
         revision: Revision(0, 0, 0),
         decode_us: 0,
         codec: "test",
+        candidate: false,
         image: Image {
             width: 1,
             height: 1,

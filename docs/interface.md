@@ -2,6 +2,8 @@
 
 [Project home](../README.md) · [Product](product.md) · [Architecture](architecture.md) · [Verification](verification.md)
 
+For the controls available in 0.1.8, see [input defaults](#input-defaults). The layout, frame contract, appearance and design review describe design goals. Accessibility, high contrast, Snap and multi-monitor behavior still need validation.
+
 **Agreed direction.** A modern, minimalist custom Windows frame around the photograph. Keep the classic viewer's centered controls and direct access to common actions. Preserve normal Windows behavior.
 
 **Proposed design.** Use a compact title bar, a neutral canvas, and a floating control group in a narrow bottom area. In windowed Fit mode, reserve control space so the bottom of the photo stays visible. No permanent sidebar, library, thumbnail strip, or menu ribbon.
@@ -59,23 +61,33 @@ Show a keyboard focus outline and distinguish errors with text and icons. Respec
 
 | Input | Command |
 | --- | --- |
-| Left / Right | Previous / next file |
+| Ctrl+O or drop a file | Open an image. Only the first file in a drop is used. |
+| Left / Right or Page Up / Page Down | Previous / next file |
 | Home / End | First / last file |
-| Wheel / Ctrl+wheel | Zoom at pointer / navigate. Offer a preference to swap them. |
-| Drag with left button | Pan when zoomed. Stop at the image bounds and center any axis smaller than the canvas. |
-| Ctrl+Plus / Ctrl+Minus | Zoom in / out around the canvas center |
+| Wheel / Ctrl+wheel | Zoom at pointer / navigate. **Wheel changes images** reverses the two actions. |
+| Drag with left button | Pan when zoomed |
+| Plus / Minus | Zoom in / out around the canvas center |
 | Ctrl+0 / Ctrl+1 | Fit / actual pixels |
 | Ctrl+R / Ctrl+Shift+R | Rotate clockwise / counterclockwise in the viewer |
 | F11 or double-click canvas | Toggle fullscreen |
-| F5 / Space | Start slideshow / pause or resume an active slideshow |
-| Ctrl+O / Ctrl+P | Open / print |
+| F5 or Space | Start or stop slideshow. The timer defaults to 3.5 seconds and waits while an image loads. Set it between 250 and 600,000 ms. Starting from the last file returns to the first. |
+| Ctrl+, | Open Settings. Change the sort order, viewing preferences and shortcuts. Save to apply. |
+| A | Pause or resume the current animation. Restart after the final loop. |
+| I | Toggle the information panel. Scroll with the wheel over the panel and click × to close. |
+| T | Toggle the five-item thumbnail strip. Click a tile to jump. The strip and information panel appear in windowed mode. |
+| B / Ctrl+T | Toggle the checkerboard behind transparent pixels / toggle always on top |
+| Ctrl+P | Open the native print dialog for the current frame |
+| Ctrl+E / F2 | Show in folder / reload |
 | Ctrl+C / Ctrl+Shift+C | Copy oriented image / copy full path |
 | Alt+Enter | File properties |
-| Delete | Confirm move to Recycle Bin |
-| Escape | Dismiss the topmost popup, stop slideshow, or leave fullscreen, in that order. In a normal window leave it open. |
-| Tab / Shift+Tab | Move focus forward / backward. Enter or Space activates a focused button. |
+| Delete | Confirm a request to recycle a local file. See [file handling](../README.md#files-and-settings). |
+| Escape | Stop slideshow, then leave fullscreen on the next press if needed |
+| F1 | Show shortcut help |
+| Right-click, Menu key or Shift+F10 | Open the menu for Reload file, Show in folder, theme and input preferences |
 
-Focused controls take precedence over viewer shortcuts. Menus, pointer actions, and keys share command availability. Custom controls expose names, roles, state, and actions to Windows accessibility tools. Every action has a keyboard route.
+See [key mappings](../crates/ultrapxl-desktop/src/commands/shortcuts.rs) and [action handlers](../crates/ultrapxl-desktop/src/window/actions.rs). Tab traversal of the custom toolbar and full accessibility support remain design goals.
+
+The [settings dialog](../crates/ultrapxl-desktop/src/settings.rs) supports 18 editable actions with Ctrl and Shift modifiers. Duplicate assignments are rejected. Reset shortcuts restores the default bindings. The arrows, Page Up and Page Down, Home and End, + and −, Space, Escape, Delete, Alt+Enter, F1 and menu keys remain fixed.
 
 ### Continuous browsing
 
@@ -91,7 +103,7 @@ In 0.1.4 a keyboard step with a photo on screen arms a 75 ms progress timer. The
 
 For example, a 4000 × 2000 photo fits an 800 × 600 canvas at 20%. Scrolling out from 100% stops at 20%. Rotating the photo while in Fit recalculates the scale to 15%. [Viewport tests](../crates/ultrapxl-core/tests/viewport.rs) cover portraits, small icons, and panoramas.
 
-## State transitions
+## Intended state transitions
 
 - **Empty.** Offer Open and drag-and-drop. Hide unavailable metadata and disable commands that require an image.
 - **Opening.** Start immediately. Show progress only if a delay becomes perceptible. Keep it unobtrusive and indeterminate unless actual progress is known. During navigation, label any retained image correctly and indicate the pending target separately.
