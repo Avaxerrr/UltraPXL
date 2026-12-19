@@ -1,0 +1,421 @@
+//! Single-window native event loop. Never hold an App borrow across a
+//! modal shell call, SetWindowPos, or other synchronous message dispatch.
+use crate::{
+    commands::{
+        self,
+        Command::{self, *},
+    },
+    prefs::Settings,
+    render::Renderer,
+    runtime,
+    shell::{self, wide},
+    ui::{self, Button::*},
+    viewer::Viewer,
+};
+use std::{
+    cell::RefCell,
+    path::PathBuf,
+    ptr::{null, null_mut},
+    time::Instant,
+};
+use windows::core::{Error, Result};
+use windows_sys::{
+    Win32::{
+        Foundation::*,
+        Graphics::Gdi::*,
+        System::LibraryLoader::GetModuleHandleW,
+        UI::{
+            HiDpi::*, Input::KeyboardAndMouse::*, Shell::DragAcceptFiles, WindowsAndMessaging::*,
+        },
+    },
+    core::w,
+};
+
+mod frame;
+use frame::{dimensions, fullscreen, monitor, placement};
+
+mod actions;
+use actions::{dispatch, menu, open, slides, step};
+
+mod pointer;
+use pointer::{hit_test, local, point, pointer_move};
+
+struct App {
+    viewer: Viewer,
+    renderer: Renderer,
+    wheel: bool,
+    restore: Option<WINDOWPLACEMENT>,
+    scroll: f32,
+}
+thread_local! {
+    static APP:RefCell<Option<App>>=const{RefCell::new(None)};
+}
+fn with<T: Default>(f: impl FnOnce(&mut App) -> T) -> T {
+    APP.with(|slot| {
+        slot.try_borrow_mut()
+            .ok()
+            .and_then(|mut app| app.as_mut().map(f))
+            .unwrap_or_default()
+    })
+}
+
+const SLIDES: usize = 1;
+const HIDE: usize = 2;
+const NEXT_TAP: usize = 3;
+const MOUSE_LEAVE: u32 = 0x02A3;
+fn repaint(hwnd: HWND) {
+    // SAFETY: null rect invalidates this window's client area.
+    unsafe {
+        InvalidateRect(hwnd, null(), 0);
+    }
+}
+fn refresh(hwnd: HWND) {
+    let title = with(|a| {
+        a.viewer
+            .gallery
+            .current()
+            .and_then(|p| p.file_name())
+            .map_or_else(
+                || "UltraPXL".to_string(),
+                |s| format!("{} — UltraPXL", s.to_string_lossy()),
+            )
+    });
+    unsafe {
+        SetWindowTextW(hwnd, wide(title).as_ptr());
+    }
+    repaint(hwnd);
+}
+fn paint(hwnd: HWND) {
+    let mut ps = PAINTSTRUCT::default();
+    // SAFETY: pair BeginPaint and EndPaint, even on device loss.
+    unsafe {
+        BeginPaint(hwnd, &mut ps);
+    }
+    let failed = with(|a| {
+        let v = &mut a.viewer;
+        let draw = |r: &mut Renderer| {
+            r.paint(
+                windows::Win32::Foundation::HWND(hwnd),
+                v.scale * 96.,
+                &v.model(),
+                &v.view,
+                v.photo.as_ref().map(|(id, p)| (*id, p)),
+            )
+        };
+        if draw(&mut a.renderer)
+            .or_else(|_| {
+                a.renderer.reset();
+                draw(&mut a.renderer)
+            })
+            .is_ok()
+        {
+            if v.did_paint(Instant::now()) {
+                // Give a queued distinct press its own displayed frame.
+                unsafe {
+                    SetTimer(hwnd, NEXT_TAP, 32, None);
+                }
+            }
+            return false;
+        }
+        if v.photo.take().is_some() {
+            v.error = Some("This image could not be displayed on this graphics device.".into());
+            a.renderer.reset();
+            return true;
+        }
+        false
+    });
+    unsafe {
+        EndPaint(hwnd, &ps);
+    }
+    if failed {
+        repaint(hwnd);
+    }
+}
+
+// SAFETY: this procedure is registered only for our single HWND. Win32
+// guarantees message-specific pointer validity for the duration of the call.
+unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe {
+        match msg {
+            WM_NCCALCSIZE => {
+                if wp != 0 && IsZoomed(hwnd) != 0 && !with(|a| a.viewer.fullscreen) {
+                    (*(lp as *mut NCCALCSIZE_PARAMS)).rgrc[0] = monitor(hwnd).rcWork;
+                }
+                return 0;
+            }
+            WM_NCHITTEST => {
+                let (x, y) = local(hwnd, lp);
+                let code = with(|a| hit_test(&a.viewer, x, y));
+                return code.max(HTCLIENT) as isize;
+            }
+            WM_GETMINMAXINFO => {
+                let d = GetDpiForWindow(hwnd).max(96) as i32;
+                (*(lp as *mut MINMAXINFO)).ptMinTrackSize = POINT {
+                    x: 360 * d / 96,
+                    y: 300 * d / 96,
+                };
+            }
+            WM_ERASEBKGND => return 1,
+            WM_PAINT => paint(hwnd),
+            WM_SIZE => {
+                if wp != SIZE_MINIMIZED as usize {
+                    dimensions(hwnd);
+                    repaint(hwnd);
+                } else {
+                    with(|a| a.viewer.workers.prepare(None));
+                }
+            }
+            WM_DPICHANGED => {
+                let r = *(lp as *const RECT);
+                SetWindowPos(
+                    hwnd,
+                    null_mut(),
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    SWP_NOACTIVATE | SWP_NOZORDER,
+                );
+                dimensions(hwnd);
+            }
+            WM_DROPFILES => {
+                if let Some(path) = shell::dropped(wp as _) {
+                    open(hwnd, path);
+                }
+            }
+            runtime::READY => {
+                with(|a| a.viewer.drain());
+                refresh(hwnd);
+            }
+            WM_TIMER if wp == NEXT_TAP => {
+                KillTimer(hwnd, NEXT_TAP);
+                if with(|a| a.viewer.advance_pending()) {
+                    refresh(hwnd);
+                }
+            }
+            WM_TIMER if wp == SLIDES => {
+                let go = with(|a| a.viewer.playing && !a.viewer.loading);
+                if go {
+                    if with(|a| a.viewer.gallery.neighbor(1).is_some()) {
+                        dispatch(hwnd, Click(Next));
+                    } else {
+                        slides(hwnd, false);
+                    }
+                }
+            }
+            WM_TIMER if wp == HIDE => {
+                if with(|a| {
+                    let v = &mut a.viewer;
+                    if v.hover.is_none() && v.pressed.is_none() && v.drag.is_none() {
+                        v.chrome = false;
+                        true
+                    } else {
+                        false
+                    }
+                }) {
+                    KillTimer(hwnd, HIDE);
+                    repaint(hwnd);
+                }
+            }
+            WM_KEYDOWN => {
+                if let Some(cmd) = commands::key(wp as u16) {
+                    if let Click(b @ (Next | Previous)) = cmd {
+                        step(hwnd, b, lp & (1 << 30) != 0);
+                    } else if lp & (1 << 30) == 0 || matches!(cmd, Click(ZoomIn | ZoomOut)) {
+                        dispatch(hwnd, cmd);
+                    }
+                } else {
+                    return DefWindowProcW(hwnd, msg, wp, lp);
+                }
+            }
+            WM_SYSKEYDOWN if wp == VK_RETURN as usize => dispatch(hwnd, Properties),
+            WM_CONTEXTMENU => menu(hwnd),
+            WM_MOUSEWHEEL => {
+                let delta = (wp >> 16) as i16 as f32 / 120.;
+                let point = local(hwnd, lp);
+                let navigate = with(|a| a.wheel) != commands::down(VK_CONTROL);
+                if navigate {
+                    let count = with(|a| {
+                        a.scroll += delta;
+                        let n = a.scroll.trunc();
+                        a.scroll -= n;
+                        n as isize
+                    });
+                    if count != 0 {
+                        with(|a| a.viewer.navigate(-count));
+                        refresh(hwnd);
+                    }
+                } else {
+                    with(|a| {
+                        if !a.viewer.loading && a.viewer.photo.is_some() {
+                            a.viewer.zoom(1.2f32.powf(delta), Some(point));
+                        }
+                    });
+                    repaint(hwnd);
+                }
+            }
+            WM_MOUSEMOVE => pointer_move(hwnd, point(lp)),
+            MOUSE_LEAVE => {
+                with(|a| a.viewer.hover = None);
+                repaint(hwnd);
+            }
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                let p = point(lp);
+                let (x, y) = (p.x as f32, p.y as f32);
+                let hit = with(|a| a.viewer.hit(x, y));
+                let canvas_hit = with(|a| {
+                    let v = &a.viewer;
+                    let (_, top, _, height) = ui::canvas(v.w, v.h, v.fullscreen);
+                    (top..top + height).contains(&(y / v.scale))
+                });
+                if msg == WM_LBUTTONDBLCLK && hit.is_none() && canvas_hit {
+                    if with(|a| a.viewer.gallery.is_empty()) {
+                        dispatch(hwnd, Click(Open));
+                    } else {
+                        fullscreen(hwnd);
+                    }
+                } else {
+                    SetCapture(hwnd);
+                    with(|a| {
+                        let v = &mut a.viewer;
+                        v.pressed = hit;
+                        if hit.is_none() && canvas_hit && !v.loading && v.photo.is_some() {
+                            v.drag = Some((x, y));
+                        }
+                    });
+                    repaint(hwnd);
+                }
+            }
+            WM_LBUTTONUP => {
+                let p = point(lp);
+                let clicked = with(|a| {
+                    let v = &mut a.viewer;
+                    v.drag = None;
+                    v.pressed
+                        .take()
+                        .filter(|b| Some(*b) == v.hit(p.x as f32, p.y as f32))
+                });
+                ReleaseCapture();
+                if let Some(b) = clicked {
+                    dispatch(hwnd, Click(b));
+                }
+                repaint(hwnd);
+            }
+            WM_CAPTURECHANGED => {
+                with(|a| {
+                    a.viewer.pressed = None;
+                    a.viewer.drag = None;
+                });
+                repaint(hwnd);
+            }
+            WM_CLOSE => {
+                let p = with(|a| a.restore).unwrap_or_else(|| placement(hwnd));
+                with(|a| {
+                    Settings {
+                        dark: a.viewer.dark,
+                        wheel: a.wheel,
+                        bounds: Some(p.rcNormalPosition),
+                        maximized: p.showCmd == SW_SHOWMAXIMIZED as u32,
+                    }
+                    .save()
+                });
+                DestroyWindow(hwnd);
+            }
+            WM_DESTROY => {
+                APP.with(|v| {
+                    v.borrow_mut().take();
+                });
+                PostQuitMessage(0);
+            }
+            _ => return DefWindowProcW(hwnd, msg, wp, lp),
+        }
+    }
+    0
+}
+
+pub fn run(path: Option<PathBuf>) -> Result<()> {
+    // SAFETY: initialize the native window and run all UI and COM work on
+    // the calling STA. Worker messages contain no borrowed memory.
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let h = GetModuleHandleW(null());
+        let name = w!("UltraPXL.Viewer");
+        let icon = std::ptr::without_provenance::<u16>(1);
+        let class = WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            style: CS_DBLCLKS,
+            lpfnWndProc: Some(procedure),
+            hInstance: h,
+            lpszClassName: name,
+            hIcon: LoadIconW(h, icon),
+            hIconSm: LoadImageW(h, icon, IMAGE_ICON, 16, 16, LR_SHARED),
+            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+            ..Default::default()
+        };
+        if RegisterClassExW(&class) == 0 {
+            return Err(Error::from_thread());
+        }
+        let prefs = Settings::load();
+        let (x, y, w, hgt) = if let Some(r) = prefs.bounds {
+            (r.left, r.top, r.right - r.left, r.bottom - r.top)
+        } else {
+            let w = (GetSystemMetrics(SM_CXSCREEN) * 4 / 5).min(1440);
+            let h = (GetSystemMetrics(SM_CYSCREEN) * 4 / 5).min(940);
+            (
+                (GetSystemMetrics(SM_CXSCREEN) - w) / 2,
+                (GetSystemMetrics(SM_CYSCREEN) - h) / 2,
+                w,
+                h,
+            )
+        };
+        let hwnd = CreateWindowExW(
+            0,
+            name,
+            w!("UltraPXL"),
+            WS_OVERLAPPEDWINDOW,
+            x,
+            y,
+            w,
+            hgt,
+            null_mut(),
+            null_mut(),
+            h,
+            null(),
+        );
+        if hwnd.is_null() {
+            return Err(Error::from_thread());
+        }
+        let mut viewer = Viewer::new(hwnd, prefs.dark);
+        if let Some(path) = path {
+            viewer.open(path);
+        }
+        let renderer = Renderer::new()?;
+        APP.with(|slot| {
+            *slot.borrow_mut() = Some(App {
+                viewer,
+                renderer,
+                wheel: prefs.wheel,
+                restore: None,
+                scroll: 0.,
+            })
+        });
+        DragAcceptFiles(hwnd, 1);
+        dimensions(hwnd);
+        refresh(hwnd);
+        ShowWindow(
+            hwnd,
+            if prefs.maximized {
+                SW_SHOWMAXIMIZED
+            } else {
+                SW_SHOW
+            },
+        );
+        UpdateWindow(hwnd);
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    Ok(())
+}

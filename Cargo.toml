@@ -1,0 +1,8 @@
+[workspace]
+resolver = "3"
+members = ["crates/ultrapxl-*"]
+
+[profile.release]
+strip = "symbols"
+lto = "thin"
+codegen-units = 1
