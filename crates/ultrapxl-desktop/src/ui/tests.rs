@@ -12,6 +12,7 @@ fn model() -> Model<'static> {
         position: "2 / 3",
         details: "800 × 480",
         zoom: "Fit",
+        can_zoom_out: false,
         empty: false,
         error: None,
         loading: false,
@@ -40,7 +41,7 @@ fn hit_testing_matches_each_visible_control() {
                 assert!(b.left >= 0. && b.right <= w && b.top >= 0. && b.bottom <= m.h);
                 assert_eq!(
                     hit(&m, (b.left + b.right) / 2., (b.top + b.bottom) / 2.),
-                    Some(button.id)
+                    button.enabled.then_some(button.id)
                 );
             }
             for id in [Button::Previous, Button::Next, Button::Zoom, Button::Menu] {
@@ -48,6 +49,22 @@ fn hit_testing_matches_each_visible_control() {
             }
         }
     }
+}
+
+#[test]
+fn zoom_out_stops_accepting_clicks_at_fit() {
+    let mut m = model();
+    let layout = Layout::new(&m);
+    let minus = layout
+        .controls
+        .iter()
+        .find(|b| b.id == Button::ZoomOut)
+        .unwrap();
+    let x = (minus.bounds.left + minus.bounds.right) / 2.;
+    let y = (minus.bounds.top + minus.bounds.bottom) / 2.;
+    assert_eq!(hit(&m, x, y), None);
+    m.can_zoom_out = true;
+    assert_eq!(hit(&m, x, y), Some(Button::ZoomOut));
 }
 
 #[test]

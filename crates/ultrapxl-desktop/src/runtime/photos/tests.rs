@@ -1,0 +1,239 @@
+use super::*;
+use ultrapxl_image::Image;
+
+const AMPLE: CachePolicy = CachePolicy { bytes: 224 << 20 };
+const NONE: [Option<&Path>; 2] = [None, None];
+
+fn fake() -> Arc<Photo> {
+    Arc::new(Photo {
+        revision: Revision(0, 0, 0),
+        decode_us: 0,
+        image: Image {
+            width: 1,
+            height: 1,
+            pixels: vec![0; 4],
+        },
+    })
+}
+
+#[test]
+fn nearest_reserves_first_and_both_decoders_share_one_budget() {
+    let mut q = Queue::default();
+    let near = Path::new("068.jpg");
+    let far = Path::new("069.jpg");
+    q.predict([Some(near), Some(far)], AMPLE);
+    assert_eq!(q.prediction().unwrap(), near);
+    assert!(q.prediction().is_none());
+    let small = 1280 * 845 * 4;
+    let large = 12316 * 4218 * 4;
+    assert!(q.reserve(near, small, AMPLE.bytes));
+    assert_eq!(q.prediction().unwrap(), far);
+    assert!(!q.reserve(far, large, large));
+    assert!(q.reserve(far, large, AMPLE.bytes));
+    assert_eq!(q.occupied(), small + large);
+    assert!(q.prediction().is_none());
+    q.discard();
+    assert_eq!(
+        q.occupied(),
+        small + large,
+        "in-flight allocations remain charged"
+    );
+    q.finish(far.into(), Some(fake()), AMPLE);
+    q.finish(near.into(), Some(fake()), AMPLE);
+    assert_eq!(
+        q.occupied(),
+        0,
+        "minimize rejects late speculative completions"
+    );
+}
+
+#[test]
+fn selecting_an_in_flight_prediction_reuses_the_result_even_when_minimized() {
+    let mut q = Queue::default();
+    let path = Path::new("pending.png");
+    q.predict([Some(path), None], AMPLE);
+    assert_eq!(q.prediction().unwrap(), path);
+    q.select(7, path, None, NONE, AMPLE);
+    assert!(q.selection().is_none(), "never start a second decoder");
+    q.discard();
+    assert!(q.reserve(path, 4, 0), "selected images are exempt");
+    let photo = fake();
+    q.finish(path.into(), Some(photo.clone()), AMPLE);
+    let loaded = q.selection().unwrap();
+    assert_eq!(loaded.id, 7);
+    assert!(Arc::ptr_eq(&loaded.hit.unwrap(), &photo));
+    assert_eq!(q.occupied(), 0);
+}
+
+#[test]
+fn superseding_a_slow_prediction_never_blocks_an_unrelated_selection() {
+    let mut q = Queue::default();
+    let slow = Path::new("slow.tif");
+    let other = Path::new("other.png");
+    q.predict([Some(slow), None], AMPLE);
+    q.prediction().unwrap();
+    q.select(1, slow, None, NONE, AMPLE);
+    q.select(2, other, None, NONE, AMPLE);
+    assert_eq!(q.selection().unwrap().path, other);
+    assert!(!q.reserve(slow, 4, AMPLE.bytes));
+    q.finish(slow.into(), None, AMPLE);
+    assert!(q.selection().is_none());
+    assert!(q.prediction().is_none());
+}
+
+#[test]
+fn failed_prediction_has_no_retry_loop_and_does_not_prevent_opening() {
+    let mut q = Queue::default();
+    let path = Path::new("too-large.bmp");
+    q.predict([Some(path), None], AMPLE);
+    q.prediction().unwrap();
+    assert!(!q.reserve(path, AMPLE.bytes + 1, AMPLE.bytes));
+    q.finish(path.into(), None, AMPLE);
+    assert!(q.prediction().is_none());
+    q.select(2, path, None, NONE, AMPLE);
+    assert!(q.selection().unwrap().hit.is_none());
+}
+
+#[test]
+fn reverse_uses_shared_pixels_and_checks_the_file_revision() {
+    let mut q = Queue::default();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("ultrapxl-image/tests/fixtures/grid.png");
+    let mut decoder = Decoder::default();
+    let actual = decode(&mut decoder, &path, revision(&path).unwrap(), |_| true).unwrap();
+    let history = Some((path.clone(), actual.clone()));
+    q.select(1, Path::new("next.jpg"), history, NONE, AMPLE);
+    q.select(2, &path, None, NONE, AMPLE);
+    assert!(Arc::ptr_eq(
+        &q.selection().unwrap().load(&mut decoder).unwrap(),
+        &actual
+    ));
+    q.ready.push((path.clone(), fake()));
+    q.select(3, &path, None, NONE, AMPLE);
+    let refreshed = q.selection().unwrap().load(&mut decoder).unwrap();
+    assert_eq!(refreshed.image.pixels, actual.image.pixels);
+    assert_eq!(refreshed.revision, actual.revision);
+    assert_eq!(q.occupied(), 0);
+}
+
+#[test]
+fn back_and_second_neighbor_expire_early_then_idle_drops_the_last_frame() {
+    let mut q = Queue::default();
+    let near = Path::new("1");
+    let far = Path::new("2");
+    q.select(
+        1,
+        Path::new("0"),
+        Some(("back".into(), fake())),
+        [Some(near), Some(far)],
+        AMPLE,
+    );
+    assert!(q.prediction().is_none(), "a cold load gets priority");
+    q.selection().unwrap();
+    q.predict([Some(near), Some(far)], AMPLE);
+    for path in [near, far] {
+        assert_eq!(q.prediction().unwrap(), path);
+        assert!(q.reserve(path, 4, AMPLE.bytes));
+        q.finish(path.into(), Some(fake()), AMPLE);
+    }
+    assert_eq!(q.occupied(), 12);
+    q.expire(q.thin_at.unwrap());
+    assert_eq!(q.occupied(), 4);
+    assert_eq!(q.ready[0].0, near);
+    assert!(q.prediction().is_none());
+    q.expire(q.expiry.unwrap());
+    assert_eq!(q.occupied(), 0);
+    assert!(q.prediction().is_none());
+}
+
+#[test]
+fn nearest_can_displace_history_and_pressure_releases_all_predictions() {
+    let mut q = Queue::default();
+    let near = Path::new("next.png");
+    let tiny = CachePolicy { bytes: 4 };
+    q.select(
+        1,
+        Path::new("0"),
+        Some(("back".into(), fake())),
+        [Some(near), Some(Path::new("far"))],
+        tiny,
+    );
+    q.selection().unwrap();
+    q.predict([Some(near), Some(Path::new("far"))], tiny);
+    assert_eq!(q.prediction().unwrap(), near);
+    assert!(q.reserve(near, 4, tiny.bytes));
+    assert!(q.history.is_none());
+    q.finish(near.into(), Some(fake()), tiny);
+    assert_eq!(q.occupied(), 4);
+    assert!(q.prediction().is_none());
+    q.predict([Some(near), None], CachePolicy { bytes: 0 });
+    assert_eq!(q.occupied(), 0);
+    assert!(q.prediction().is_none());
+}
+
+#[test]
+fn repeating_a_prediction_preserves_ready_pixels_until_pressure_cancels_it() {
+    let mut q = Queue::default();
+    let path = Path::new("photo.tiff");
+    let neighbors = [Some(path), None];
+    q.predict(neighbors, AMPLE);
+    let job = q.prediction().unwrap();
+    assert!(q.reserve(&job, 4, AMPLE.bytes));
+    let frame = fake();
+    let weak = Arc::downgrade(&frame);
+    q.finish(job, Some(frame), AMPLE);
+    q.predict(neighbors, AMPLE);
+    assert!(q.prediction().is_none());
+    assert!(weak.upgrade().is_some());
+    q.predict(neighbors, CachePolicy { bytes: 0 });
+    assert!(weak.upgrade().is_none());
+}
+
+#[test]
+fn profile_distinguishes_history_ready_and_promoted_decodes() {
+    let mut q = Queue {
+        profile: Some(LoadProfile::default()),
+        ..Queue::default()
+    };
+    let path = Path::new("one.png");
+    q.history = Some((path.to_owned(), fake()));
+    q.select(1, path, None, NONE, AMPLE);
+    assert_eq!(q.selection().unwrap().profile.unwrap().source, "history");
+    q.ready.push((path.to_owned(), fake()));
+    q.select(2, path, None, NONE, AMPLE);
+    assert_eq!(q.selection().unwrap().profile.unwrap().source, "ready");
+    q.predict([Some(path), None], AMPLE);
+    let job = q.prediction().unwrap();
+    q.select(3, path, None, NONE, AMPLE);
+    q.finish(job, Some(fake()), AMPLE);
+    assert_eq!(q.selection().unwrap().profile.unwrap().source, "in_flight");
+}
+
+#[test]
+fn startup_hint_never_restores_canceled_or_replaced_work() {
+    let near = Path::new("two.png");
+    let mut q = Queue {
+        opening: Some(4),
+        ..Queue::default()
+    };
+    q.prime(3, near, AMPLE);
+    assert!(q.prediction().is_none());
+    q.prime(4, near, AMPLE);
+    assert_eq!(q.prediction().unwrap(), near);
+    q.discard();
+    q.finish(near.into(), Some(fake()), AMPLE);
+    assert_eq!(q.occupied(), 0);
+    q.opening = Some(5);
+    q.discard();
+    q.prime(5, near, AMPLE);
+    assert!(q.prediction().is_none());
+    q.opening = Some(6);
+    q.select(7, Path::new("jump.tif"), None, NONE, AMPLE);
+    q.prime(6, near, AMPLE);
+    assert!(q.prediction().is_none());
+    q.opening = Some(8);
+    q.prime(8, near, CachePolicy { bytes: 0 });
+    assert!(q.prediction().is_none());
+}

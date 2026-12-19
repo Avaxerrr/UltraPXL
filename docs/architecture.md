@@ -4,14 +4,31 @@
 
 **Architecture — a modular monolith with a functional core and a Windows host.** Ship one process and one executable. Keep viewer decisions in plain Rust. The host performs I/O and owns native resources. Small typed messages connect them.
 
-### Current 0.1 implementation
+### Current 0.1.4 implementation
 
 - [Core](../crates/ultrapxl-core/src/lib.rs) owns gallery navigation, natural order, viewport math, and cache limits. [Decoders](../crates/ultrapxl-image/src/lib.rs) use WIC and a Rust WebP decoder. Both crates are independent.
-- [Viewer](../crates/ultrapxl-desktop/src/viewer.rs) coordinates the gallery, viewport, presentation, and generation checks. [Runtime](../crates/ultrapxl-desktop/src/runtime.rs) separates directory discovery from a single image worker. That worker owns the predicted frame so selecting the same image can reuse an in-progress decode. Explicit jumps supersede queued work. A running decode still has to pass the generation check.
+- [Viewer](../crates/ultrapxl-desktop/src/viewer.rs) coordinates the gallery, viewport, presentation, and generation checks. [Runtime](../crates/ultrapxl-desktop/src/runtime.rs) separates directory discovery from [photo scheduling](../crates/ultrapxl-desktop/src/runtime/photos.rs). One worker handles selections. Two others can decode predicted neighbors. Each owns its decoder. A selection matching work in flight reuses the result. An unrelated selection can proceed while prediction is busy. The scheduler lock covers bookkeeping and never wraps a file read or decode.
 - [Window](../crates/ultrapxl-desktop/src/window.rs) dispatches native messages through separate frame, action, and pointer modules. [UI](../crates/ultrapxl-desktop/src/ui.rs) owns controls, layout, and hit testing. [Rendering](../crates/ultrapxl-desktop/src/render.rs) uses a Direct2D window target and retains the displayed bitmap.
-- The worker predicts one neighbor with a decoded output limit of 64 MiB or one sixty-fourth of available memory, whichever is lower. At 85% system memory load it stops predicting. A hit transfers ownership after checking file metadata. Idle timeout after four seconds or minimizing releases speculative data. The limit excludes the displayed photo, active decoders, temporary buffers, and GPU storage. Progressive detail, explicit GPU budgets, and playback are design goals below.
+- On open, the folder worker shares the next path through a one-time cell. If that path is known when the first decode finishes, its worker can start prediction while the UI finishes graphics setup. Otherwise the UI starts prediction after it receives both results. A generation check prevents a late hint from undoing cancellation or a direction change. For a single step within 350 ms of the first successful draw, predict up to two ahead, giving the nearer file first access to memory. Longer pauses use one neighbor. Zooming from Fit or selecting actual pixels releases the back and second frames. On a cold miss, defer new predictions until the selected photo loads. A queued reversal changes direction. File identity checks use creation time, modification time and encoded length on delivery. The UI also checks the selection generation.
+- [Cache policy](../crates/ultrapxl-core/src/cache.rs) limits speculative output to 1/64 of available physical memory with a 224 MiB ceiling. At 75% memory load the ceiling falls to 64 MiB. At 85% prediction stops. An unavailable reading gives a 32 MiB fallback. A second prediction requires at least 64 MiB of budget. Both WIC and WebP reserve exact BGRA bytes before output allocation. Outstanding speculative reservations, ready pixels and the previous photo share this budget. A promoted selection, codec internals, temporary orientation buffers, the displayed frame and GPU resources are separate.
+- The previous image is shared by reference. For ordinary photos it is retained only when the speculative total fits in 64 MiB. A previous image over 64 MiB can use spare budget for a quick reversal. After one second idle, release history and narrow prediction to one file. After four seconds or on minimize, discard predictions. Non-interruptible decodes may finish in the background. Their obsolete results cannot repopulate a discarded plan.
 
 Opening a file, clicking Next, and pressing Right all follow the same update path. This gives each state change one owner and lets tests reproduce races by delivering events in a chosen order. Cargo boundaries prevent the core from depending on the window or a codec. Start with three workspace members. Additional crates need a concrete reason such as independent dependencies, a different platform, or a separately testable subsystem.
+
+## Full-resolution inspection
+
+The viewer holds the oriented, full-resolution CPU image for the selected photo. Direct2D also keeps a bitmap for drawing. Fit changes the destination rectangle. Zoom, pan, and manual rotation reuse the bitmap while the device remains available. The CPU image supports full-size clipboard output and recovery if the graphics device is lost.
+
+These implementation choices preserve full-resolution inspection.
+
+- **Decoder.** Each photo worker lazily initializes one thread-bound WIC factory. Per-file codecs and handles end with the decode. For EXIF orientations 5–8, the WIC path reads up to 16 rows at a time and [transposes the pixels](../crates/ultrapxl-image/src/orientation.rs) into the final buffer. The extra row buffer is at most 1 MiB. Fixed spans let the compiler unroll the transpose. Partial bands use their actual row count. Codec-internal memory is separate. WebP provides a whole frame and still needs a second buffer for those orientations.
+- **Scheduling.** One listing slot and one foreground photo slot hold the latest valid outcomes. A new selection discards unread obsolete frames. Both slots share a wake-up. The viewer suppresses prediction while minimized, even when a decode finishes late. A repeat prediction reuses the decoded neighbor after checking revision and budget.
+- **Retiring pixels.** When the last reference to an outgoing frame or history entry holds at least 8 MiB, offer it to the directory worker for release. It has one pending slot. A new scan supersedes an unprocessed release and releases never replace scans. Small buffers and a full slot fall back to ordinary reference counting. A pending release can briefly overlap new allocations.
+- **Presentation.** Start decoding before device setup. The first paint checks for completed work after creating the render target, so a decoded image can replace a pending placeholder in the same paint. A generation change updates the native title once. While an image remains on screen, defer requesting a progress repaint up to 75 ms. Worker completion repaints immediately. Other invalidations, including pointer activity and resizes, still paint normally. Windows presentation remains synchronized.
+- **Renderer.** Reuse the target's brush and device context. For a different photo with identical dimensions, copy all pixels into the existing bitmap before assigning its new generation. Otherwise replace the bitmap. Device reset releases target resources and rebuilds from the retained CPU image.
+- **Copy.** Write oriented pixels directly into the Windows clipboard allocation. Preserve the white background for transparency and avoid an intermediate full-size bitmap.
+
+[Local benchmarks](verification.md#benchmark-mode) measure worker wait and draw submission separately. Keeping the CPU image costs memory but makes copying and device recovery independent of whether the original file is still accessible. Revisit that decision only after testing those cases and measuring shared graphics memory. Reduced-resolution decoding of the selected image remains deferred.
 
 ## Dependency rules
 
@@ -83,7 +100,7 @@ flowchart TD
 | --- | --- | --- |
 | `Open(path)` | Start a new folder session, clear pending moves, select the requested file | Prioritize visible decode. Start directory discovery independently. |
 | `Navigate(+1)` | Move in the current order, or accumulate pending intent | Reuse a matching ready frame, otherwise request the new target. Cancel obsolete work. |
-| `Wheel(anchor, delta)` | Compute anchored transform from oriented image dimensions | Invalidate the canvas. Request more detail only if needed. |
+| `Wheel(anchor, delta)` | Compute anchored transform from oriented image dimensions | Invalidate the canvas and reuse the current bitmap. |
 | `DecodeReady(token, frame_id, info)` | Accept only a matching, useful result | Bind the buffer to a renderable frame or release it. Schedule a repaint. |
 | `DeleteRequested` | Check action availability and bind the selected source | Confirm, recheck the source, request recycling, then report success, cancellation, or failure. |
 
@@ -92,14 +109,14 @@ The UI projects the state. It never changes selection during paint. Shortcuts, m
 ### Example change — add a Fit toggle
 
 1. In `viewport.rs`, test and implement switching between Fit and actual pixels while keeping the image center stable where possible.
-2. In `viewer.rs`, handle one toggle action and request a redraw. Reuse the existing detail request if the cached image is too small.
+2. In `viewer.rs`, handle one toggle action and request a redraw using the loaded image.
 3. Bind the toolbar and keyboard to that action in `ui/`. The renderer draws the resulting transform without knowing which input produced it.
 
 No file reader or codec needs to know about a new button. If the feature requires a second zoom formula in the toolbar, revisit the ownership boundary.
 
 ## Correctness under rapid navigation
 
-Separate **requested selection** from **presented content**. A selected photo can be loading, showing a preview, ready at the required detail, or failed. List discovery is independent. A readable photo stays viewable even if folder access fails.
+Separate **requested selection** from **presented content**. A selected photo can be loading, ready at full resolution, or failed. List discovery is independent. A readable photo stays viewable even if folder access fails. Preview cases below describe safeguards for a future experiment.
 
 1. Assign a session ID to each Open and a monotonically increasing generation to every selection, including revisits. Tag folder results by session. Tag visible work by session, generation, source revision, and requested representation.
 2. Key reusable content by source identity and revision, decode size, and pixel/color representation. Obtain file metadata off the UI thread. Never key by list index. Revalidate on replacement or explicit reload.
@@ -111,11 +128,11 @@ Separate **requested selection** from **presented content**. A selected photo ca
 ## Scheduling and memory
 
 - **Window thread.** Pump messages, apply actions, lay out controls, submit bounded uploads, draw, and present. No synchronous decoding, directory walks, waits on workers, or blocking queue sends. Offload potentially slow shell work to a suitable apartment or use asynchronous shell operations.
-- **Sequential navigation.** Decode completion alone never unlocks another arrow step. Wait for a successful draw of the selected image or its error. Keep discrete taps in order, then use a short one-shot timer between queued steps. Ignore auto-repeats until the current frame has been drawn for at least 65 ms. This bounds repeat speed without leaving queued repeats after release. A fresh Open, Home, End or direct wheel jump clears pending taps.
+- **Sequential navigation.** Decode completion alone never unlocks another arrow step. Wait for a successful draw of the selected image or its error. Keep discrete taps in order, then use a short one-shot timer between queued steps. The first native repeat starts a [one-shot timer sequence](../crates/ultrapxl-desktop/src/window/hold.rs). Recheck the elapsed time since the first successful draw, using the saved 65, 100 or 150 ms interval. Release cancels further repeats. Loading and idle windows need no repeat polling. A fresh Open, Home, End or direct wheel jump clears pending taps.
 - **Large folders.** Run enumeration and the core's pure ordering function on a worker. Hand off an immutable sorted snapshot with an identity-to-index lookup. The window thread validates the session and swaps the snapshot without sorting or walking the whole folder. Use native path types throughout, including non-UTF-8 paths.
 - **Handoff.** Place owned buffers in a bounded result queue, wake the window once per pending batch, and drain within a frame budget. Use a separate reliable path for control outcomes. Drop stale or speculative data first. Never lose the latest visible request when backpressure clears.
-- **Memory.** Account separately for CPU buffers, in-flight allocations, temporary staging, and GPU resources. Reserve before allocating. Include stride padding and decoder scratch estimates. Use checked arithmetic and hard per-image limits, including animation frame count and total work. Choose scaled decode where supported or return a clear size error.
-- **Adaptive policy.** Start conservatively, measure available memory and pressure, and adjust soft budgets below hard ceilings. Pin the visible representation. Evict distant or least recently used speculative entries first, shrink on minimize, and retry at reduced detail on pressure. Never allocate a percentage of the user's 48 GB up front.
+- **Memory.** Reserve before allocating. Include stride padding and decoder scratch estimates. Use checked arithmetic and hard per-image limits. If a selected image exceeds a limit or cannot be allocated, explain the failure and keep navigation available.
+- **Adaptive policy.** Preserve the selected image at full resolution. Reduce or stop prediction under pressure and release unused preloads on idle or minimize. Never silently lower visible detail to meet a cache budget. Avoid forcing working-set trims that can move the cost to the next interaction.
 - **Shutdown.** Close intake, invalidate the session, cancel work, wake blocked workers, and release resources on their owning threads. Ensure workers can exit without the UI draining completions. Tear down the window without waiting on a hung file read in its callback. Verify process exit in tests.
 
 ## Windows and rendering

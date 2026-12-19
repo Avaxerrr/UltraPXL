@@ -67,9 +67,10 @@ pub(super) fn pointer_move(hwnd: HWND, p: POINT) {
             }
         }
         if let Some((old_x, old_y)) = v.drag {
+            let before = v.view.center();
             v.view.pan(x - old_x, y - old_y);
             v.drag = Some((x, y));
-            changed = true;
+            changed |= v.view.center() != before;
         }
         let hover = v.hit(x, y);
         if hover != v.hover {

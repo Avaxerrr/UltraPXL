@@ -5,7 +5,7 @@ use std::{
     path::Path,
     sync::atomic::{AtomicUsize, Ordering},
 };
-use ultrapxl_image::{Image, decode, supported};
+use ultrapxl_image::{Decoder, Image, decode, supported};
 
 // Synthetic 3x2 fixtures with a semi-transparent red pixel in the upper left
 // of the PNG. Use the same JPEG as a baseline to account for lossy decoding.
@@ -101,6 +101,62 @@ fn jpeg_orientation_handles_all_eight_transforms() {
 }
 
 #[test]
+fn rotated_tiff_copies_every_row_including_the_short_final_band() {
+    // An uncompressed, grayscale TIFF with one strip and an odd stride.
+    let (w, h) = (39u32, 67u32);
+    for tag in 5..=8 {
+        let mut bytes = b"II\x2a\0\x08\0\0\0\x0a\0".to_vec();
+        for (field, kind, value) in [
+            (256u16, 4u16, w),
+            (257, 4, h),
+            (258, 3, 8),
+            (259, 3, 1),
+            (262, 3, 1),
+            (273, 4, 134),
+            (274, 3, tag),
+            (277, 3, 1),
+            (278, 4, h),
+            (279, 4, w * h),
+        ] {
+            bytes.extend(field.to_le_bytes());
+            bytes.extend(kind.to_le_bytes());
+            bytes.extend(1u32.to_le_bytes());
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend(0u32.to_le_bytes());
+        bytes.extend((0..w * h).map(|i| i as u8));
+        let result = from_bytes(&bytes).unwrap();
+        assert_eq!((result.width, result.height), (h, w));
+        for y in 0..h {
+            for x in 0..w {
+                let (dx, dy) = match tag {
+                    5 => (y, x),
+                    6 => (h - 1 - y, x),
+                    7 => (h - 1 - y, w - 1 - x),
+                    8 => (y, w - 1 - x),
+                    _ => unreachable!(),
+                };
+                let pixel = (y * w + x) as u8;
+                let pos = (dy * h + dx) as usize * 4;
+                assert_eq!(result.pixels[pos..pos + 4], [pixel, pixel, pixel, 255]);
+            }
+        }
+    }
+}
+
+#[test]
+fn worker_keeps_decoding_after_a_rejected_frame() {
+    let mut decoder = Decoder::default();
+    let jpeg = Path::new("tests/fixtures/grid.jpeg");
+    let png = Path::new("tests/fixtures/grid.png");
+    let first = decoder.decode_bounded(jpeg, 24).unwrap();
+    assert!(decoder.decode_bounded(png, 23).is_err());
+    let next = decoder.decode_bounded(png, 24).unwrap();
+    assert_eq!(next.pixels, grid("png").pixels);
+    assert_eq!(first.pixels, grid("jpeg").pixels);
+}
+
+#[test]
 fn webp_premultiplies_rgba_and_expands_rgb() {
     for (color, data, expected) in [
         (
@@ -134,4 +190,32 @@ fn invalid_inputs_fail_without_throwing() {
     ] {
         assert!(from_bytes(bytes).is_err());
     }
+}
+
+#[test]
+fn speculative_admission_uses_full_bgra_size_across_codecs() {
+    let mut decoder = Decoder::default();
+    let mut webp = vec![];
+    WebPEncoder::new(&mut webp)
+        .encode(&[127; 18], 3, 2, ColorType::Rgb8)
+        .unwrap();
+    let path = std::env::temp_dir().join(format!("ultrapxl-reserve-{}.webp", std::process::id()));
+    File::create_new(&path).unwrap().write_all(&webp).unwrap();
+    let fixtures = ["jpeg", "png", "tiff", "bmp", "gif"]
+        .map(|ext| Path::new("tests/fixtures").join(format!("grid.{ext}")));
+    for input in fixtures.iter().chain([&path]) {
+        let mut requested = None;
+        assert!(
+            decoder
+                .decode_if(input, |bytes| {
+                    requested = Some(bytes);
+                    false
+                })
+                .is_err()
+        );
+        assert_eq!(requested, Some(24));
+        let admitted = decoder.decode_if(input, |bytes| bytes == 24).unwrap();
+        assert_eq!(admitted.pixels, decode(input).unwrap().pixels);
+    }
+    fs::remove_file(path).unwrap();
 }

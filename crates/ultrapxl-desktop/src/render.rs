@@ -1,6 +1,6 @@
 //! Direct2D resources never leave the window thread.
 use crate::{runtime::Photo, ui};
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 use ultrapxl_core::Viewport;
 use windows::{
     Win32::{
@@ -14,12 +14,54 @@ use windows::{
 };
 use windows_numerics::Matrix3x2;
 
+/// CPU time between Direct2D calls. Only the hidden benchmark supplies a
+/// profile. A measured upload or EndDraw can include waiting on the driver.
+pub struct PaintProfile {
+    last: Instant,
+    pub immediate: bool,
+    pub target_us: u128,
+    pub upload: &'static str,
+    pub upload_us: u128,
+    pub record_us: u128,
+    pub end_draw_us: u128,
+}
+
+impl PaintProfile {
+    pub fn start(now: Instant, immediate: bool) -> Self {
+        Self {
+            last: now,
+            immediate,
+            target_us: 0,
+            upload: "none",
+            upload_us: 0,
+            record_us: 0,
+            end_draw_us: 0,
+        }
+    }
+
+    fn lap(&mut self) -> u128 {
+        let now = Instant::now();
+        let duration = now.duration_since(self.last);
+        self.last = now;
+        duration.as_micros()
+    }
+}
+
 pub struct Renderer {
     factory: ID2D1Factory,
-    target: Option<ID2D1HwndRenderTarget>,
+    target: Option<Target>,
     bitmap: Option<(u64, ID2D1Bitmap)>,
     ui: ui::Ui,
 }
+
+// Keep target-dependent resources together so a device reset drops all
+// references. Reusing a brush avoids a graphics allocation on every pan.
+struct Target {
+    rt: ID2D1HwndRenderTarget,
+    brush: ID2D1SolidColorBrush,
+    context: Option<ID2D1DeviceContext>,
+}
+
 impl Renderer {
     pub fn new() -> Result<Self> {
         // SAFETY: all factory objects are created and used on this thread.
@@ -35,6 +77,10 @@ impl Renderer {
         self.bitmap = None;
         self.target = None;
     }
+    #[cfg(test)]
+    pub fn current_bitmap(&self) -> Option<(u64, ID2D1Bitmap)> {
+        self.bitmap.clone()
+    }
     pub fn paint(
         &mut self,
         hwnd: HWND,
@@ -43,13 +89,25 @@ impl Renderer {
         view: &Viewport,
         photo: Option<(u64, &Arc<Photo>)>,
     ) -> Result<()> {
+        self.paint_profiled(hwnd, dpi, m, view, photo, None)
+    }
+
+    /// Can overlap device initialization with decoding the first frame.
+    /// A device reset or failed warmup leaves normal painting free to retry.
+    pub fn prepare_target(
+        &mut self,
+        hwnd: HWND,
+        dpi: f32,
+        m: &ui::Model<'_>,
+        immediate: bool,
+    ) -> Result<()> {
         let ratio = dpi / 96.;
         let size = D2D_SIZE_U {
             width: (m.w * ratio).round().max(1.) as u32,
             height: (m.h * ratio).round().max(1.) as u32,
         };
-        // SAFETY: hwnd is live for the duration of WM_PAINT. D2D copies
-        // source pixels before CreateBitmap returns. Clip and draw calls pair.
+        // SAFETY: hwnd is live and belongs to this thread. The device
+        // context and brush stay with the render target that created them.
         unsafe {
             if self.target.is_none() {
                 let props = D2D1_RENDER_TARGET_PROPERTIES {
@@ -57,46 +115,99 @@ impl Renderer {
                     dpiY: dpi,
                     ..Default::default()
                 };
-                self.target = Some(self.factory.CreateHwndRenderTarget(
+                let rt = self.factory.CreateHwndRenderTarget(
                     &props,
                     &D2D1_HWND_RENDER_TARGET_PROPERTIES {
                         hwnd,
                         pixelSize: size,
-                        ..Default::default()
+                        // The visible viewer always uses normal presentation.
+                        presentOptions: if immediate {
+                            D2D1_PRESENT_OPTIONS_IMMEDIATELY
+                        } else {
+                            D2D1_PRESENT_OPTIONS_NONE
+                        },
                     },
-                )?);
+                )?;
+                self.target = Some(Target {
+                    context: rt.cast().ok(),
+                    brush: rt.CreateSolidColorBrush(&ui::background(m.dark), None)?,
+                    rt,
+                });
             }
-            let rt = self.target.as_ref().unwrap();
+            let target = self.target.as_ref().unwrap();
+            let rt = &target.rt;
             rt.SetDpi(dpi, dpi);
             if rt.GetPixelSize() != size {
                 rt.Resize(&size)?;
             }
+        }
+        Ok(())
+    }
+
+    pub fn paint_profiled(
+        &mut self,
+        hwnd: HWND,
+        dpi: f32,
+        m: &ui::Model<'_>,
+        view: &Viewport,
+        photo: Option<(u64, &Arc<Photo>)>,
+        mut profile: Option<&mut PaintProfile>,
+    ) -> Result<()> {
+        self.prepare_target(hwnd, dpi, m, profile.as_ref().is_some_and(|p| p.immediate))?;
+        let ratio = dpi / 96.;
+        let target = self.target.as_ref().unwrap();
+        let rt = &target.rt;
+        // SAFETY: D2D copies source pixels before CreateBitmap returns.
+        // Clip and draw calls pair and the target lives through EndDraw.
+        unsafe {
+            if let Some(p) = &mut profile {
+                p.target_us = p.lap();
+            }
             match photo {
                 Some((id, p)) if self.bitmap.as_ref().map(|b| b.0) != Some(id) => {
-                    self.bitmap = None;
                     let img = &p.image;
+                    let pixels = D2D_SIZE_U {
+                        width: img.width,
+                        height: img.height,
+                    };
                     let pitch = img.width * 4;
                     assert_eq!(img.pixels.len(), pitch as usize * img.height as usize);
-                    let b = rt.CreateBitmap(
-                        D2D_SIZE_U {
-                            width: img.width,
-                            height: img.height,
-                        },
-                        Some(img.pixels.as_ptr().cast()),
-                        pitch,
-                        &D2D1_BITMAP_PROPERTIES {
-                            pixelFormat: D2D1_PIXEL_FORMAT {
-                                format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                    // The previous draw has finished. Replace every pixel on
+                    // a compatible bitmap before binding it to a new photo.
+                    if let Some((old_id, b)) = &mut self.bitmap
+                        && b.GetPixelSize() == pixels
+                    {
+                        b.CopyFromMemory(None, img.pixels.as_ptr().cast(), pitch)?;
+                        *old_id = id;
+                        if let Some(p) = &mut profile {
+                            p.upload = "reuse";
+                        }
+                    } else {
+                        self.bitmap = None;
+                        let b = rt.CreateBitmap(
+                            pixels,
+                            Some(img.pixels.as_ptr().cast()),
+                            pitch,
+                            &D2D1_BITMAP_PROPERTIES {
+                                pixelFormat: D2D1_PIXEL_FORMAT {
+                                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                                },
+                                dpiX: 96.,
+                                dpiY: 96.,
                             },
-                            dpiX: 96.,
-                            dpiY: 96.,
-                        },
-                    )?;
-                    self.bitmap = Some((id, b));
+                        )?;
+                        self.bitmap = Some((id, b));
+                        if let Some(p) = &mut profile {
+                            p.upload = "create";
+                        }
+                    }
                 }
                 None => self.bitmap = None,
                 _ => {}
+            }
+            if let Some(p) = &mut profile {
+                p.upload_us = p.lap();
             }
             rt.BeginDraw();
             rt.Clear(Some(&ui::background(m.dark)));
@@ -141,7 +252,7 @@ impl Renderer {
                 // When supported, sample multiple texels when reducing big photos.
                 // Keep exact-pixel inspection and the basic D2D fallback available.
                 if view.scale() < 0.75
-                    && let Ok(context) = rt.cast::<ID2D1DeviceContext>()
+                    && let Some(context) = &target.context
                 {
                     context.DrawBitmap(
                         b,
@@ -171,8 +282,14 @@ impl Renderer {
                 });
                 rt.PopAxisAlignedClip();
             }
-            let drawn = self.ui.draw(rt, m);
+            let drawn = self.ui.draw(rt, &target.brush, m);
+            if let Some(p) = &mut profile {
+                p.record_us = p.lap();
+            }
             rt.EndDraw(None, None)?;
+            if let Some(p) = profile {
+                p.end_draw_us = p.lap();
+            }
             drawn
         }
     }

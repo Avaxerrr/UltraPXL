@@ -87,6 +87,85 @@ fn resize_and_rotate_keep_the_manual_focus_point() {
 }
 
 #[test]
+fn zoom_out_stops_at_fit_and_restores_auto_resize() {
+    let mut view = viewport();
+    view.actual();
+    view.pan(350.0, -200.0);
+    view.zoom_at(0.05, 50.0, 400.0);
+    assert!(view.is_fit());
+    assert_eq!(view.scale(), 0.2);
+    assert_eq!(view.center(), (400.0, 300.0));
+    view.zoom_at(0.8, 10.0, 10.0);
+    assert!(view.is_fit());
+    assert_eq!(view.center(), (400.0, 300.0));
+    view.rotate(true);
+    assert_eq!(view.scale(), 0.15);
+    view.resize(1200.0, 1000.0);
+    assert_eq!(view.scale(), 0.25);
+    assert_eq!(view.center(), (600.0, 500.0));
+}
+
+#[test]
+fn reciprocal_steps_restore_fit_for_portraits_icons_and_panoramas() {
+    for (width, height) in [(1311, 4927), (16, 16), (16384, 52)] {
+        let mut view = viewport();
+        view.resize(123.0, 777.0);
+        view.set_image(width, height);
+        let floor = view.scale();
+        for step in [1.2_f32, 1.25] {
+            for _ in 0..5 {
+                view.zoom_at(step, 1.0, 1.0);
+            }
+            assert!(!view.is_fit());
+            for _ in 0..5 {
+                view.zoom_at(step.recip(), 1.0, 1.0);
+            }
+            assert!(view.is_fit());
+            assert_eq!(view.scale(), floor);
+            assert_eq!(view.center(), (61.5, 388.5));
+        }
+    }
+}
+
+#[test]
+fn resize_and_rotation_raise_the_floor_when_manual_zoom_is_too_small() {
+    let mut view = viewport();
+    view.zoom_at(1.25, 0.0, 0.0);
+    assert_eq!(view.scale(), 0.25);
+    view.resize(1600.0, 800.0);
+    assert!(view.is_fit());
+    assert_eq!(view.scale(), 0.4);
+    assert_eq!(view.center(), (800.0, 400.0));
+
+    view.rotate(true);
+    view.zoom_at(1.5, 0.0, 0.0);
+    assert!(!view.is_fit());
+    view.rotate(false);
+    assert!(view.is_fit());
+    assert_eq!(view.scale(), 0.4);
+    assert_eq!(view.center(), (800.0, 400.0));
+}
+
+#[test]
+fn actual_pixels_stays_explicit_until_zoom_out_even_when_fit_is_native_size() {
+    let mut view = viewport();
+    view.set_image(400, 300);
+    view.actual();
+    view.zoom_at(1.0, 50.0, 120.0);
+    view.rotate(true);
+    view.resize(200.0, 100.0);
+    assert!(!view.is_fit());
+    assert_eq!(view.scale(), 1.0);
+    view.resize(800.0, 600.0);
+    assert!(!view.is_fit());
+    view.zoom_at(0.8, 30.0, 60.0);
+    assert!(view.is_fit());
+    assert_eq!(view.scale(), 1.0);
+    view.resize(200.0, 100.0);
+    assert_eq!(view.scale(), 0.25);
+}
+
+#[test]
 fn extreme_zoom_and_minimized_canvas_are_finite() {
     let mut view = viewport();
     view.resize(0.0, 0.0);
@@ -95,7 +174,8 @@ fn extreme_zoom_and_minimized_canvas_are_finite() {
     view.zoom_at(f32::MAX, 250.0, 400.0);
     assert_eq!(view.scale(), 64.0);
     view.zoom_at(1e-10, 250.0, 400.0);
-    assert_eq!(view.scale(), 0.01);
+    assert!(view.is_fit());
+    assert_eq!(view.scale(), 0.2);
     view.zoom_at(f32::NAN, 100.0, 100.0);
     view.pan(f32::NAN, f32::INFINITY);
     assert_eq!(view.center(), (400.0, 300.0));

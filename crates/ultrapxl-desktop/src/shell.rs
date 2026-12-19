@@ -153,19 +153,37 @@ fn fs_regular(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
 }
 
-fn dib(photo: &Photo, turns: u8) -> Vec<u8> {
-    let image = &photo.image;
+const HEADER: usize = 40;
+
+fn write_dib(image: &ultrapxl_image::Image, turns: u8, out: &mut [u8]) {
     let (w, h) = (image.width as usize, image.height as usize);
     let (width, height) = if turns % 2 == 1 { (h, w) } else { (w, h) };
     // CF_DIB, top-down 32-bit BI_RGB. Composite premultiplied alpha on white.
-    let mut out = vec![0; 40 + image.pixels.len()];
+    out[..HEADER].fill(0);
     for (i, n) in [40i32, width as i32, -(height as i32), 0x00200001]
         .iter()
         .enumerate()
     {
         out[i * 4..][..4].copy_from_slice(&n.to_le_bytes());
     }
-    for (i, px) in image.pixels.as_chunks::<4>().0.iter().enumerate() {
+    let src = image.pixels.as_chunks::<4>().0;
+    let dst = out[HEADER..].as_chunks_mut::<4>().0;
+    let flatten = |[b, g, r, a]: [u8; 4]| {
+        let white = 255 - a;
+        [
+            b.saturating_add(white),
+            g.saturating_add(white),
+            r.saturating_add(white),
+            255,
+        ]
+    };
+    if turns.is_multiple_of(4) {
+        for (to, from) in dst.iter_mut().zip(src) {
+            *to = flatten(*from);
+        }
+        return;
+    }
+    for (i, px) in src.iter().enumerate() {
         let (x, y) = (i % w, i / w);
         let j = match turns % 4 {
             1 => x * h + h - 1 - y,
@@ -173,33 +191,39 @@ fn dib(photo: &Photo, turns: u8) -> Vec<u8> {
             3 => (w - 1 - x) * h + y,
             _ => i,
         };
-        let dst = &mut out[40 + 4 * j..][..4];
-        for k in 0..3 {
-            dst[k] = px[k].saturating_add(255 - px[3]);
-        }
-        dst[3] = 255;
+        dst[j] = flatten(*px);
     }
-    out
 }
 
 pub fn copy(hwnd: HWND, path: &Path, image: Option<(&Photo, u8)>) {
-    let (format, bytes): (u32, Vec<u8>) = match image {
-        Some((photo, turns)) => (8, dib(photo, turns)),
-        None => (
-            13,
-            wide(path).into_iter().flat_map(u16::to_le_bytes).collect(),
-        ),
-    };
-    // SAFETY: transfer GMEM_MOVEABLE ownership only on successful SetClipboardData.
+    if let Some((photo, turns)) = image {
+        // Write directly into the Windows clipboard block. A staging Vec
+        // would briefly duplicate the full-resolution image again.
+        clipboard(hwnd, 8, HEADER + photo.image.pixels.len(), |dst| {
+            write_dib(&photo.image, turns, dst)
+        });
+    } else {
+        let path = wide(path);
+        clipboard(hwnd, 13, path.len() * 2, |dst| {
+            for (unit, c) in dst.as_chunks_mut::<2>().0.iter_mut().zip(path) {
+                *unit = c.to_le_bytes();
+            }
+        });
+    }
+}
+
+fn clipboard(hwnd: HWND, format: u32, size: usize, fill: impl FnOnce(&mut [u8])) {
+    // SAFETY: GlobalLock provides unique access to at least size initialized
+    // bytes until unlock. SetClipboardData takes ownership only on success.
     let copied = unsafe {
-        let mem = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
+        let mem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, size);
         if mem.is_null() {
             false
         } else {
             let ptr = GlobalLock(mem);
             let mut ok = false;
             if !ptr.is_null() {
-                std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr.cast(), bytes.len());
+                fill(std::slice::from_raw_parts_mut(ptr.cast(), size));
                 GlobalUnlock(mem);
                 if OpenClipboard(hwnd) != 0 {
                     ok = EmptyClipboard() != 0 && !SetClipboardData(format, mem).is_null();
@@ -214,5 +238,40 @@ pub fn copy(hwnd: HWND, path: &Path, image: Option<(&Photo, u8)>) {
     };
     if !copied {
         warn(hwnd, "Couldn't copy to the clipboard. Try again.");
+    }
+}
+
+#[test]
+fn clipboard_writes_full_oriented_pixels_directly() {
+    let image = ultrapxl_image::Image {
+        width: 3,
+        height: 2,
+        pixels: vec![
+            1, 2, 3, 255, 2, 0, 0, 255, 3, 0, 0, 255, 4, 0, 0, 255, 5, 0, 0, 255, 0, 0, 0, 0,
+        ],
+    };
+    let mut buf = [0xaa; HEADER + 24];
+    for (t, expected) in [
+        [1, 2, 3, 4, 5, 255],
+        [4, 1, 5, 2, 255, 3],
+        [255, 5, 4, 3, 2, 1],
+        [3, 255, 2, 5, 1, 4],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        write_dib(&image, t as u8, &mut buf);
+        let (w, h): (i32, i32) = if t.is_multiple_of(2) {
+            (3, -2)
+        } else {
+            (2, -3)
+        };
+        assert_eq!(buf[4..8], w.to_le_bytes());
+        assert_eq!(buf[8..12], h.to_le_bytes());
+        assert_eq!(buf[16..HEADER], [0; HEADER - 16]);
+        let px = buf[HEADER..].as_chunks::<4>().0;
+        assert!(px.iter().map(|p| p[0]).eq(expected));
+        assert!(px.contains(&[1, 2, 3, 255]));
+        assert!(px.contains(&[255; 4]));
     }
 }

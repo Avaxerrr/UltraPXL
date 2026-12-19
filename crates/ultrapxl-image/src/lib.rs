@@ -36,10 +36,14 @@ impl Image {
     // A single texture must fit the renderer. Check this before allocating or
     // calling the decoder, including the stride and WIC's 32-bit byte count.
     fn blank(width: u32, height: u32) -> Result<Self, String> {
-        Self::bounded(width, height, usize::MAX)
+        Self::admitted(width, height, |_| true)
     }
 
-    fn bounded(width: u32, height: u32, limit: usize) -> Result<Self, String> {
+    fn admitted(
+        width: u32,
+        height: u32,
+        admit: impl FnOnce(usize) -> bool,
+    ) -> Result<Self, String> {
         const MAX_SIDE: u32 = 16_384;
         const MAX_BYTES: u64 = 384 * 1024 * 1024;
         if !(1..=MAX_SIDE).contains(&width)
@@ -51,7 +55,7 @@ impl Image {
             ));
         }
         let len = width as usize * height as usize * 4;
-        if len > limit {
+        if !admit(len) {
             return Err("Image exceeds the requested decode budget.".into());
         }
         let mut pixels = Vec::new();
@@ -75,18 +79,45 @@ pub fn decode(path: &Path) -> Result<Image, String> {
 
 /// Cap the output frame before allocating pixels. This never resizes the photo.
 pub fn decode_bounded(path: &Path, limit: usize) -> Result<Image, String> {
-    let file = File::open(path).map_err(|e| format!("Could not open this file. {e}"))?;
-    let mut reader = BufReader::new(file);
-    let head = reader.fill_buf().map_err(|e| e.to_string())?;
-    let (image, tag) = if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP") {
-        webp::decode(reader, limit)?
-    } else {
+    Decoder::default().decode_bounded(path, limit)
+}
+
+/// One per photo worker. Retains the thread's WIC factory, never file handles,
+/// codec instances, or pixel buffers. WebP alone needs no COM initialization.
+#[derive(Default)]
+pub struct Decoder {
+    wic: Option<wic::Context>,
+}
+
+impl Decoder {
+    /// Decode at full resolution within the requested output byte limit.
+    pub fn decode_bounded(&mut self, path: &Path, limit: usize) -> Result<Image, String> {
+        self.decode_if(path, |bytes| bytes <= limit)
+    }
+
+    /// Ask the caller to reserve the exact BGRA output size once, after
+    /// validating dimensions but before allocating the full frame.
+    pub fn decode_if(
+        &mut self,
+        path: &Path,
+        admit: impl FnOnce(usize) -> bool,
+    ) -> Result<Image, String> {
+        let file = File::open(path).map_err(|e| format!("Could not open this file. {e}"))?;
+        let mut reader = BufReader::new(file);
+        let head = reader.fill_buf().map_err(|e| e.to_string())?;
+        if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP") {
+            let (image, tag) = webp::decode(reader, admit)?;
+            return orientation::apply(image, tag);
+        }
         let tag = orientation::read(&mut reader).unwrap_or(1);
         let mut file = reader.into_inner();
         file.rewind().map_err(|e| e.to_string())?;
-        (wic::decode(&file, limit)?, tag)
-    };
-    orientation::apply(image, tag)
+        let context = match &self.wic {
+            Some(context) => context,
+            None => self.wic.insert(wic::Context::new()?),
+        };
+        context.decode(&file, tag, admit)
+    }
 }
 
 #[test]

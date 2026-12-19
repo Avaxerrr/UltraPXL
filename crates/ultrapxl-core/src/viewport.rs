@@ -77,9 +77,16 @@ impl Viewport {
     }
 
     pub fn zoom_at(&mut self, factor: f32, x: f32, y: f32) {
-        if factor.is_finite() && factor > 0.0 && x.is_finite() && y.is_finite() {
-            let min_zoom = self.fit_scale().min(0.01);
-            let scale = (self.scale() * factor).clamp(min_zoom, 64.0);
+        if !factor.is_finite() || factor <= 0.0 || factor == 1.0 || !x.is_finite() || !y.is_finite()
+        {
+            return;
+        }
+        let scale = (self.scale() * factor).min(64.0);
+        // Reciprocal wheel steps can land a few rounding errors above Fit.
+        // Restore Fit mode itself so future resizes follow the canvas.
+        if factor < 1.0 && scale <= self.fit_scale() * (1.0 + 8.0 * f32::EPSILON) {
+            self.fit();
+        } else {
             self.scale_to(scale, x, y);
         }
     }
@@ -104,7 +111,15 @@ impl Viewport {
     }
 
     fn constrain(&mut self) {
-        let scale = self.scale();
+        let Some(scale) = self.manual_scale else {
+            return;
+        };
+        // A resize or quarter-turn can raise the floor. Keep explicit 100%
+        // mode even when the new canvas happens to fit the entire image.
+        if scale < self.fit_scale() {
+            self.fit();
+            return;
+        }
         let x_limit = (self.image.0 * scale - self.canvas.0).max(0.0) * 0.5;
         let y_limit = (self.image.1 * scale - self.canvas.1).max(0.0) * 0.5;
         self.offset.0 = self.offset.0.clamp(-x_limit, x_limit);

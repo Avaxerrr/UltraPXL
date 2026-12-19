@@ -8,7 +8,9 @@ mod tests;
 use draw::{Paint, Style, Text, rect, rgb};
 use layout::{Control, Layout};
 pub use layout::{TITLE_HEIGHT, canvas, hit};
-use windows::Win32::Graphics::Direct2D::{Common::D2D1_COLOR_F, ID2D1HwndRenderTarget};
+use windows::Win32::Graphics::Direct2D::{
+    Common::D2D1_COLOR_F, ID2D1HwndRenderTarget, ID2D1SolidColorBrush,
+};
 use windows::core::Result;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +44,7 @@ pub struct Model<'a> {
     pub position: &'a str,
     pub details: &'a str,
     pub zoom: &'a str,
+    pub can_zoom_out: bool,
     pub empty: bool,
     pub error: Option<&'a str>,
     pub loading: bool,
@@ -113,8 +116,17 @@ impl Ui {
         Ok(Self { text: Text::new()? })
     }
 
-    pub fn draw(&mut self, rt: &ID2D1HwndRenderTarget, m: &Model<'_>) -> Result<()> {
-        let p = Paint::new(rt, &self.text)?;
+    pub fn draw(
+        &self,
+        rt: &ID2D1HwndRenderTarget,
+        brush: &ID2D1SolidColorBrush,
+        m: &Model<'_>,
+    ) -> Result<()> {
+        let p = Paint {
+            target: rt,
+            text: &self.text,
+            brush,
+        };
         let colors = Palette::new(m.dark);
         let layout = Layout::new(m);
         if !m.fullscreen {

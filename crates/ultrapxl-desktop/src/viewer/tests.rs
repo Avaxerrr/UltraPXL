@@ -14,11 +14,7 @@ fn settle(v: &mut Viewer) {
         if !v.loading && !v.gallery.is_scanning() {
             return;
         }
-        let msg = v
-            .workers
-            .results
-            .recv_timeout(Duration::from_secs(5))
-            .expect("worker timed out");
+        let msg = v.workers.wait_event();
         v.accept(msg);
     }
     panic!("pending viewer work");
@@ -47,6 +43,35 @@ fn path_to_worker_to_view_with_early_navigation() {
 }
 
 #[test]
+fn minimize_during_open_suppresses_late_prediction_and_preserves_selected_photo() {
+    let mut v = Viewer::new(null_mut(), false);
+    v.open(sample("grid.gif"));
+    v.set_minimized(true);
+    settle(&mut v);
+    assert!(v.predicted_neighbor().is_none());
+    let (_, shown, _) = v.file().unwrap();
+    v.set_minimized(false);
+    assert!(Arc::ptr_eq(&shown, &v.file().unwrap().1));
+    assert_eq!(v.predicted_neighbor(), Some(sample("grid.jpeg").as_path()));
+    // A reverse tap arriving before the first paint overrides forward prediction.
+    assert!(!v.step(-1, false, Instant::now()));
+    assert_eq!(v.predicted_neighbor(), Some(sample("grid.bmp").as_path()));
+}
+
+#[test]
+fn resize_restores_fit_label_and_zoom_out_availability() {
+    let mut v = Viewer::new(null_mut(), false);
+    v.resize(800, 600, 96, false);
+    v.view.set_image(4000, 2000);
+    v.zoom(1.25, None);
+    assert_eq!(v.model().zoom, "25%");
+    assert!(v.model().can_zoom_out);
+    v.resize(2400, 1800, 96, false);
+    assert_eq!(v.model().zoom, "Fit");
+    assert!(!v.model().can_zoom_out);
+}
+
+#[test]
 fn stale_error_and_listing_cannot_replace_a_revisited_photo() {
     let mut v = Viewer::new(null_mut(), false);
     v.open(sample("grid.png"));
@@ -61,6 +86,27 @@ fn stale_error_and_listing_cannot_replace_a_revisited_photo() {
     assert!(Arc::ptr_eq(&photo, &v.file().unwrap().1));
     assert_eq!(v.gallery.len(), count);
     assert!(v.error.is_none());
+}
+
+#[test]
+fn rapid_jumps_keep_the_latest_frame_and_the_next_discrete_tap() {
+    let mut v = Viewer::new(null_mut(), false);
+    v.open(sample("grid.bmp"));
+    settle(&mut v);
+    for _ in 0..128 {
+        v.navigate(isize::MAX);
+        v.navigate(isize::MIN);
+    }
+    v.navigate(isize::MAX);
+    assert!(!v.step(-1, false, Instant::now()));
+    settle(&mut v);
+    assert_eq!(v.gallery.index(), Some(v.gallery.len() - 1));
+    let previous = v.gallery.neighbor(-1).unwrap().to_owned();
+    assert!(v.can_interact());
+    assert!(v.did_paint(Instant::now()));
+    assert!(v.advance_pending());
+    settle(&mut v);
+    assert_eq!(v.file().unwrap().0, previous);
 }
 
 #[test]
@@ -117,6 +163,37 @@ fn held_arrows_wait_for_presentation_and_do_not_build_a_backlog() {
 }
 
 #[test]
+fn repeat_deadline_tracks_first_draw_and_resets_after_a_slow_decode() {
+    let mut v = Viewer::new(null_mut(), false);
+    let now = Instant::now();
+    v.open(sample("grid.bmp"));
+    settle(&mut v);
+    assert_eq!(v.repeat_wait(1, now), None);
+    assert!(!v.did_paint(now));
+    assert_eq!(v.repeat_wait(-1, now), None, "folder boundary");
+    for speed in BrowseSpeed::ALL {
+        v.speed = speed;
+        let due = now + speed.interval();
+        let early = due - Duration::from_micros(1);
+        assert!(!v.did_paint(early));
+        assert_eq!(v.repeat_wait(1, early), Some(Duration::from_micros(1)));
+        assert!(!v.step(1, true, early));
+        assert_eq!(v.repeat_wait(1, due), Some(Duration::ZERO));
+    }
+    let late = now + Duration::from_secs(1);
+    assert!(v.step(1, true, late));
+    assert_eq!(v.repeat_wait(1, late), None);
+    settle(&mut v);
+    let shown = late + Duration::from_secs(1);
+    assert!(!v.did_paint(shown));
+    assert_eq!(v.repeat_wait(1, shown), Some(v.speed.interval()));
+    v.set_minimized(true);
+    assert_eq!(v.repeat_wait(1, shown), None);
+    v.set_minimized(false);
+    assert!(v.step(1, false, shown), "taps bypass the repeat delay");
+}
+
+#[test]
 fn discrete_presses_survive_a_slow_listing_and_decode_in_order() {
     let mut v = Viewer::new(null_mut(), false);
     v.open(sample("grid.bmp"));
@@ -155,4 +232,118 @@ fn a_failed_decode_can_be_painted_then_advanced() {
     assert!(v.advance_pending());
     settle(&mut v);
     assert_eq!(v.file().unwrap().0, sample("grid.bmp"));
+}
+
+#[test]
+fn mixed_format_burst_preserves_each_selection_and_releases_pixels() {
+    // Opening a missing path keeps it in the sorted listing. Every pass
+    // crosses an error in both directions without modifying the fixtures.
+    let missing = sample("grid.jpg");
+    assert!(!missing.exists());
+    let mut files: Vec<_> = std::fs::read_dir(missing.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_file() && ultrapxl_image::supported(path))
+        .chain([missing.clone()])
+        .collect();
+    ultrapxl_core::sort_paths(&mut files);
+    let images: Vec<_> = files
+        .iter()
+        .map(|p| (p != &missing).then(|| ultrapxl_image::decode(p).unwrap()))
+        .collect();
+    let mut v = Viewer::new(null_mut(), false);
+    v.open(missing);
+    settle(&mut v);
+    v.navigate(isize::MIN);
+    let mut now = Instant::now();
+    let n = files.len();
+    let route: Vec<_> = (0..50)
+        .flat_map(|_| (0..n - 1).chain((1..n).rev()))
+        .chain([0])
+        .collect();
+    // Enqueue taps before draining even one worker completion.
+    for pair in route.windows(2) {
+        assert!(!v.step(pair[1] as isize - pair[0] as isize, false, now));
+    }
+    let mut seen = Vec::new();
+    for (step, &index) in route.iter().enumerate() {
+        assert!(!v.can_interact());
+        for _ in 0..32 {
+            now += Duration::from_millis(10);
+            assert!(!v.step(1, true, now));
+        }
+        settle(&mut v);
+        assert_eq!(v.gallery.index(), Some(index));
+        assert_eq!(v.gallery.current(), Some(files[index].as_path()));
+        if let Some(expected) = &images[index] {
+            let (_, photo, turns) = v.file().unwrap();
+            assert_eq!(turns, 0);
+            assert_eq!(photo.image.width, expected.width);
+            assert_eq!(photo.image.height, expected.height);
+            assert_eq!(photo.image.pixels, expected.pixels);
+            seen.push(Arc::downgrade(&photo));
+        } else {
+            assert!(v.error.is_some() && v.photo.is_none());
+        }
+        let more = step + 1 < route.len();
+        assert_eq!(v.did_paint(now), more);
+        assert_eq!(v.advance_pending(), more);
+    }
+    v.set_minimized(true);
+    let current = seen.pop().unwrap();
+    assert!(current.upgrade().is_some());
+    assert!(seen.iter().all(|photo| photo.upgrade().is_none()));
+}
+
+#[test]
+fn continuous_reversals_and_reopens_never_install_an_obsolete_decode() {
+    let mut v = Viewer::new(null_mut(), false);
+    let first = sample("grid.bmp");
+    let last = sample("grid.tiff");
+    let expected = ultrapxl_image::decode(&first).unwrap();
+    for _ in 0..32 {
+        v.open(last.clone());
+        v.navigate(isize::MIN);
+        v.open(first.clone());
+        settle(&mut v);
+        v.did_paint(Instant::now());
+        for delta in [1, -1, 1, -1] {
+            assert!(v.step(delta, false, Instant::now()));
+            v.set_minimized(true);
+            settle(&mut v);
+            v.set_minimized(false);
+            assert!(!v.did_paint(Instant::now()));
+        }
+        let (path, photo, _) = v.file().unwrap();
+        assert_eq!(path, first);
+        assert_eq!(photo.image.pixels, expected.pixels);
+    }
+}
+
+#[test]
+fn second_prediction_follows_cadence_and_stops_on_inspection() {
+    let mut v = Viewer::new(null_mut(), true);
+    v.open(sample("grid.bmp"));
+    settle(&mut v);
+    let now = Instant::now();
+    v.did_paint(now);
+    assert_eq!(v.neighbors(), [v.gallery.neighbor(1), None]);
+    let slow = now + Duration::from_secs(1);
+    assert!(v.step(1, false, slow));
+    settle(&mut v);
+    assert_eq!(v.neighbors(), [v.gallery.neighbor(1), None]);
+    v.did_paint(slow);
+    assert!(v.step(1, false, slow + Duration::from_millis(100)));
+    settle(&mut v);
+    assert_eq!(
+        v.neighbors(),
+        [v.gallery.neighbor(1), v.gallery.neighbor(2)]
+    );
+    assert!(v.neighbors()[1].is_some());
+    let photo = v.file().unwrap().1;
+    v.zoom(2., None);
+    assert_eq!(v.neighbors(), [v.gallery.neighbor(1), None]);
+    assert!(Arc::ptr_eq(&photo, &v.file().unwrap().1));
+    v.set_minimized(true);
+    assert_eq!(v.neighbors(), [None, None]);
 }

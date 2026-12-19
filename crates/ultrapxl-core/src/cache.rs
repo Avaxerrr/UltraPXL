@@ -1,5 +1,5 @@
-//! One predictive frame, separate from the current full-resolution photo.
-#[derive(Clone, Copy, Debug)]
+//! Aggregate speculative pixel budget, excluding the displayed photo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CachePolicy {
     pub bytes: usize,
 }
@@ -7,20 +7,55 @@ pub struct CachePolicy {
 impl CachePolicy {
     pub fn for_memory(measurement: Option<(u64, u32)>) -> Self {
         let bytes = match measurement {
-            Some((_, load_percent)) if load_percent >= 85 => 0,
-            Some((available, _)) => (available / 64).min(64 << 20) as usize,
+            Some((_, load)) if load >= 85 => 0,
+            Some((available, load)) => {
+                let cap = if load >= 75 { 64 } else { 224 };
+                (available / 64).min(cap << 20) as usize
+            }
             None => 32 << 20,
         };
         Self { bytes }
+    }
+
+    /// Reserve the longer prediction window for active browsing on machines
+    /// with room for at least two ordinary decoded frames.
+    pub fn second_neighbor(self) -> bool {
+        self.bytes >= 64 << 20
+    }
+
+    /// For ordinary photos, prioritize preparing the next two over retaining
+    /// a third 4K buffer. A large, costly-to-decode previous photo can use
+    /// spare capacity but must still leave room for the nearest prediction.
+    pub fn retain_history(self, previous: usize, total: usize) -> bool {
+        total <= self.bytes && (previous > 64 << 20 || total <= 64 << 20)
     }
 }
 
 #[test]
 fn pressure_reduces_the_cache_before_disabling_it() {
+    let ample = CachePolicy::for_memory(Some((40 << 30, 20)));
+    assert_eq!(ample.bytes, 224 << 20);
+    assert!(ample.bytes >= 12316 * 4218 * 4 + 1280 * 845 * 4);
+
+    assert!(ample.second_neighbor());
     assert_eq!(
-        CachePolicy::for_memory(Some((40 << 30, 20))).bytes,
-        64 << 20
+        CachePolicy::for_memory(Some((8 << 30, 60))).bytes,
+        128 << 20
     );
-    assert_eq!(CachePolicy::for_memory(Some((1 << 30, 80))).bytes, 16 << 20);
+    assert_eq!(CachePolicy::for_memory(Some((8 << 30, 75))).bytes, 64 << 20);
+    let low = CachePolicy::for_memory(Some((1 << 30, 80)));
+    assert_eq!(low.bytes, 16 << 20);
+    assert!(!low.second_neighbor());
     assert_eq!(CachePolicy::for_memory(Some((4 << 30, 85))).bytes, 0);
+    assert_eq!(CachePolicy::for_memory(None).bytes, 32 << 20);
+}
+
+#[test]
+fn ordinary_browsing_does_not_keep_three_extra_4k_frames() {
+    let ample = CachePolicy::for_memory(Some((40 << 30, 20)));
+    let frame = 3840 * 2160 * 4;
+    assert!(ample.retain_history(frame, 2 * frame));
+    assert!(!ample.retain_history(frame, 3 * frame));
+    assert!(ample.retain_history(198 << 20, 208 << 20));
+    assert!(!ample.retain_history(198 << 20, 230 << 20));
 }

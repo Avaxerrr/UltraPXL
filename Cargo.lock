@@ -55,11 +55,11 @@ dependencies = [
 
 [[package]]
 name = "ultrapxl-core"
-version = "0.1.1"
+version = "0.1.4"
 
 [[package]]
 name = "ultrapxl-desktop"
-version = "0.1.1"
+version = "0.1.4"
 dependencies = [
  "ultrapxl-core",
  "ultrapxl-image",
@@ -71,7 +71,7 @@ dependencies = [
 
 [[package]]
 name = "ultrapxl-image"
-version = "0.1.1"
+version = "0.1.4"
 dependencies = [
  "image-webp",
  "windows",

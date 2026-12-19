@@ -1,4 +1,5 @@
 use crate::{
+    prefs::BrowseSpeed,
     shell::wide,
     ui::Button::{self, *},
     viewer::Viewer,
@@ -22,6 +23,7 @@ pub enum Command {
     Properties,
     Theme,
     Wheel,
+    Speed(BrowseSpeed),
     Help,
 }
 
@@ -64,17 +66,46 @@ pub struct Options {
     playing: bool,
     dark: bool,
     wheel: bool,
+    speed: BrowseSpeed,
     fullscreen: bool,
     selected: bool,
 }
+
+// Submenus share the parent's command IDs in TrackPopupMenu.
+fn speed_menu(current: BrowseSpeed, commands: &mut Vec<Command>) -> HMENU {
+    // SAFETY: the caller owns the returned menu. AppendMenuW copies its label.
+    unsafe {
+        let menu = CreatePopupMenu();
+        if menu.is_null() {
+            return menu;
+        }
+        for speed in BrowseSpeed::ALL {
+            let name = match speed {
+                BrowseSpeed::Fast => "Fast",
+                BrowseSpeed::Medium => "Medium",
+                BrowseSpeed::Slow => "Slow",
+            };
+            let label = wide(format!("{name}\t{} ms", speed.interval().as_millis()));
+            commands.push(Command::Speed(speed));
+            AppendMenuW(menu, MF_STRING, commands.len(), label.as_ptr());
+            if speed == current {
+                let id = commands.len() as u32;
+                CheckMenuRadioItem(menu, id, id, id, MF_BYCOMMAND);
+            }
+        }
+        menu
+    }
+}
+
 impl Options {
     pub fn from(v: &Viewer, wheel: bool) -> Self {
         Self {
-            ready: v.file().is_some(),
-            can_play: v.file().is_some() && v.gallery.len() > 1,
+            ready: v.can_interact(),
+            can_play: v.can_interact() && v.gallery.len() > 1,
             playing: v.playing,
             dark: v.dark,
             wheel,
+            speed: v.speed,
             fullscreen: v.fullscreen,
             selected: v.gallery.current().is_some(),
         }
@@ -88,6 +119,7 @@ impl Options {
                 return None;
             }
             let mut cmds = Vec::new();
+            let speeds = speed_menu(self.speed, &mut cmds);
             let mut item = |label: &str, cmd, enabled: bool, checked: bool| {
                 cmds.push(cmd);
                 let flags = MF_STRING
@@ -130,6 +162,17 @@ impl Options {
             sep();
             item("Dark theme", Theme, true, self.dark);
             item("Wheel changes images", Wheel, true, self.wheel);
+            if !speeds.is_null()
+                && AppendMenuW(
+                    menu,
+                    MF_POPUP,
+                    speeds as usize,
+                    wide("Speed when holding arrow keys").as_ptr(),
+                ) == 0
+            {
+                // A successfully attached submenu is destroyed with its parent.
+                DestroyMenu(speeds);
+            }
             item("Keyboard shortcuts\tF1", Help, true, false);
             let chosen = TrackPopupMenu(
                 menu,
@@ -147,3 +190,21 @@ impl Options {
 }
 
 pub const HELP: &str = "Open a photo\tCtrl+O or drop a file\nPrevious / next\tLeft / Right\nFirst / last\tHome / End\nZoom\tWheel or + / −\nSwap wheel action\tHold Ctrl\nPan\tDrag the image\nFit / actual size\tCtrl+0 / Ctrl+1\nRotate right / left\tCtrl+R / Ctrl+Shift+R\nSlideshow\tF5 or Space\nFullscreen\tF11 or double-click\nStop / exit fullscreen\tEsc\nCopy / copy path\tCtrl+C / Ctrl+Shift+C\nProperties\tAlt+Enter\nMore options\tRight-click or Shift+F10";
+
+#[test]
+fn speed_menu_dispatches_each_interval_and_marks_only_the_current_speed() {
+    let mut commands = vec![Command::Wheel];
+    let menu = speed_menu(BrowseSpeed::Medium, &mut commands);
+    assert!(!menu.is_null());
+    // SAFETY: inspect our own unshown popup, then release it.
+    unsafe {
+        assert_eq!(GetMenuItemCount(menu), 3);
+        for (position, speed) in BrowseSpeed::ALL.into_iter().enumerate() {
+            let id = GetMenuItemID(menu, position as i32);
+            assert!(matches!(commands[id as usize - 1], Command::Speed(s) if s == speed));
+            let checked = GetMenuState(menu, id, MF_BYCOMMAND) & MF_CHECKED != 0;
+            assert_eq!(checked, speed == BrowseSpeed::Medium);
+        }
+        DestroyMenu(menu);
+    }
+}

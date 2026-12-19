@@ -1,22 +1,28 @@
 //! Windows Imaging Component adapter. Its COM objects stay on the calling thread.
 
-use super::Image;
-use std::{fs::File, os::windows::io::AsRawHandle, ptr};
+use super::{Image, orientation};
+use std::{fs::File, marker::PhantomData, os::windows::io::AsRawHandle, ptr, rc::Rc};
 use windows::Win32::{
     Foundation::RPC_E_CHANGED_MODE,
     Graphics::Imaging::*,
     System::Com::{
-        CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
-        CoUninitialize,
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoCreateInstance,
+        CoInitializeEx, CoUninitialize,
     },
 };
 
-struct ComGuard;
+// Field order matters. Release the factory before balancing CoInitializeEx.
+pub(super) struct Context {
+    factory: IWICImagingFactory,
+    _com: ComGuard,
+}
+
+struct ComGuard(PhantomData<Rc<()>>);
 
 impl Drop for ComGuard {
     fn drop(&mut self) {
-        // SAFETY: This guard is local to decode and balances one successful
-        // CoInitializeEx after all the thread-local COM objects have dropped.
+        // SAFETY: The guard cannot cross threads. It balances one successful
+        // CoInitializeEx after all the decoder's COM objects have dropped.
         unsafe { CoUninitialize() }
     }
 }
@@ -52,40 +58,69 @@ fn frame(decoder: &IWICBitmapDecoder) -> windows::core::Result<IWICBitmapFrameDe
     }
 }
 
-pub(super) fn decode(file: &File, limit: usize) -> Result<Image, String> {
-    // SAFETY: COM is initialized and torn down on this thread. If the caller
-    // already uses a different apartment, keep it and do not uninitialize it.
-    let status = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-    let _guard = if status == RPC_E_CHANGED_MODE {
-        None
-    } else {
-        status.ok().map_err(|e| e.to_string())?;
-        Some(ComGuard)
-    };
-
-    // SAFETY: The underlying read handle outlives the decoder and all frames.
-    // No concurrent reads occur on this handle. Null arguments select the
-    // default vendor and the whole source rectangle. CopyPixels writes to a
-    // validated contiguous width * height * 4 byte slice and cannot retain it.
-    unsafe {
-        let factory: IWICImagingFactory =
-            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)
+impl Context {
+    pub(super) fn new() -> Result<Self, String> {
+        // SAFETY: Join the existing apartment if the caller already uses STA.
+        // Keep our own initialization count for the lifetime of this factory.
+        unsafe {
+            let mut status = CoInitializeEx(None, COINIT_MULTITHREADED);
+            if status == RPC_E_CHANGED_MODE {
+                status = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            }
+            status.ok().map_err(|e| e.to_string())?;
+            let guard = ComGuard(PhantomData);
+            let factory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)
                 .map_err(|_| "Windows Imaging Component is unavailable.")?;
-        let decoder = factory
-            .CreateDecoderFromFileHandle(
-                file.as_raw_handle() as usize,
-                ptr::null(),
-                WICDecodeMetadataCacheOnDemand,
-            )
-            .map_err(|_| "This image is unsupported or damaged.")?;
-        let frame = frame(&decoder).map_err(|_| "Could not read the image frame.")?;
-        let (width, height) = size(&frame)?;
-        let mut image = Image::bounded(width, height, limit)?;
-        let source = WICConvertBitmapSource(&GUID_WICPixelFormat32bppPBGRA, &frame)
-            .map_err(|_| "Unsupported pixel format.")?;
-        source
-            .CopyPixels(ptr::null(), width * 4, &mut image.pixels)
-            .map_err(|_| "The image data could not be decoded.")?;
-        Ok(image)
+            Ok(Self {
+                factory,
+                _com: guard,
+            })
+        }
+    }
+
+    pub(super) fn decode(
+        &self,
+        file: &File,
+        tag: u16,
+        admit: impl FnOnce(usize) -> bool,
+    ) -> Result<Image, String> {
+        // SAFETY: The underlying read handle outlives the decoder and all frames.
+        // No concurrent reads occur on this handle. Null arguments select the
+        // default vendor and the whole source rectangle. CopyPixels writes to a
+        // validated contiguous BGRA slice and cannot retain it.
+        unsafe {
+            let decoder = self
+                .factory
+                .CreateDecoderFromFileHandle(
+                    file.as_raw_handle() as usize,
+                    ptr::null(),
+                    WICDecodeMetadataCacheOnDemand,
+                )
+                .map_err(|_| "This image is unsupported or damaged.")?;
+            let frame = frame(&decoder).map_err(|_| "Could not read the image frame.")?;
+            let (width, height) = size(&frame)?;
+            let mut image = Image::admitted(width, height, admit)?;
+            let source = WICConvertBitmapSource(&GUID_WICPixelFormat32bppPBGRA, &frame)
+                .map_err(|_| "Unsupported pixel format.")?;
+            if matches!(tag, 5..=8) {
+                std::mem::swap(&mut image.width, &mut image.height);
+                orientation::read_transposed(&mut image, tag, |y, rows, pixels| {
+                    let rect = WICRect {
+                        X: 0,
+                        Y: y as i32,
+                        Width: width as i32,
+                        Height: rows as i32,
+                    };
+                    source
+                        .CopyPixels(&rect, width * 4, pixels)
+                        .map_err(|_| "The image data could not be decoded.".to_owned())
+                })?;
+                return Ok(image);
+            }
+            source
+                .CopyPixels(ptr::null(), width * 4, &mut image.pixels)
+                .map_err(|_| "The image data could not be decoded.")?;
+            orientation::apply(image, tag)
+        }
     }
 }

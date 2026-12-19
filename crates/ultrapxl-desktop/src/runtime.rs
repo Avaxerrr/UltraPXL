@@ -1,18 +1,20 @@
-//! Directory discovery and image loading run independently. One worker owns
-//! the single predicted frame, so selecting it never starts a duplicate decode.
+//! Directory discovery and photo scheduling run independently.
+mod photos;
+pub use photos::LoadProfile;
+use photos::Photos;
+
 use std::{
     fs,
     os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
-        mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
+        Arc, Mutex, OnceLock,
+        mpsc::{self, SyncSender},
     },
     thread,
-    time::Duration,
 };
 use ultrapxl_core::CachePolicy;
-use ultrapxl_image::{Image, supported};
+use ultrapxl_image::{Decoder, Image, supported};
 use windows_sys::Win32::{
     Foundation::HWND,
     System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX},
@@ -20,7 +22,8 @@ use windows_sys::Win32::{
 };
 
 pub const READY: u32 = WM_APP + 5;
-const IDLE: Duration = Duration::from_secs(4);
+#[cfg(test)]
+use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Revision(u64, u64, u64);
@@ -34,6 +37,8 @@ pub fn revision(path: &Path) -> Option<Revision> {
 pub struct Photo {
     pub image: Image,
     pub revision: Revision,
+    // The original decode may have happened entirely before selection.
+    decode_us: u128,
 }
 
 pub enum Event {
@@ -41,8 +46,45 @@ pub enum Event {
     Loaded(u64, Result<Arc<Photo>, String>),
 }
 
-// Only explicit jumps like Home/End, opening a different file, or replacing
-// a prediction supersede work. Sequential steps are paced by the viewer.
+/// Each producer has one completion slot. A new request immediately retires
+/// an unread result, and an obsolete decode cannot queue a full-size frame.
+#[derive(Default)]
+struct Completions {
+    session: u64,
+    generation: u64,
+    listing: Option<Event>,
+    photo: Option<Event>,
+}
+
+impl Completions {
+    fn select(&mut self, generation: u64) {
+        self.generation = generation;
+        self.photo = None;
+    }
+
+    // Post one wake per batch, even if both workers finish before the UI pumps.
+    fn publish(&mut self, event: Event) -> bool {
+        let wake = self.listing.is_none() && self.photo.is_none();
+        match event {
+            Event::Listed(id, _) if id == self.session => self.listing = Some(event),
+            Event::Loaded(id, _) if id == self.generation => self.photo = Some(event),
+            _ => return false,
+        }
+        wake
+    }
+
+    fn take(&mut self) -> Option<Event> {
+        // A pending early jump can invalidate the old photo when the list arrives.
+        self.listing.take().or_else(|| self.photo.take())
+    }
+}
+
+// Reuse the directory worker, which is normally idle during browsing, to
+// release large pixel allocations off the input thread. A scan always wins.
+enum FolderJob {
+    Scan(u64, PathBuf, Option<Arc<OnceLock<PathBuf>>>),
+    Release(Arc<Photo>),
+}
 struct Mailbox<T> {
     pending: Arc<Mutex<Option<T>>>,
     wake: SyncSender<()>,
@@ -81,55 +123,23 @@ fn budget() -> CachePolicy {
     CachePolicy::for_memory(ok.then_some((status.ullAvailPhys, status.dwMemoryLoad)))
 }
 
-fn decode(path: &Path, rev: Revision, limit: usize) -> Result<Arc<Photo>, String> {
-    let image = ultrapxl_image::decode_bounded(path, limit)?;
+fn decode(
+    decoder: &mut Decoder,
+    path: &Path,
+    rev: Revision,
+    admit: impl FnOnce(usize) -> bool,
+) -> Result<Arc<Photo>, String> {
+    let start = std::time::Instant::now();
+    let image = decoder.decode_if(path, admit)?;
+    let decode_us = start.elapsed().as_micros();
     if revision(path) != Some(rev) {
         return Err("The file changed while opening. Try again.".into());
     }
     Ok(Arc::new(Photo {
         image,
         revision: rev,
+        decode_us,
     }))
-}
-
-#[derive(Default)]
-struct Lookahead(Option<(PathBuf, Arc<Photo>)>);
-
-impl Lookahead {
-    fn select(&mut self, path: &Path) -> Result<Arc<Photo>, String> {
-        let cached = self.0.take();
-        let rev =
-            revision(path).ok_or("Can't access this file. It may have moved or been deleted.")?;
-        if let Some((predicted, photo)) = cached
-            && predicted == path
-            && photo.revision == rev
-        {
-            return Ok(photo);
-        }
-        decode(path, rev, usize::MAX)
-    }
-
-    fn prepare(&mut self, path: PathBuf) {
-        self.0 = None;
-        let limit = budget().bytes;
-        if limit == 0 || path.to_string_lossy().starts_with(r"\\") {
-            return;
-        }
-        // Skip offline/cloud placeholders, reparse points and large encoded files.
-        let Ok(m) = fs::symlink_metadata(&path) else {
-            return;
-        };
-        if !m.is_file()
-            || m.file_attributes() & (0x400 | 0x1000 | 0x40000 | 0x400000) != 0
-            || m.len() > limit as u64
-        {
-            return;
-        }
-        let rev = Revision(m.creation_time(), m.last_write_time(), m.file_size());
-        if let Ok(photo) = decode(&path, rev, limit) {
-            self.0 = Some((path, photo));
-        }
-    }
 }
 
 fn list(path: &Path) -> Vec<PathBuf> {
@@ -146,27 +156,29 @@ fn list(path: &Path) -> Vec<PathBuf> {
     files
 }
 
-enum Job {
-    Select(u64, PathBuf),
-    Predict(PathBuf),
-    Discard,
-}
-
 pub struct Workers {
-    scan: Mailbox<(u64, PathBuf)>,
-    // A single pending request plus a wakeup. The worker drops its own
-    // decoded pixels on timeout, including when the window is minimized.
-    pending: Arc<Mutex<Option<Job>>>,
-    wake: SyncSender<()>,
-    pub results: Receiver<Event>,
+    scan: Mailbox<FolderJob>,
+    photos: Photos,
+    results: Arc<Mutex<Completions>>,
+    #[cfg(test)]
+    wake_test: mpsc::Receiver<()>,
 }
 
 impl Workers {
     pub fn new(hwnd: HWND) -> Self {
-        let (tx, results) = mpsc::sync_channel(2);
+        let results = Arc::new(Mutex::new(Completions::default()));
+        let ready = Arc::downgrade(&results);
+        #[cfg(test)]
+        let (signal, wake_test) = mpsc::sync_channel(1);
         let id = hwnd as usize;
         let notify = move |event| {
-            if tx.send(event).is_ok() && id != 0 {
+            let Some(ready) = ready.upgrade() else { return };
+            if !ready.lock().unwrap().publish(event) {
+                return;
+            }
+            #[cfg(test)]
+            let _ = signal.try_send(());
+            if id != 0 {
                 // SAFETY: only a wake-up, no pointers cross threads.
                 unsafe {
                     PostMessageW(id as HWND, READY, 0, 0);
@@ -174,60 +186,93 @@ impl Workers {
             }
         };
         let scanned = notify.clone();
-        let scan = Mailbox::spawn("folder", move |(session, path): (u64, PathBuf)| {
-            scanned(Event::Listed(session, list(&path)))
-        });
-        let (wake, rx) = mpsc::sync_channel(1);
-        let pending = Arc::new(Mutex::new(None));
-        let slot = pending.clone();
-        thread::Builder::new()
-            .name("photos".into())
-            .spawn(move || {
-                let mut cache = Lookahead::default();
-                loop {
-                    if cache.0.is_some() {
-                        match rx.recv_timeout(IDLE) {
-                            Err(RecvTimeoutError::Timeout) => {
-                                cache.0 = None;
-                                continue;
-                            }
-                            Err(RecvTimeoutError::Disconnected) => break,
-                            Ok(()) => {}
-                        }
-                    } else if rx.recv().is_err() {
-                        break;
-                    }
-                    let job = slot.lock().unwrap().take();
-                    match job {
-                        Some(Job::Select(generation, path)) => {
-                            notify(Event::Loaded(generation, cache.select(&path)))
-                        }
-                        Some(Job::Predict(path)) => cache.prepare(path),
-                        Some(Job::Discard) => cache.0 = None,
-                        None => {}
-                    }
+        let scan = Mailbox::spawn("folder", move |job| match job {
+            FolderJob::Scan(session, path, hint) => {
+                let files = list(&path);
+                if let Some(hint) = hint
+                    && let Some(pair) = files.windows(2).find(|pair| pair[0] == path)
+                {
+                    let _ = hint.set(pair[1].clone());
                 }
-            })
-            .expect("photo worker");
+                scanned(Event::Listed(session, files));
+            }
+            FolderJob::Release(photo) => drop(photo),
+        });
+        let photos = Photos::spawn(notify);
         Self {
             scan,
-            pending,
-            wake,
+            photos,
             results,
+            #[cfg(test)]
+            wake_test,
         }
     }
-    pub fn scan(&self, session: u64, path: PathBuf) {
-        self.scan.send((session, path))
+    pub fn enable_profile(&self) {
+        self.photos.enable_profile();
     }
-    pub fn select(&self, generation: u64, path: &Path) {
-        *self.pending.lock().unwrap() = Some(Job::Select(generation, path.into()));
-        let _ = self.wake.try_send(());
+    pub fn profile(&self) -> LoadProfile {
+        self.photos.profile()
     }
-    pub fn prepare(&self, path: Option<&Path>) {
-        let mut pending = self.pending.lock().unwrap();
-        if !matches!(*pending, Some(Job::Select(..))) {
-            *pending = Some(path.map_or(Job::Discard, |p| Job::Predict(p.into())));
-            let _ = self.wake.try_send(());
+    fn scan(&self, session: u64, path: PathBuf, hint: Option<Arc<OnceLock<PathBuf>>>) {
+        {
+            let mut results = self.results.lock().unwrap();
+            results.session = session;
+            results.listing = None;
+        }
+        self.scan.send(FolderJob::Scan(session, path, hint))
+    }
+    pub fn select(
+        &self,
+        generation: u64,
+        path: &Path,
+        previous: Option<(PathBuf, Arc<Photo>)>,
+        neighbors: [Option<&Path>; 2],
+        opening: Option<(u64, bool)>,
+    ) {
+        self.results.lock().unwrap().select(generation);
+        let hint = opening
+            .filter(|(_, visible)| *visible)
+            .map(|_| Arc::new(OnceLock::new()));
+        if let Some(old) = self
+            .photos
+            .select(generation, path, previous, neighbors, hint.clone())
+        {
+            self.release(old);
+        }
+        if let Some((session, _)) = opening {
+            self.scan(session, path.to_owned(), hint);
+        }
+    }
+    pub fn release(&self, old: Arc<Photo>) {
+        if old.image.pixels.len() >= 8 << 20 && Arc::strong_count(&old) == 1 {
+            let mut slot = self.scan.pending.lock().unwrap();
+            if slot.is_none() {
+                *slot = Some(FolderJob::Release(old));
+                let _ = self.scan.wake.try_send(());
+            }
+        }
+    }
+    pub fn prepare(&self, neighbors: [Option<&Path>; 2]) {
+        self.photos.predict(neighbors);
+    }
+    pub fn thin(&self) {
+        self.photos.thin();
+    }
+    pub fn discard(&self) {
+        self.photos.discard();
+    }
+    pub fn take_event(&self) -> Option<Event> {
+        self.results.lock().unwrap().take()
+    }
+    #[cfg(test)]
+    pub fn wait_event(&self) -> Event {
+        loop {
+            if let Some(event) = self.take_event() {
+                return event;
+            }
+            self.wake_test
+                .recv_timeout(Duration::from_secs(5))
+                .expect("worker timed out");
         }
     }
 }
@@ -235,27 +280,69 @@ impl Workers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn cache_hit_transfers_ownership_and_checks_source_revision() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+    fn fixture() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
-            .join("ultrapxl-image/tests/fixtures/grid.png");
-        let rev = revision(&path).unwrap();
-        let photo = decode(&path, rev, usize::MAX).unwrap();
-        let mut cache = Lookahead(Some((path.clone(), photo.clone())));
-        assert!(Arc::ptr_eq(&cache.select(&path).unwrap(), &photo));
-        assert!(cache.0.is_none());
-        let wrong = Arc::new(Photo {
-            revision: Revision(0, 0, 0),
-            image: Image {
-                width: 1,
-                height: 1,
-                pixels: vec![0; 4],
-            },
-        });
-        cache.0 = Some((path.clone(), wrong.clone()));
-        assert!(!Arc::ptr_eq(&cache.select(&path).unwrap(), &wrong));
-        assert!(cache.0.is_none());
+            .join("ultrapxl-image/tests/fixtures/grid.png")
+    }
+
+    #[test]
+    fn a_retired_frame_cannot_displace_a_new_folder_scan() {
+        let workers = Workers::new(std::ptr::null_mut());
+        let path = fixture();
+        let large = || {
+            Arc::new(Photo {
+                revision: Revision(0, 0, 0),
+                image: Image {
+                    width: 2048,
+                    height: 1024,
+                    pixels: vec![0; 8 << 20],
+                },
+                decode_us: 0,
+            })
+        };
+        let retired = large();
+        let weak = Arc::downgrade(&retired);
+        workers.release(retired);
+        workers.scan(5, path.clone(), None);
+        workers.release(large());
+        let Event::Listed(5, files) = workers.wait_event() else {
+            panic!("lost scan")
+        };
+        assert!(files.contains(&path));
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn superseding_an_unread_frame_releases_pixels_and_rejects_late_results() {
+        let path = fixture();
+        let mut decoder = Decoder::default();
+        let photo = decode(&mut decoder, &path, revision(&path).unwrap(), |_| true).unwrap();
+        let weak = Arc::downgrade(&photo);
+        let mut queue = Completions::default();
+        queue.select(1);
+        assert!(queue.publish(Event::Loaded(1, Ok(photo))));
+        queue.select(2);
+        assert!(weak.upgrade().is_none());
+        assert!(!queue.publish(Event::Loaded(1, Err("late".into()))));
+        assert!(queue.take().is_none());
+        assert!(queue.publish(Event::Loaded(2, Err("current".into()))));
+        assert!(matches!(queue.take(), Some(Event::Loaded(2, _))));
+    }
+
+    #[test]
+    fn listing_and_photo_share_one_wake_without_losing_either_event() {
+        let mut queue = Completions {
+            session: 2,
+            ..Default::default()
+        };
+        queue.select(3);
+        assert!(!queue.publish(Event::Listed(1, vec![])));
+        assert!(queue.publish(Event::Loaded(3, Err("failed".into()))));
+        assert!(!queue.publish(Event::Listed(2, vec![])));
+        assert!(matches!(queue.take(), Some(Event::Listed(2, _))));
+        assert!(matches!(queue.take(), Some(Event::Loaded(3, _))));
+        assert!(queue.take().is_none());
     }
 }

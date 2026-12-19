@@ -111,26 +111,16 @@ impl Text {
 pub(super) struct Paint<'a> {
     pub target: &'a ID2D1HwndRenderTarget,
     pub text: &'a Text,
-    brush: ID2D1SolidColorBrush,
+    pub brush: &'a ID2D1SolidColorBrush,
 }
 
 impl<'a> Paint<'a> {
-    pub fn new(target: &'a ID2D1HwndRenderTarget, text: &'a Text) -> Result<Self> {
-        // SAFETY: Allocate a brush from this pass's render target, never shared across targets.
-        let brush = unsafe { target.CreateSolidColorBrush(&rgb(0), None)? };
-        Ok(Self {
-            target,
-            text,
-            brush,
-        })
-    }
-
     // All primitives below issue synchronous commands on the current draw
     // pass. References point at live local values, and every brush and geometry
     // belongs to this target or its factory.
     fn ink(&self, color: u32) -> &ID2D1SolidColorBrush {
         unsafe { self.brush.SetColor(&rgb(color)) };
-        &self.brush
+        self.brush
     }
     pub fn fill(&self, r: D2D_RECT_F, radius: f32, color: u32) {
         let rr = D2D1_ROUNDED_RECT {

@@ -4,7 +4,10 @@ use super::{Image, orientation};
 use image_webp::WebPDecoder;
 use std::io::{BufRead, Seek};
 
-pub(super) fn decode(input: impl BufRead + Seek, limit: usize) -> Result<(Image, u16), String> {
+pub(super) fn decode(
+    input: impl BufRead + Seek,
+    admit: impl FnOnce(usize) -> bool,
+) -> Result<(Image, u16), String> {
     let mut decoder = WebPDecoder::new(input).map_err(|e| e.to_string())?;
     decoder.set_memory_limit(orientation::METADATA_LIMIT);
     let tag = decoder
@@ -17,7 +20,7 @@ pub(super) fn decode(input: impl BufRead + Seek, limit: usize) -> Result<(Image,
         })
         .unwrap_or(1);
     let (width, height) = decoder.dimensions();
-    let mut image = Image::bounded(width, height, limit)?;
+    let mut image = Image::admitted(width, height, admit)?;
     let len = decoder.output_buffer_size().ok_or("Invalid WebP size.")?;
     let bytes = &mut image.pixels;
     decoder

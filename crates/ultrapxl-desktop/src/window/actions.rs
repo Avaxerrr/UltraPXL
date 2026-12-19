@@ -12,11 +12,13 @@ pub(super) fn slides(hwnd: HWND, start: bool) {
     repaint(hwnd);
 }
 pub(super) fn open(hwnd: HWND, path: PathBuf) {
+    hold::cancel(hwnd);
     slides(hwnd, false);
     with(|a| a.viewer.open(path));
     refresh(hwnd);
 }
 pub(super) fn menu(hwnd: HWND) {
+    hold::cancel(hwnd);
     let Some(options) = with(|a| Some(commands::Options::from(&a.viewer, a.wheel))) else {
         return;
     };
@@ -35,6 +37,7 @@ pub(super) fn menu(hwnd: HWND) {
 }
 
 pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
+    hold::cancel(hwnd);
     match cmd {
         Click(Open) => {
             slides(hwnd, false);
@@ -75,7 +78,7 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
         Click(Play) => {
             let start = with(|a| {
                 let v = &mut a.viewer;
-                if v.playing || v.gallery.len() < 2 || v.file().is_none() {
+                if v.playing || v.gallery.len() < 2 || !v.can_interact() {
                     return false;
                 }
                 if v.gallery.neighbor(1).is_none() {
@@ -86,7 +89,7 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
             slides(hwnd, start);
             refresh(hwnd);
         }
-        Click(b @ (Previous | Next)) => step(hwnd, b, false),
+        Click(b @ (Previous | Next)) => step(hwnd, b),
         Home | End => {
             with(|a| {
                 a.viewer.navigate(if matches!(cmd, Home) {
@@ -127,17 +130,24 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
         },
         Theme => with(|a| a.viewer.dark = !a.viewer.dark),
         Wheel => with(|a| a.wheel = !a.wheel),
+        Speed(speed) => with(|a| a.viewer.speed = speed),
         _ => with(|a| {
             let v = &mut a.viewer;
-            if v.file().is_none() {
+            if !v.can_interact() {
                 return;
             }
             match cmd {
-                Click(ZoomIn) => v.zoom(1.25, None),
-                Click(ZoomOut) => v.zoom(0.8, None),
-                Click(Zoom) if v.view.is_fit() => v.view.actual(),
+                Click(ZoomIn) => return v.zoom(1.25, None),
+                Click(ZoomOut) => return v.zoom(0.8, None),
+                Click(Zoom) if v.view.is_fit() => {
+                    v.inspect();
+                    v.view.actual();
+                }
                 Click(Zoom) | Fit => v.view.fit(),
-                Actual => v.view.actual(),
+                Actual => {
+                    v.inspect();
+                    v.view.actual();
+                }
                 Click(Right) => v.view.rotate(true),
                 Click(Left) => v.view.rotate(false),
                 _ => {}
@@ -148,9 +158,9 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
     repaint(hwnd);
 }
 
-pub(super) fn step(hwnd: HWND, button: ui::Button, repeat: bool) {
+pub(super) fn step(hwnd: HWND, button: ui::Button) {
     let delta = if button == Previous { -1 } else { 1 };
-    if with(|a| a.viewer.step(delta, repeat, Instant::now())) {
+    if with(|a| a.viewer.step(delta, false, Instant::now())) {
         refresh(hwnd);
     }
 }

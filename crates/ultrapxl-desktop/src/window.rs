@@ -35,7 +35,9 @@ mod frame;
 use frame::{dimensions, fullscreen, monitor, placement};
 
 mod actions;
-use actions::{dispatch, menu, open, slides, step};
+use actions::{dispatch, menu, open, slides};
+
+mod hold;
 
 mod pointer;
 use pointer::{hit_test, local, point, pointer_move};
@@ -46,6 +48,9 @@ struct App {
     wheel: bool,
     restore: Option<WINDOWPLACEMENT>,
     scroll: f32,
+    held: Option<hold::HeldKey>,
+    title_generation: Option<u64>,
+    first_paint: bool,
 }
 thread_local! {
     static APP:RefCell<Option<App>>=const{RefCell::new(None)};
@@ -62,6 +67,8 @@ fn with<T: Default>(f: impl FnOnce(&mut App) -> T) -> T {
 const SLIDES: usize = 1;
 const HIDE: usize = 2;
 const NEXT_TAP: usize = 3;
+const REPEAT: usize = 4;
+const PROGRESS: usize = 5;
 const MOUSE_LEAVE: u32 = 0x02A3;
 fn repaint(hwnd: HWND) {
     // SAFETY: null rect invalidates this window's client area.
@@ -69,19 +76,38 @@ fn repaint(hwnd: HWND) {
         InvalidateRect(hwnd, null(), 0);
     }
 }
-fn refresh(hwnd: HWND) {
+fn update_title(hwnd: HWND) {
     let title = with(|a| {
-        a.viewer
-            .gallery
-            .current()
-            .and_then(|p| p.file_name())
-            .map_or_else(
-                || "UltraPXL".to_string(),
-                |s| format!("{} — UltraPXL", s.to_string_lossy()),
-            )
+        let generation = a.viewer.gallery.generation();
+        if a.title_generation == Some(generation) {
+            return None;
+        }
+        a.title_generation = Some(generation);
+        let name = a.viewer.model().title;
+        Some(if name.is_empty() {
+            wide("UltraPXL")
+        } else {
+            wide(format!("{name} — UltraPXL"))
+        })
     });
+    if let Some(title) = title {
+        // SAFETY: the synchronous call uses a live terminated string. No
+        // application borrow is held during message dispatch.
+        unsafe { SetWindowTextW(hwnd, title.as_ptr()) };
+    }
+}
+
+fn refresh(hwnd: HWND) {
+    update_title(hwnd);
+    // Don't spend a synchronized present drawing the old image just to
+    // flash an opening label. READY always schedules the new image at once.
+    let pending = with(|a| a.viewer.loading && a.viewer.photo.is_some());
+    // SAFETY: a window-local timer with no callback, canceled on completion.
     unsafe {
-        SetWindowTextW(hwnd, wide(title).as_ptr());
+        if pending && SetTimer(hwnd, PROGRESS, 75, None) != 0 {
+            return;
+        }
+        KillTimer(hwnd, PROGRESS);
     }
     repaint(hwnd);
 }
@@ -90,6 +116,29 @@ fn paint(hwnd: HWND) {
     // SAFETY: pair BeginPaint and EndPaint, even on device loss.
     unsafe {
         BeginPaint(hwnd, &mut ps);
+    }
+    // Device setup can outlast decoding. Consume a completed first frame
+    // before the first EndDraw instead of submitting an obsolete placeholder.
+    let drained = with(|a| {
+        if !std::mem::take(&mut a.first_paint) || !a.viewer.loading {
+            return false;
+        }
+        let v = &mut a.viewer;
+        if a.renderer
+            .prepare_target(
+                windows::Win32::Foundation::HWND(hwnd),
+                v.scale * 96.,
+                &v.model(),
+                false,
+            )
+            .is_err()
+        {
+            a.renderer.reset();
+        }
+        v.drain()
+    });
+    if drained {
+        update_title(hwnd);
     }
     let failed = with(|a| {
         let v = &mut a.viewer;
@@ -109,11 +158,14 @@ fn paint(hwnd: HWND) {
             })
             .is_ok()
         {
-            if v.did_paint(Instant::now()) {
+            let now = Instant::now();
+            if v.did_paint(now) {
                 // Give a queued distinct press its own displayed frame.
                 unsafe {
                     SetTimer(hwnd, NEXT_TAP, 32, None);
                 }
+            } else if let Some(held) = &mut a.held {
+                held.schedule(hwnd, v, now);
             }
             return false;
         }
@@ -158,11 +210,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             WM_ERASEBKGND => return 1,
             WM_PAINT => paint(hwnd),
             WM_SIZE => {
+                with(|a| a.viewer.set_minimized(wp == SIZE_MINIMIZED as usize));
                 if wp != SIZE_MINIMIZED as usize {
                     dimensions(hwnd);
                     repaint(hwnd);
                 } else {
-                    with(|a| a.viewer.workers.prepare(None));
+                    hold::cancel(hwnd);
                 }
             }
             WM_DPICHANGED => {
@@ -184,8 +237,15 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 }
             }
             runtime::READY => {
-                with(|a| a.viewer.drain());
-                refresh(hwnd);
+                if with(|a| a.viewer.drain()) {
+                    refresh(hwnd);
+                }
+            }
+            WM_TIMER if wp == PROGRESS => {
+                KillTimer(hwnd, PROGRESS);
+                if with(|a| a.viewer.loading) {
+                    repaint(hwnd);
+                }
             }
             WM_TIMER if wp == NEXT_TAP => {
                 KillTimer(hwnd, NEXT_TAP);
@@ -193,6 +253,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     refresh(hwnd);
                 }
             }
+            WM_TIMER if wp == REPEAT => hold::tick(hwnd),
             WM_TIMER if wp == SLIDES => {
                 let go = with(|a| a.viewer.playing && !a.viewer.loading);
                 if go {
@@ -220,7 +281,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             WM_KEYDOWN => {
                 if let Some(cmd) = commands::key(wp as u16) {
                     if let Click(b @ (Next | Previous)) = cmd {
-                        step(hwnd, b, lp & (1 << 30) != 0);
+                        hold::keydown(hwnd, wp as u16, b, lp & (1 << 30) != 0);
                     } else if lp & (1 << 30) == 0 || matches!(cmd, Click(ZoomIn | ZoomOut)) {
                         dispatch(hwnd, cmd);
                     }
@@ -228,9 +289,20 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     return DefWindowProcW(hwnd, msg, wp, lp);
                 }
             }
+            WM_KEYUP | WM_SYSKEYUP => {
+                if with(|a| a.held.as_ref().is_some_and(|h| h.key == wp as u16)) {
+                    hold::cancel(hwnd);
+                }
+                return DefWindowProcW(hwnd, msg, wp, lp);
+            }
+            WM_KILLFOCUS | WM_CANCELMODE | WM_ENTERSIZEMOVE | WM_ENTERMENULOOP => {
+                hold::cancel(hwnd);
+                return DefWindowProcW(hwnd, msg, wp, lp);
+            }
             WM_SYSKEYDOWN if wp == VK_RETURN as usize => dispatch(hwnd, Properties),
             WM_CONTEXTMENU => menu(hwnd),
             WM_MOUSEWHEEL => {
+                hold::cancel(hwnd);
                 let delta = (wp >> 16) as i16 as f32 / 120.;
                 let point = local(hwnd, lp);
                 let navigate = with(|a| a.wheel) != commands::down(VK_CONTROL);
@@ -246,12 +318,16 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         refresh(hwnd);
                     }
                 } else {
-                    with(|a| {
-                        if !a.viewer.loading && a.viewer.photo.is_some() {
-                            a.viewer.zoom(1.2f32.powf(delta), Some(point));
+                    let changed = with(|a| {
+                        if !a.viewer.can_interact() || (delta <= 0. && a.viewer.view.is_fit()) {
+                            return false;
                         }
+                        a.viewer.zoom(1.2f32.powf(delta), Some(point));
+                        true
                     });
-                    repaint(hwnd);
+                    if changed {
+                        repaint(hwnd);
+                    }
                 }
             }
             WM_MOUSEMOVE => pointer_move(hwnd, point(lp)),
@@ -260,6 +336,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 repaint(hwnd);
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                hold::cancel(hwnd);
                 let p = point(lp);
                 let (x, y) = (p.x as f32, p.y as f32);
                 let hit = with(|a| a.viewer.hit(x, y));
@@ -313,6 +390,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 with(|a| {
                     Settings {
                         dark: a.viewer.dark,
+                        speed: a.viewer.speed,
                         wheel: a.wheel,
                         bounds: Some(p.rcNormalPosition),
                         maximized: p.showCmd == SW_SHOWMAXIMIZED as u32,
@@ -386,6 +464,7 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
             return Err(Error::from_thread());
         }
         let mut viewer = Viewer::new(hwnd, prefs.dark);
+        viewer.speed = prefs.speed;
         if let Some(path) = path {
             viewer.open(path);
         }
@@ -397,6 +476,9 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
                 wheel: prefs.wheel,
                 restore: None,
                 scroll: 0.,
+                held: None,
+                title_generation: None,
+                first_paint: true,
             })
         });
         DragAcceptFiles(hwnd, 1);

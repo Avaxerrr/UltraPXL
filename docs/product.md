@@ -12,6 +12,18 @@ The defining test is a folder of large photos. Double-click one near the middle.
 
 **Proposed product guardrails** keep the viewer local and useful offline. No account, telemetry, splash screen, mandatory library import, background indexing service, or resident process after exit. Access a network or cloud-backed file only through the file system when the user opens or browses its location. Avoid speculative reads that could download online-only neighbors.
 
+## Image fidelity and efficiency
+
+**Agreed.** UltraPXL should open and browse photos quickly, use resources efficiently, and preserve the photograph. A photographer deciding where to crop should be able to judge the entire composition, zoom into a small distraction, and pan to another corner without waiting for the image to sharpen.
+
+- **Keep the selected photo at full resolution by default.** Fit shows the whole oriented frame. Once the photo is ready, switching to actual pixels and panning must use the detail already loaded. Never silently substitute a thumbnail or lower the resolution under memory pressure.
+- **Respect the source.** Viewing and rotating leave the file and metadata intact. Apply orientation and display scaling without automatic sharpening, denoising, saturation, contrast, or other creative adjustments. Copy uses the full oriented image, even when the window shows a smaller view.
+- **Spend memory where it helps.** A 50 MP photo needs about 191 MiB for one 4-byte-per-pixel buffer. Look for duplicate buffers, redundant work, and unused preloads. Preserve responsive controls and ordered navigation. Evaluate both peak and settled memory alongside the time to see and inspect the image.
+
+Reduced-resolution browsing is a possible future opt-in experiment. It would need a clear indication of incomplete detail, original-resolution inspection and copying, and checks for changes in sharpness or zoom latency. There is no such mode in 0.1.4.
+
+Color fidelity is a separate goal. The current 8-bit display path does not provide end-to-end ICC color management. Future work should test embedded profiles, monitor profiles, wide-gamut images and higher bit depths against known references before claiming color accuracy.
+
 ## First photo release
 
 The following scope is proposed. Each row describes a user-visible acceptance condition.
@@ -22,7 +34,7 @@ The following scope is proposed. Each row describes a user-visible acceptance co
 | Browse | List supported files in the same folder, non-recursively. Default to natural filename order, so `2.jpg` precedes `10.jpg`. Use a deterministic tie-break. Stop at the ends. Keep the selection by file identity when the list changes. |
 | Navigate early | While discovery is pending, remember bounded navigation intent relative to the opened file. Apply it once the order is known. A new Open supersedes it. A listing failure leaves the opened photo usable. |
 | View | Fit the oriented photo without stretching or upscaling small images by default. Support actual pixels, pointer-centered zoom, drag-to-pan, and fullscreen. Preserve the selected viewing mode on resize. |
-| Detail | Show a suitable preview when it saves time. Upgrade detail in place, preserving orientation, zoom, and the region in view. A preview must never be presented as full detail. |
+| Detail | Decode the selected photo at full resolution within supported limits. At 100%, map each decoded pixel to one physical display pixel. Explain size or memory limits when the image cannot be shown. |
 | Rotate | Honor EXIF orientation, including mirrored cases. Apply manual quarter-turns to the view only. Reset manual rotation on a fresh open. Leave file contents and timestamps alone. |
 | Slideshow | Advance through readable photos at a configurable interval. Allow pause, resume, and exit. Skip broken files and stop if none are readable. |
 | File actions | Copy the displayed image or its path, open the containing folder, show properties, print, and move to the Recycle Bin. Register as an optional handler during distribution. Respect the user's choice of default app. |
@@ -54,6 +66,12 @@ Validate content during decoding. A recognized extension alone does not guarante
 **Further candidates.** Seeking, single-frame stepping, playback speed, looping, subtitles, snapshots, hardware decoding, and HDR are separate playback milestones. For photos, consider an on-demand thumbnail strip, EXIF panel, comparison, color management, pixel sampling, and always-on-top. Editing, catalog management, and a plugin system are outside the first release.
 
 ## Delivery order
+
+**0.1.4.** Limit two-photo lookahead to rapid browsing, trim extra frames during inspection, avoid flashing a loading label on fast keyboard steps and speed up EXIF rotations. [Benchmark reports](verification.md#benchmark-mode) now distinguish cache hits, decode costs, texture uploads and presentation waits.
+
+**0.1.3.** Prepare full-resolution neighbors ahead of travel, reuse the previous image briefly when space permits, and reduce speculative memory on idle. The [held-key speed](interface.md#continuous-browsing) setting applies only during continuous browsing. Full-resolution inspection and copying stay available immediately on a successful load.
+
+**0.1.2.** Zoom-out stops at Fit. The viewer reuses decoder and graphics resources, reduces temporary copies, and includes an [opt-in benchmark](verification.md#benchmark-mode). The stages below describe the wider release plan. Several features across stages 1–4 are already available in the [current build](../README.md#try-it).
 
 | Stage | Deliverable | Exit condition |
 | --- | --- | --- |

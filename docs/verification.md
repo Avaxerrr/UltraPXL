@@ -20,6 +20,154 @@ This is one local comparison. File dimensions, decoder scratch space, and graphi
 
 The [viewer tests](../crates/ultrapxl-desktop/src/viewer/tests.rs) exercise actual workers and simulated draw completions. They inject repeats during decode, between completion and presentation, and after presentation in both directions. Separate cases preserve a sequence of early right and left taps, clear queued taps on a new open, and advance after a failed frame. For a manual check, hold Right in a folder of numbered images, watch the image content and position, and release. The selected image can finish loading. No backlog of auto-repeats should keep moving the selection.
 
+## Benchmark mode
+
+The [benchmark command](../README.md#measuring-performance) uses the normal gallery, background workers, image decoder, viewport, and Direct2D renderer with a hidden 1440 × 940 window at 96 DPI. It does not use your window settings, touch the clipboard, change the images, or send results anywhere. Pass a local test folder or one file and a **new** CSV path. The program exits with a nonzero code on error. Discard partial reports from failed runs.
+
+| Measurement | Interpretation |
+| --- | --- |
+| `wait_us` | Open or Next through the worker result. Includes scheduling and any outstanding folder discovery. In 0.1.4 the first wait also includes overlapping render-target setup. The initial folder search to find the first image is outside this timer. |
+| `fit_draw_us` | CPU time to submit the Fit draw including the upload. Through 0.1.3 the first draw included target creation. Add this to `wait_us` for time to Fit submission. |
+| `actual_draw_us` | CPU time to submit a 100% draw using the resident bitmap. This excludes physical scanout and compositor latency. |
+| `private_ws_bytes` | Resident private pages at the sample, where available. |
+| `private_commit_bytes` | Private committed memory. Some pages may be nonresident. |
+| `peak_total_ws_bytes` | Process high-water mark including shared pages since launch. This is a different metric from private working set. Dedicated GPU usage requires separate tracing. |
+
+### Reading the 0.1.4 profile
+
+The default benchmark keeps the original CSV columns first. All time columns ending in `_us` are microseconds. Only explicit benchmark runs write a report.
+
+| Additional field | Interpretation |
+| --- | --- |
+| `source` | `ready` for a decoded neighbor, `in_flight` for a promoted prediction, `history` for a retained previous frame, `demand` for a fresh decode including stale cache fallback. |
+| `lookup_us`, `revision_us` | Selection lookup inside the scheduler and the worker's validation of the selected file's metadata. |
+| `decode_us` | Original file decode including reading, conversion, orientation and output allocation. Can overlap earlier frames. Never add it to navigation wait. |
+| `cached_bytes`, `reserved_bytes` | Ready speculative pixels including history and outstanding speculative output reservations sampled when writing each row. Excludes selected pixels, retired allocations and graphics resources. |
+| `startup_target_us`, `first_fit_us` | First render target setup inside the initial wait, and benchmark entry through first Fit submission respectively. Neither is full process launch time. |
+| `fit_target_us`, `fit_upload`, `fit_upload_us` | Per-draw target check, upload path (create, reuse or none) and texture update time. |
+| `fit_record_us`, `fit_end_draw_us` | Draw command recording including UI, and time inside Direct2D EndDraw. The latter can include presentation waits. Both are part of `fit_draw_us`. |
+| `presentation` | Default synchronized presentation or an immediate diagnostic run. |
+
+Append `--fit-only` to skip the extra draw at actual pixels. Its timing column will be empty. The default benchmark changes the viewport directly for this draw, without issuing a user inspection command that would trim the cache. Append `--immediate` only for a diagnostic comparison. This uses the [Direct2D immediate presentation option](https://learn.microsoft.com/en-us/windows/win32/api/d2d1/ne-d2d1-d2d1_present_options) in the hidden benchmark. Removing a refresh wait can dramatically lower the CPU time in EndDraw. That cannot establish a visible improvement or rule out tearing. The normal viewer always uses default presentation.
+
+**Single image.** Draw at Fit and 100%, return to Fit, then sample after 0.5, 5, 10 and 30 seconds. Later rows repeat the first frame timings. The app may preload a neighbor, as in normal use.
+
+**Folder.** The default is one forward pass in natural order with 100 ms from each frame becoming ready to the next request, including drawing time. Both renderers therefore have the same nominal window to preload, even if one submits draws faster. When drawing takes longer, the next request starts immediately afterward. Expect one row per file. Exclude the initial open when comparing navigation times.
+
+**Custom routes in 0.1.3.** Add an optional nonnegative whole number of milliseconds after the CSV filename to override the dwell. Add `roundtrip` to turn around after the last image, visiting N images in 2N − 1 draws. The benchmark verifies each index and the folder count. A zero dwell still draws each frame before requesting the next. These are discrete navigation requests, independent of the held-key timer and its saved preference.
+
+For native input stress testing, run `./tools/Test-UltraPXL.ps1 -Executable ./UltraPXL.exe -Rounds 2` in PowerShell on Windows. The script uses isolated preferences and ten numbered PNG copies. It checks selection order, release, focus loss and preference round trips at all speeds, and reports process handles and private commit. It forces hidden-window paints, so it cannot measure refresh cadence. Separate Rust tests verify every pixel and index through a 500-step mixed-format route including intentional missing files, and through rapid reopens and reversals.
+
+For comparisons, use [Compare-UltraPXL.ps1](../tools/Compare-UltraPXL.ps1) with two builds that support the same benchmark command. Each trial runs both builds and alternates the order between trials. It checks the sequence of positions and dimensions and saves individual reports and `Summary.csv` under a fresh results directory. Use the same local files throughout. Both builds must support optional `-DwellMs` and `-Roundtrip` arguments if used. The summary gives the median, nearest-rank p95, worst Fit submission, worker wait and private memory. The default loop does not enforce the held-key interval.
+
+```powershell
+.\tools\Compare-UltraPXL.ps1 -InputPath 'C:\Pictures\Test Photos' -Baseline '.\UltraPXL-0.1.1-Benchmark.exe' -Candidate '.\UltraPXL.exe' -Trials 3 -OutputDirectory '.\target'
+```
+
+To reproduce the historical 0.1.1 comparison build, extract commit `62c85fd` into another directory. Copy the 0.1.2 desktop `src/benchmark.rs` and `src/main.rs` into that copy and add `Win32_System_ProcessStatus` and `Win32_System_Threading` to its `windows-sys` features. Run `cargo build --release --locked` in the copy. The original 0.1.1 executable has no benchmark command.
+
+### Desktop results for 0.1.4
+
+Keep the 0.1.3 executable before building 0.1.4. Use the same machine for each pair, alternate run order and compare the same routes. The first hidden draw now overlaps device creation and decode. The historical viewer already started its decoder before drawing the window, so the change in the benchmark's first row alone cannot quantify real startup improvement.
+
+The table compares the final 0.1.4 release build with the saved 0.1.3 build on the same Ryzen 7 7700 and RTX 4070 desktop. The runs alternate which build goes first. Navigation excludes opening the first photo. Latency combines the request-to-ready wait and Fit draw submission. Percentiles use the nearest rank. Private working set is sampled after Fit and the additional actual-size draw. Peaks include shared pages. All measurements use the default presentation mode.
+
+| Route and metric | 0.1.3 | 0.1.4 |
+| --- | ---: | ---: |
+| Mixed 223 JPEGs, 100 ms dwell, two passes, median / p95 | 34.24 / 57.09 ms | 32.86 / 54.89 ms |
+| Mixed, worst transition | 317.25 ms | 208.32 ms |
+| Mixed, p95 worker wait | 14.25 ms | 0.39 ms |
+| Mixed, median private / peak total working set | 344.92 / 733.19 MiB | 368.14 / 742.16 MiB |
+| 60 4K JPEGs, 100 ms dwell, three passes, median / p95 | 36.22 / 49.11 ms | 34.82 / 46.86 ms |
+| 4K, worst transition | 70.33 ms | 82.13 ms |
+| 4K, median private / peak total working set | 164.23 / 223.87 MiB | 159.20 / 228.53 MiB |
+| Photos 065–071, 450 ms dwell, two roundtrips, median / p95 | 33.06 / 60.84 ms | 33.44 / 60.96 ms |
+| Same slow route, worst transition | 61.15 ms | 76.48 ms |
+| Same slow route, median private / peak total working set | 277.82 / 410.20 MiB | 251.48 / 377.36 MiB |
+| Eight mixed-format files, twelve roundtrips, median / p95 | 30.65 / 55.91 ms | 33.09 / 58.04 ms |
+| Same mixed-format route, worst transition | 194.41 ms | 180.43 ms |
+| Same mixed-format route, median private / peak total working set | 126.54 / 235.00 MiB | 127.92 / 235.00 MiB |
+
+In the mixed folder, 426 of the 444 transitions used a fully ready prediction, six joined an ongoing decode and twelve required decoding on demand. The 068 to 069 worker waits were 0.16 and 0.11 ms on the new build. Full Fit submissions were 54.89 and 85.41 ms. The worker improvement does not remove the cost of uploading and presenting a large image.
+
+The slow route shows the memory benefit of using one predicted neighbor instead of two. Fast mixed browsing still uses substantial memory. Median private memory increased by 23.22 MiB on that route. The worst observed 4K and slow-route transitions also increased. These runs show no universal speed or memory win. Compare like-for-like runs within this table. Results from the earlier 0.1.3 development session used different system load and presentation timing.
+
+An early candidate started the second image too late during device setup. Each of six 4K runs spent 45–68 ms waiting for the second image. Starting a prediction from the worker when the initial folder hint is ready reduced those waits to 0.24–34.27 ms in the final three runs. The first transition can still wait for a decode.
+
+**Regression checks.** Across 813 transitions per build the two executables agreed on file position and dimensions. The mixed-format test covered eight synthetic BMP, PNG, TIFF, JPEG and GIF files, including two 4352 × 4096 frames. It ran four roundtrips per dwell at 0, 65 and 150 ms. Its median worker wait fell from 0.41 to 0.28 ms, but the overall median through draw submission rose by 2.44 ms. EndDraw alone accounted for a median 29.57 ms on the candidate. Presentation timing varied widely across repeated runs. Keep both executables for visible comparison before promoting the candidate.
+
+The release viewer passed 20 consecutive runs of 26 runtime and viewer tests. The burst test alone exercised 10,000 queued steps and 320,640 injected repeats across those runs. A separate Win32 smoke test passed 144 steps across 65, 100 and 150 ms settings, including cancellation on release and focus loss. Handles ranged from 373 to 375 and private commit varied by at most 0.04 MiB within a speed over three rounds. This short test cannot exclude long-term leaks. All eight synthetic file hashes were unchanged.
+
+With 068 open and 069 predicted, the 0.1.4 private working set dropped from 219.28 MiB at 0.5 seconds to 21.11 MiB at 5 seconds and 20.93 MiB at 30 seconds. Both speculative counters were zero at 5 seconds. A separate set of 30 fresh processes per build opened the same one-file folder containing a 4256 × 2832 JPEG. Median hidden benchmark time from the open request to first Fit submission was 224.99 ms in 0.1.3 and 197.38 ms in 0.1.4. This includes the changed overlap in the benchmark. The candidate measured 199.87 ms from benchmark entry to submission. Actual visible launch and native screen presentation remain unmeasured.
+
+**Decoder isolation.** A separate optimized test compared full decoded dimensions and BGRA bytes for seven EXIF variants of an 8256 × 5504 JPEG, twelve original images from 0.3 through 90.5 MP, eight mixed-format files and five small fixtures. All 32 matched. After warmup, the median of five alternating samples for EXIF 6 fell from 183.04 to 150.77 ms. EXIF 5–8 were 17–19% faster, EXIF 4 about 10% faster. This measures the full decode including orientation. An alternative BGR conversion, a different zeroed allocation strategy and direct writes to uninitialized storage did not justify changing the production path.
+
+**Presentation.** Profiling a seven-file route showed that one 52 MP JPEG took about 22 ms to upload and 30 ms in EndDraw. With immediate presentation the corresponding draw spent about 20 ms on upload and 0.4 ms in EndDraw. These are individual measurements from the investigation. Keep the default viewer synchronized. Variations in refresh waits can outweigh the CPU-side savings.
+
+### Desktop results for 0.1.3
+
+Compared the saved 0.1.2 release executable with 0.1.3 on the same desktop. Each folder ran twice per build, alternating which build went first. Every run used the default 100 ms dwell and checked matching positions and dimensions. Navigation samples exclude opening the first photo. The timing below combines worker wait with CPU submission of the Fit draw. Desktop load, OS caching and display scheduling were uncontrolled. These results describe these runs and cannot establish physical display latency.
+
+| Measurement | 0.1.2 | 0.1.3 |
+| --- | ---: | ---: |
+| Mixed sizes, 223 JPEGs, 444 transitions per build, median / p95 | 70.44 / 188.27 ms | 35.13 / 59.41 ms |
+| Mixed sizes, median private working set while browsing | 309.46 MiB | 378.72 MiB |
+| Mixed sizes, highest total working set across the two runs | 679.84 MiB | 776.01 MiB |
+| 60 same-size 4K JPEGs, 118 transitions per build, median / p95 | 51.80 / 114.09 ms | 28.00 / 46.19 ms |
+| 4K, median private working set while browsing | 131.24 MiB | 159.64 MiB |
+| 4K, highest total working set across the two runs | 168.23 MiB | 223.78 MiB |
+
+The 1280 × 845 → 12316 × 4218 transition (068 → 069) illustrates the tradeoff. The big JPEG takes 198.17 MiB of decoded pixels. In the two mixed runs the old worker waited 1040.35 and 180.62 ms. The first reading was an outlier. The new worker waited 0.14 and 0.13 ms. With the draw included, the new times were 70.73 and 59.41 ms. A separate seven-file route at 65 ms dwell still waited 49.10 ms on the forward approach and 115.98 ms on return. Abrupt reversals, short dwell times and pressure can still outrun prediction.
+
+A separate single-file test opened 068 with 069 as its neighbor. At 0.5 s the old and new processes used 21.33 and 219.23 MiB of private working set respectively. At 5 s they used 21.33 and 21.05 MiB, and at 30 s they used 21.13 and 20.91 MiB. The new build spends memory briefly to make a likely next step faster. After expiry, opening the neighbor requires another decode.
+
+The 0.1.3 release completed forward and reverse routes at 0, 65 and 150 ms dwell through both the seven-photo subset and eight synthetic BMP, PNG, TIFF, JPEG and GIF files, including 4352 × 4096 PNG and TIFF frames. Every position matched and hashes of the synthetic files were unchanged. Separate decoder tests cover WebP and ICO. A hidden native window test sent held-key messages at all three settings and verified ordered steps, release and loss of focus. Confirm perceived pacing on a visible display separately.
+
+### Desktop results for 0.1.2
+
+Compared release builds on the Ryzen 7 7700 and RTX 4070 desktop. Both used the same benchmark harness. The baseline used the viewer from `62c85fd`. These are local observations. The hidden window measures submission time and omits normal desktop compositing, so use visible tests for perceived responsiveness.
+
+| Measure | 0.1.1 | 0.1.2 |
+| --- | ---: | ---: |
+| 4K photo alone, private working set at 30 s | 66.38 MiB | 66.38 MiB |
+| Same 4K photo with eligible neighbor, private working set at 0.5 s | 119.11 MiB | 119.11 MiB |
+| Same pair, private working set at 10 s | 57.46 MiB | 57.44 MiB |
+| 45.4 MP JPEG, EXIF 6, peak total working set | 359.15 MiB | 246.33 MiB |
+| Same JPEG, EXIF 1 control, peak total working set | 248.51 MiB | 249.07 MiB |
+| 60 same-size 4K photos, median private commit during navigation | 237.05 MiB | 206.40 MiB |
+| 4K navigation to Fit submission, median / p95 | 34.07 / 84.30 ms | 34.87 / 81.87 ms |
+| 4K redraw at actual pixels, median | 5.54 ms | 5.56 ms |
+| Mixed navigation to Fit submission, median / p95 | 46.81 / 138.69 ms | 43.87 / 130.27 ms |
+| Mixed folder, peak total working set | 655.93 MiB | 656.24 MiB |
+
+Single-image readings are medians of three fresh processes per case, with staggered starts. The EXIF comparison used copies of the same 8256 × 5504 JPEG with only the orientation tag varied, four fresh runs per build. The 4K folder ran four times per build in alternating order, giving 236 transitions each. The local mixed folder contained 223 photos at test time and ran once per build. Both produced matching dimensions at every position. Navigation metrics exclude the initial open and include both preloaded and on-demand files. The 100 ms schedule replaces a preliminary trial that waited 80 ms *after* drawing and gave slower draws more time to preload.
+
+The strongest saving was the temporary memory needed to rotate a large photo. Idle 4K memory and peak mixed-folder memory were essentially unchanged. Median 4K navigation was 0.80 ms slower in this run. A smaller commit during same-size browsing does not imply an equal reduction in resident memory. Laptop measurements and physical display timing still need separate runs.
+
+## Historical optimization baseline
+
+The following 64 MiB boundary cases describe the older cache. Both neighbors can qualify on 0.1.3 when sufficient memory is available. To reproduce the older comparisons, use the 0.1.1 release build from `62c85fd` as the reference. Run the same cases on desktop and laptop, reporting each machine separately. The local `UltraPXL-Benchmark` collection is outside the repository. Its manifest identifies matching files by SHA-256. Equivalent fixtures can be used if their dimensions, hashes and order are recorded.
+
+### Start with the same 4K photo
+
+Open file 001 in each folder in a fresh viewer process. Use the same maximized window, Fit mode, and power settings. Leave the viewer visible without advancing. Record the highest observed private working set during the first five seconds and readings at 10 and 30 seconds. Repeat three times and compare medians. Periodic samples can miss short allocation peaks.
+
+| Folder | What changes | What to measure |
+| --- | --- | --- |
+| `01-Single/04 - 8.3 MP` | No neighbor | Cost of the viewer and one 3840 × 2160 photo. Its decoded buffer alone is 31.64 MiB. |
+| `02-Preload/A-Below` | Next frame needs 61.66 MiB | Eligible for preloading when the full 64 MiB budget is available. Look for a temporary increase and check again after the four-second expiry. |
+| `02-Preload/B-Above` | Next frame needs 65.58 MiB | Exceeds the prediction budget. Compare with the single-photo case to isolate the effect of having a neighbor. |
+
+If the single-photo case stays high, inspect retained CPU and graphics allocations. If only A rises briefly, check cache lifetime and navigation speed before reducing the budget. A higher sample alone does not establish a leak. Repeat the sequence and check for sustained growth.
+
+### Protect inspection and browsing
+
+1. **Inspect detail.** Open the 45.4 MP single-photo case, then repeat with a fine-detail test pattern. Switch from Fit to Ctrl+1, pan across corners, rotate, and return to Fit. Verify the mapping at 100% against decoded pixels. With the device intact, expect no second decode, full upload, or wait for sharpening. Check that copying from Fit retains oriented dimensions and the documented white background for transparency.
+2. **Separate temporary peaks.** Compare the same encoded image with EXIF orientation 1 and 6 using controlled fixtures. Measure temporary bytes during orientation and settled memory separately. Verify all eight orientations and compare source hashes before and after viewing.
+3. **Browse in order.** Use the 60-photo 4K folder and the mixed folder. Test taps, held arrows, release, and rapid reversals. Record missed photos, input-to-display latency, and idle memory after repeated passes. Report the intentional repeat interval separately from the time to display an accepted step.
+
+Change one thing at a time. Compare with the same baseline using the [measurement protocol](#measurement-protocol). Reject silent detail loss, file changes, skipped photos, or a new delay before full-resolution inspection. Check whether lower private RAM shifts costs into graphics memory, CPU work, or slower navigation.
+
 ## First milestone
 
 Run these scenarios with a release build. Use synthetic fixtures or files we have permission to redistribute. Keep personal photo libraries out of source control.
@@ -78,7 +226,7 @@ The original goals are ambitious. Start with a fixed local 12 MP JPEG in Fit mod
 - Use at least 30 warm launches and 100 cached transitions for an initial comparison. Report sample count, median, p95, and worst case. List individual cold runs when samples are sparse. Investigate long pauses even if the median passes.
 - Compare to the classic Windows viewer and Microsoft Photos where installed under equivalent conditions. Keep metrics local and opt-in. Avoid file paths and user image data in shared results.
 
-## Automation once code exists
+## Automation
 
 Run formatting, Clippy, workspace tests, and a release build on Windows for each change. Run portable core tests separately. Inspect the Cargo dependency graph for forbidden edges and keep the core free of native dependencies. Use controlled hardware for performance comparisons. Shared CI timings can flag trends but cannot certify 180 Hz performance.
 

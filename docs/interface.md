@@ -77,11 +77,26 @@ Show a keyboard focus outline and distinguish errors with text and icons. Respec
 
 Focused controls take precedence over viewer shortcuts. Menus, pointer actions, and keys share command availability. Custom controls expose names, roles, state, and actions to Windows accessibility tools. Every action has a keyboard route.
 
+### Continuous browsing
+
+**Implemented in 0.1.3.** Use Left / Right or Page Up / Page Down for a single step. When Windows starts repeating a held key, UltraPXL advances in order on its own timer. Right-click or open the title-bar menu and choose **Speed when holding arrow keys**. Fast (65 ms) is the default. Medium (100 ms) and Slow (150 ms) give each image more time. The setting persists on normal close and has no effect on individual taps, clicks or slideshow timing.
+
+The time is a minimum after the first successful draw of each image or error. Decode, drawing and timer delays can extend it. The viewer never skips a photo to catch up. Releasing the key, minimizing, opening a menu or losing focus cancels the repeat timer. A step already requested can finish. Discrete presses remain queued in order until each gets its own draw.
+
+In 0.1.4 a keyboard step with a photo on screen arms a 75 ms progress timer. The next photo or error can appear immediately. On slower loads, UltraPXL indicates the pending file while retaining the previous picture. Redraws for other reasons, such as window resizing, can show progress earlier. Until the selection matches the displayed photo, image operations such as Copy and Delete remain disabled.
+
+### Zooming back to Fit
+
+**Implemented in 0.1.2.** Zoom-out stops at Fit for the wheel, keyboard, and toolbar. When a step reaches or passes Fit, the image recenters and follows subsequent resizes. The minus button becomes disabled. Further zoom-out input leaves the image stationary. A small image that fits at native size stops at 100%. Ctrl+0 returns to Fit. Ctrl+1 explicitly selects actual pixels, which stays at 100% when the window shrinks.
+
+For example, a 4000 × 2000 photo fits an 800 × 600 canvas at 20%. Scrolling out from 100% stops at 20%. Rotating the photo while in Fit recalculates the scale to 15%. [Viewport tests](../crates/ultrapxl-core/tests/viewport.rs) cover portraits, small icons, and panoramas.
+
 ## State transitions
 
 - **Empty.** Offer Open and drag-and-drop. Hide unavailable metadata and disable commands that require an image.
 - **Opening.** Start immediately. Show progress only if a delay becomes perceptible. Keep it unobtrusive and indeterminate unless actual progress is known. During navigation, label any retained image correctly and indicate the pending target separately.
-- **Ready.** A new photo starts in Fit. At the cursor, zoom preserves the same source point unless clamped at an edge. A preview upgrade preserves the transform. Keep an indicator while the current zoom still needs more detail.
+- **Ready.** A new photo starts in Fit with the whole oriented image visible and full detail available. Ctrl+1 switches directly to actual pixels. Wheel zoom keeps the same source point under the cursor unless clamped at an edge. Panning across the photo should reveal detail immediately, without a blurry intermediate image or a loading flash.
+- **Reduced previews, future experiment only.** If a user opts into a reduced view, label it while detail is pending. Keep the original dimensions in the status area. Preserve the zoom anchor and orientation on upgrade. Never report actual pixels while showing an enlarged preview.
 - **Error.** Show the attempted filename, reason, and available recovery actions inline. Do not show a modal dialog for every damaged image during navigation.
 - **Fullscreen.** Remove window chrome and use the entire display. Overlay controls appear on input and hide after inactivity. Keep them visible during keyboard focus, active dragging, or an open menu. Restore the preceding placement and view mode on exit.
 - **Video, later.** Keep folder position and navigation. Replace photo-specific controls with a seek bar, elapsed time, duration, play/pause, volume, and fullscreen. Keep file navigation distinct from seeking.

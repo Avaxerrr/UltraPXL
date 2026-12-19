@@ -122,7 +122,7 @@ impl Layout {
             x += width;
         };
         let ready = m.has_image && !m.loading && m.error.is_none();
-        add(ZoomOut, false, ready);
+        add(ZoomOut, false, ready && m.can_zoom_out);
         add(Zoom, false, ready);
         add(ZoomIn, false, ready);
         add(Previous, true, m.can_prev);

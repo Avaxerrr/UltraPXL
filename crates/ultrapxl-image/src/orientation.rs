@@ -100,6 +100,64 @@ pub(crate) fn tiff(input: &mut impl Read) -> Option<u16> {
     None
 }
 
+// Transpose a horizontal band into the corresponding columns of the output.
+// Reading in top-to-bottom order lets streaming codecs advance only once.
+const BAND_ROWS: usize = 16;
+
+fn transpose_band(dest: &mut Image, tag: u16, y: usize, bytes: &[u8]) {
+    let src_width = dest.height as usize;
+    let stride = dest.width as usize;
+    let pixels = bytes.as_chunks::<4>().0;
+    let rows = pixels.len() / src_width;
+    let flip_x = matches!(tag, 6 | 7);
+    let flip_y = matches!(tag, 7 | 8);
+    let dx = if flip_x { stride - y - rows } else { y };
+    let out = dest.pixels.as_chunks_mut::<4>().0;
+    for (dy, row) in out.chunks_exact_mut(stride).enumerate() {
+        let x = if flip_y { src_width - 1 - dy } else { dy };
+        let out_row = &mut row[dx..dx + rows];
+        // A fixed-size span lets the compiler unroll the strided reads.
+        // Traverse the destination in either direction while always reading
+        // rows from the source in ascending order.
+        if rows == BAND_ROWS {
+            let tile: &mut [[u8; 4]; BAND_ROWS] = out_row.try_into().unwrap();
+            if flip_x {
+                for (i, p) in tile.iter_mut().rev().enumerate() {
+                    *p = pixels[i * src_width + x];
+                }
+            } else {
+                for (i, p) in tile.iter_mut().enumerate() {
+                    *p = pixels[i * src_width + x];
+                }
+            }
+        } else {
+            for (i, p) in out_row.iter_mut().enumerate() {
+                let sy = if flip_x { rows - 1 - i } else { i };
+                *p = pixels[sy * src_width + x];
+            }
+        }
+    }
+}
+
+/// The destination has its final dimensions. Scratch space is at most 1 MiB
+/// even at the maximum supported width of 16,384 source pixels.
+pub(super) fn read_transposed(
+    dest: &mut Image,
+    tag: u16,
+    mut read_rows: impl FnMut(usize, usize, &mut [u8]) -> Result<(), String>,
+) -> Result<(), String> {
+    let height = dest.width as usize;
+    let pitch = dest.height as usize * 4;
+    let mut band = Image::blank(dest.height, height.min(BAND_ROWS) as u32)?;
+    for y in (0..height).step_by(BAND_ROWS) {
+        let rows = (height - y).min(BAND_ROWS);
+        let pixels = &mut band.pixels[..rows * pitch];
+        read_rows(y, rows, pixels)?;
+        transpose_band(dest, tag, y, pixels);
+    }
+    Ok(())
+}
+
 pub(crate) fn apply(mut image: Image, tag: u16) -> Result<Image, String> {
     let width = image.width as usize;
     // Move entire pixels. Reversing a byte slice directly swaps the channels.
@@ -108,32 +166,21 @@ pub(crate) fn apply(mut image: Image, tag: u16) -> Result<Image, String> {
         2 => pixels.chunks_exact_mut(width).for_each(|row| row.reverse()),
         3 => pixels.reverse(),
         4 => {
-            pixels.reverse();
-            pixels.chunks_exact_mut(width).for_each(|row| row.reverse());
+            // Exchange opposite rows once, leaving an odd center row intact.
+            let half = pixels.len() / width / 2;
+            let (top, bottom) = pixels.split_at_mut(half * width);
+            for (a, b) in top
+                .chunks_exact_mut(width)
+                .zip(bottom.rchunks_exact_mut(width))
+            {
+                a.swap_with_slice(b);
+            }
         }
         5..=8 => {
-            let height = image.height as usize;
+            // WebP supplies a complete frame instead of a scanline reader.
             let mut rotated = Image::blank(image.height, image.width)?;
-            let (dest, _) = rotated.pixels.as_chunks_mut::<4>();
-            // Tiling keeps both the source and destination hot during transpose.
-            for y0 in (0..height).step_by(32) {
-                for x0 in (0..width).step_by(32) {
-                    for y in y0..height.min(y0 + 32) {
-                        let dx = if matches!(tag, 6 | 7) {
-                            height - 1 - y
-                        } else {
-                            y
-                        };
-                        for x in x0..width.min(x0 + 32) {
-                            let dy = if matches!(tag, 7 | 8) {
-                                width - 1 - x
-                            } else {
-                                x
-                            };
-                            dest[dy * height + dx] = pixels[y * width + x];
-                        }
-                    }
-                }
+            for (index, band) in image.pixels.chunks(width * BAND_ROWS * 4).enumerate() {
+                transpose_band(&mut rotated, tag, index * BAND_ROWS, band);
             }
             return Ok(rotated);
         }
@@ -148,4 +195,79 @@ fn png_big_endian_exif_and_truncation() {
     let bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x1aeXIfMM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x08\0\0\0\0\0\0";
     assert_eq!(read(&mut Cursor::new(bytes)), Some(8));
     assert_eq!(read(&mut Cursor::new(&bytes[..bytes.len() - 8])), None);
+}
+
+#[test]
+fn band_reader_stops_immediately_on_an_incomplete_source() {
+    let mut image = Image::blank(97, 11).unwrap();
+    let mut calls = 0;
+    let result = read_transposed(&mut image, 6, |offset, rows, buf| {
+        assert_eq!(offset, calls * BAND_ROWS);
+        assert!(rows <= BAND_ROWS);
+        assert_eq!(buf.len(), 11 * 4 * rows);
+        calls += 1;
+        if calls == 2 {
+            return Err("incomplete".to_owned());
+        }
+        Ok(())
+    });
+    assert_eq!(result.unwrap_err(), "incomplete");
+    assert_eq!(calls, 2);
+}
+
+#[test]
+fn every_orientation_preserves_all_channels_across_band_edges() {
+    for width in [1, 7, 17] {
+        for height in [
+            1,
+            BAND_ROWS - 1,
+            BAND_ROWS,
+            BAND_ROWS + 1,
+            BAND_ROWS * 3 + 3,
+        ] {
+            let mut source = Image::blank(width as u32, height as u32).unwrap();
+            for (i, pixel) in source.pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                *pixel = [i as u8, (i >> 8) as u8, 79, 241];
+            }
+            for tag in 1..=8 {
+                let input = Image {
+                    width: source.width,
+                    height: source.height,
+                    pixels: source.pixels.clone(),
+                };
+                let converted = apply(input, tag).unwrap();
+                let expected = if tag >= 5 {
+                    (height, width)
+                } else {
+                    (width, height)
+                };
+                assert_eq!(
+                    (converted.width as usize, converted.height as usize),
+                    expected
+                );
+                for y in 0..height {
+                    for x in 0..width {
+                        let (dx, dy) = match tag {
+                            1 => (x, y),
+                            2 => (width - 1 - x, y),
+                            3 => (width - 1 - x, height - 1 - y),
+                            4 => (x, height - 1 - y),
+                            5 => (y, x),
+                            6 => (height - 1 - y, x),
+                            7 => (height - 1 - y, width - 1 - x),
+                            8 => (y, width - 1 - x),
+                            _ => unreachable!(),
+                        };
+                        let src = (y * width + x) * 4;
+                        let dst = (dy * expected.0 + dx) * 4;
+                        assert_eq!(
+                            &converted.pixels[dst..dst + 4],
+                            &source.pixels[src..src + 4],
+                            "orientation {tag}, {width}x{height} at {x},{y}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
