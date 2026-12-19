@@ -20,7 +20,7 @@ The defining test is a folder of large photos. Double-click one near the middle.
 - **Respect the source.** Viewing and rotating leave the file and metadata intact. Apply orientation and display scaling without automatic sharpening, denoising, saturation, contrast, or other creative adjustments. Copy uses the full oriented image, even when the window shows a smaller view.
 - **Spend memory where it helps.** A 50 MP photo needs about 191 MiB for one 4-byte-per-pixel buffer. Look for duplicate buffers, redundant work, and unused preloads. Preserve responsive controls and ordered navigation. Evaluate both peak and settled memory alongside the time to see and inspect the image.
 
-Reduced-resolution browsing is a possible future opt-in experiment. It would need a clear indication of incomplete detail, original-resolution inspection and copying, and checks for changes in sharpness or zoom latency. There is no such mode in 0.1.4.
+Reduced-resolution browsing is a possible future opt-in experiment. It would need a clear indication of incomplete detail, original-resolution inspection and copying, and checks for changes in sharpness or zoom latency. There is no such mode in 0.1.5.
 
 Color fidelity is a separate goal. The current 8-bit display path does not provide end-to-end ICC color management. Future work should test embedded profiles, monitor profiles, wide-gamut images and higher bit depths against known references before claiming color accuracy.
 
@@ -66,6 +66,8 @@ Validate content during decoding. A recognized extension alone does not guarante
 **Further candidates.** Seeking, single-frame stepping, playback speed, looping, subtitles, snapshots, hardware decoding, and HDR are separate playback milestones. For photos, consider an on-demand thumbnail strip, EXIF panel, comparison, color management, pixel sampling, and always-on-top. Editing, catalog management, and a plugin system are outside the first release.
 
 ## Delivery order
+
+**0.1.5.** Use synchronized DXGI presentation with a Direct2D window fallback. Limit large texture reuse and accelerate sorting and the initial neighbor lookup. Keep the same image decoding, Fit, actual pixels, navigation pacing and prediction budget.
 
 **0.1.4.** Limit two-photo lookahead to rapid browsing, trim extra frames during inspection, avoid flashing a loading label on fast keyboard steps and speed up EXIF rotations. [Benchmark reports](verification.md#benchmark-mode) now distinguish cache hits, decode costs, texture uploads and presentation waits.
 

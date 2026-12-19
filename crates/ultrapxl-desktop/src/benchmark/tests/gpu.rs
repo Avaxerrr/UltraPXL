@@ -1,0 +1,119 @@
+//! Read the completed flip buffer while it still belongs to the renderer.
+use super::*;
+
+fn capture(surface: &Surface, renderer: &mut Renderer, v: &Viewer) -> Result<PaintProfile> {
+    let mut p = PaintProfile::start(Instant::now(), false);
+    p.capture = Some(Vec::new());
+    renderer.paint_profiled(
+        windows::Win32::Foundation::HWND(surface.hwnd),
+        v.scale * 96.,
+        &v.model(),
+        &v.view,
+        v.photo.as_ref().map(|(id, photo)| (*id, photo)),
+        Some(&mut p),
+    )?;
+    Ok(p)
+}
+
+#[test]
+fn flip_actual_pixels_survive_rotation_resize_and_dpi_changes() -> Result<()> {
+    let surface = Surface::new(false)?;
+    let mut renderer = Renderer::new()?;
+    let mut v = Viewer::new(surface.hwnd, true);
+    v.fullscreen = true;
+    v.chrome = false;
+    v.open(fixtures().join("grid.bmp"));
+    wait_for_frame(&mut v)?;
+    v.view.actual();
+    for (i, dpi) in [96, 120, 144, 192].into_iter().enumerate() {
+        for turn in 0..4 {
+            let (w, h) = (240 + 12 * i + 2 * turn, 180 + 12 * i + 4 * turn);
+            v.resize(w as i32, h as i32, dpi, false);
+            let p = capture(&surface, &mut renderer, &v)?;
+            let (_, photo) = v.photo.as_ref().unwrap();
+            if p.backend != "flip" {
+                assert_eq!((i, turn), (0, 0));
+                eprintln!("No hardware flip chain available. Skipping GPU readback.");
+                return Ok(());
+            }
+            assert_eq!(p.upload, if i + turn == 0 { "create" } else { "none" });
+            let pixels = p.capture.unwrap();
+            assert_eq!(pixels.len(), w * h * 4);
+            for (n, src) in photo.image.pixels.as_chunks::<4>().0.iter().enumerate() {
+                let (x, y) = (n % 3, n / 3);
+                let (x, y) = match turn {
+                    0 => (x, y),
+                    1 => (1 - y, x),
+                    2 => (2 - x, 1 - y),
+                    _ => (y, 2 - x),
+                };
+                let offset = ((h / 2 - 1 + y) * w + w / 2 - 1 + x) * 4;
+                assert_eq!(
+                    &pixels[offset..offset + 3],
+                    &src[..3],
+                    "DPI {dpi} turn {turn} pixel {n}"
+                );
+            }
+            v.view.rotate(true);
+        }
+    }
+    // An identical-size replacement must update the texture, including
+    // premultiplied alpha. The PNG starts with BGRA (25, 50, 127, 128).
+    v.open(fixtures().join("grid.png"));
+    wait_for_frame(&mut v)?;
+    v.resize(240, 180, 96, false);
+    let p = capture(&surface, &mut renderer, &v)?;
+    assert_eq!(p.upload, "reuse");
+    let bytes = p.capture.unwrap();
+    let start = (89 * 240 + 119) * 4;
+    // Dark background BGRA (25, 23, 22, 255). Allow one unit of blend rounding.
+    for (value, expected) in bytes[start..start + 3].iter().zip([37, 61, 138]) {
+        assert!(value.abs_diff(expected) <= 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn large_textures_replace_cleanly_and_pan_to_the_last_pixel() -> Result<()> {
+    let surface = Surface::new(false)?;
+    let mut renderer = Renderer::new()?;
+    let mut v = Viewer::new(surface.hwnd, true);
+    v.fullscreen = true;
+    v.chrome = false;
+    v.resize(256, 256, 96, false);
+    for color in [[20, 40, 90, 255], [90, 128, 10, 255]] {
+        v.open(fixtures().join("grid.bmp"));
+        wait_for_frame(&mut v)?;
+        // Synthesize two 16 MiB images in memory, leaving the fixture untouched.
+        let image = &mut std::sync::Arc::get_mut(&mut v.photo.as_mut().unwrap().1)
+            .unwrap()
+            .image;
+        image.width = 2048;
+        image.height = 2048;
+        image.pixels = color.repeat(2048 * 2048);
+        let corner = [0, color[0], 200, 255];
+        image
+            .pixels
+            .last_chunk_mut::<4>()
+            .unwrap()
+            .copy_from_slice(&corner);
+        v.view.set_image(2048, 2048);
+        let fit = capture(&surface, &mut renderer, &v)?;
+        if fit.backend != "flip" {
+            eprintln!("No hardware flip chain available. Skipping large texture readback.");
+            return Ok(());
+        }
+        assert_eq!(fit.upload, "create");
+        let center = (128 * 256 + 128) * 4;
+        assert_eq!(&fit.capture.unwrap()[center..center + 3], &color[..3]);
+        v.view.actual();
+        v.view.pan(-4096., -4096.);
+        let p = capture(&surface, &mut renderer, &v)?;
+        assert_eq!(p.upload, "none");
+        assert_eq!(
+            &p.capture.unwrap().last_chunk::<4>().unwrap()[..3],
+            &corner[..3]
+        );
+    }
+    Ok(())
+}

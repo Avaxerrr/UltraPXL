@@ -109,7 +109,7 @@ impl Text {
 }
 
 pub(super) struct Paint<'a> {
-    pub target: &'a ID2D1HwndRenderTarget,
+    pub target: &'a ID2D1RenderTarget,
     pub text: &'a Text,
     pub brush: &'a ID2D1SolidColorBrush,
 }

@@ -26,14 +26,14 @@ The [benchmark command](../README.md#measuring-performance) uses the normal gall
 
 | Measurement | Interpretation |
 | --- | --- |
-| `wait_us` | Open or Next through the worker result. Includes scheduling and any outstanding folder discovery. In 0.1.4 the first wait also includes overlapping render-target setup. The initial folder search to find the first image is outside this timer. |
+| `wait_us` | Open or Next through the worker result. Includes scheduling and any outstanding folder discovery. Since 0.1.4 the first wait also includes overlapping render-target setup. The initial folder search to find the first image is outside this timer. |
 | `fit_draw_us` | CPU time to submit the Fit draw including the upload. Through 0.1.3 the first draw included target creation. Add this to `wait_us` for time to Fit submission. |
 | `actual_draw_us` | CPU time to submit a 100% draw using the resident bitmap. This excludes physical scanout and compositor latency. |
 | `private_ws_bytes` | Resident private pages at the sample, where available. |
 | `private_commit_bytes` | Private committed memory. Some pages may be nonresident. |
 | `peak_total_ws_bytes` | Process high-water mark including shared pages since launch. This is a different metric from private working set. Dedicated GPU usage requires separate tracing. |
 
-### Reading the 0.1.4 profile
+### Reading the benchmark profile
 
 The default benchmark keeps the original CSV columns first. All time columns ending in `_us` are microseconds. Only explicit benchmark runs write a report.
 
@@ -47,8 +47,9 @@ The default benchmark keeps the original CSV columns first. All time columns end
 | `fit_target_us`, `fit_upload`, `fit_upload_us` | Per-draw target check, upload path (create, reuse or none) and texture update time. |
 | `fit_record_us`, `fit_end_draw_us` | Draw command recording including UI, and time inside Direct2D EndDraw. The latter can include presentation waits. Both are part of `fit_draw_us`. |
 | `presentation` | Default synchronized presentation or an immediate diagnostic run. |
+| `backend`, `fit_present_us` | Added in 0.1.5. For `flip`, the separate DXGI Present duration is included in `fit_draw_us`. For `hwnd`, presentation occurs inside EndDraw and the separate column is zero. |
 
-Append `--fit-only` to skip the extra draw at actual pixels. Its timing column will be empty. The default benchmark changes the viewport directly for this draw, without issuing a user inspection command that would trim the cache. Append `--immediate` only for a diagnostic comparison. This uses the [Direct2D immediate presentation option](https://learn.microsoft.com/en-us/windows/win32/api/d2d1/ne-d2d1-d2d1_present_options) in the hidden benchmark. Removing a refresh wait can dramatically lower the CPU time in EndDraw. That cannot establish a visible improvement or rule out tearing. The normal viewer always uses default presentation.
+Append `--fit-only` to skip the extra draw at actual pixels. Its timing column will be empty. The default benchmark changes the viewport directly for this draw, without issuing a user inspection command that would trim the cache. Append `--immediate` only for a diagnostic comparison. This uses the [Direct2D immediate presentation option](https://learn.microsoft.com/en-us/windows/win32/api/d2d1/ne-d2d1-d2d1_present_options) in the hidden benchmark. Removing a refresh wait can dramatically lower the CPU time in EndDraw. That cannot establish a visible improvement or rule out tearing. The normal viewer always uses synchronized presentation. The immediate diagnostic forces the window target, so comparing it with a flip run changes two variables.
 
 **Single image.** Draw at Fit and 100%, return to Fit, then sample after 0.5, 5, 10 and 30 seconds. Later rows repeat the first frame timings. The app may preload a neighbor, as in normal use.
 
@@ -58,13 +59,38 @@ Append `--fit-only` to skip the extra draw at actual pixels. Its timing column w
 
 For native input stress testing, run `./tools/Test-UltraPXL.ps1 -Executable ./UltraPXL.exe -Rounds 2` in PowerShell on Windows. The script uses isolated preferences and ten numbered PNG copies. It checks selection order, release, focus loss and preference round trips at all speeds, and reports process handles and private commit. It forces hidden-window paints, so it cannot measure refresh cadence. Separate Rust tests verify every pixel and index through a 500-step mixed-format route including intentional missing files, and through rapid reopens and reversals.
 
-For comparisons, use [Compare-UltraPXL.ps1](../tools/Compare-UltraPXL.ps1) with two builds that support the same benchmark command. Each trial runs both builds and alternates the order between trials. It checks the sequence of positions and dimensions and saves individual reports and `Summary.csv` under a fresh results directory. Use the same local files throughout. Both builds must support optional `-DwellMs` and `-Roundtrip` arguments if used. The summary gives the median, nearest-rank p95, worst Fit submission, worker wait and private memory. The default loop does not enforce the held-key interval.
+For comparisons, use [Compare-UltraPXL.ps1](../tools/Compare-UltraPXL.ps1) with two builds that support the same benchmark command. Each trial runs both builds and alternates the order between trials. It checks the sequence of positions and dimensions and saves individual reports and `Summary.csv` under a fresh results directory. Use the same local files throughout. Both builds must support optional `-DwellMs` and `-Roundtrip` arguments if used. Pass `-FitOnly` to compare two builds that support `--fit-only`. The summary gives the median, nearest-rank p95, worst Fit submission, worker wait and private memory. The default loop does not enforce the held-key interval.
 
 ```powershell
 .\tools\Compare-UltraPXL.ps1 -InputPath 'C:\Pictures\Test Photos' -Baseline '.\UltraPXL-0.1.1-Benchmark.exe' -Candidate '.\UltraPXL.exe' -Trials 3 -OutputDirectory '.\target'
 ```
 
 To reproduce the historical 0.1.1 comparison build, extract commit `62c85fd` into another directory. Copy the 0.1.2 desktop `src/benchmark.rs` and `src/main.rs` into that copy and add `Win32_System_ProcessStatus` and `Win32_System_Threading` to its `windows-sys` features. Run `cargo build --release --locked` in the copy. The original 0.1.1 executable has no benchmark command.
+
+### Desktop results for 0.1.5
+
+Compared the 0.1.4 release at `d4cd60e` with 0.1.5 on the same Ryzen 7 7700 and RTX 4070. The harness alternated build order, checked position and dimensions, and used synchronized presentation throughout. Every candidate frame reported `flip`. Each row pools navigation samples across trials, excluding the first open. Times cover request through Fit submission, including any wait for a frame and the DXGI Present call. The p95 uses nearest rank. The hidden window cannot measure when the monitor displays the result. Desktop activity, filesystem caching and GPU clocks were uncontrolled.
+
+| Route | Steps per build | 0.1.4 median / p95, ms | 0.1.5 median / p95, ms | Median private MiB, 0.1.4 → 0.1.5 |
+| --- | ---: | ---: | ---: | ---: |
+| 223 mixed JPEGs, two passes, 100 ms | 444 | 30.53 / 54.38 | 4.14 / 30.56 | 379.79 → 314.93 |
+| 60 same-size 4K JPEGs, two passes, 100 ms | 118 | 25.24 / 46.61 | 3.42 / 7.71 | 158.70 → 163.77 |
+| Eight BMP, PNG, TIFF, JPEG and GIF files, three roundtrips, 65 ms | 42 | 27.16 / 47.95 | 3.23 / 9.24 | 133.85 → 130.27 |
+| JPEGs 065–071, two roundtrips, 65 ms | 24 | 33.14 / 159.27 | 2.53 / 133.81 | 271.95 → 246.76 |
+| JPEGs 065–071, three Fit-only roundtrips, 100 ms | 36 | 39.91 / 128.89 | 3.53 / 96.20 | 266.73 → 240.52 |
+| Five large JPEGs and their preceding photos, three roundtrips, 100 ms | 54 | 87.89 / 207.47 | 62.49 / 181.68 | 229.87 → 358.29 |
+
+**Zero-dwell stress.** Five mixed-format roundtrips added 70 steps per build. Median submission was similar (5.62 → 5.53 ms) and p95 increased from 88.80 to 103.50 ms, with p95 worker wait rising from 83.34 to 94.51 ms. Three zero-dwell roundtrips over 065–071 added 36 steps, with median 10.65 → 5.48 ms and p95 200.38 → 197.39 ms. These requests run immediately after drawing and can outrun prediction. The complete comparison covered 824 transitions per build. Every pair matched in order and dimensions.
+
+**Opening 069 from 068.** Both mixed-folder passes found the full 12316 × 4218 image ready. The step took 72.43 and 57.67 ms in 0.1.4 and 25.62 and 27.68 ms in 0.1.5. At a 65 ms dwell on the shorter route, both builds caught the decoder mid-flight. The candidate took 74–79 ms forward and 134–135 ms on return. The viewer still waits for the full frame.
+
+**Cost of the largest images.** Mixed-folder peak total working set fell from 770.87 to 697.16 MiB. The worst Fit submission rose from 233.76 to 250.37 ms. The latter included 140 ms waiting for a 13206 × 6853 photo and 109 ms uploading it. The separate 100% draw on the mixed set improved at the median (29.76 → 7.73 ms) but its p95 rose from 42.84 to 45.07 ms. Back-to-back draws can move a driver wait to the following draw. The large-file route repeats positions 82–83, 96–97, 110–111, 179–180 and 210–211 from the mixed set. Across twelve 90.5 MP requests per build, median time improved from 185.41 to 170.21 ms and worst time rose from 211.85 to 226.31 ms. These files exceed the prediction budget and require a fresh decode.
+
+**Memory between frames.** Samples immediately after drawing can catch an outgoing allocation being retired. The large-file route above peaked at 550.24 → 548.59 MiB total despite its higher median private reading. A follow-up at 150 ms dwell polled private working set externally with a 5 ms sleep, starting at the first CSV frame. In two runs per build the time-sampled means were 308.2 and 299.6 MiB for 0.1.4 and 309.4 and 306.8 MiB for 0.1.5. For example, one small frame sampled at 355 MiB had fallen to 124 MiB by the sixth poll. With 068 held open, the two builds used 219.35 → 222.96 MiB private at half a second and 20.96 → 24.62 MiB after 30 seconds. Both had zero speculative bytes by five seconds. These measurements exclude dedicated GPU memory.
+
+**Other experiments.** Updating large textures in place could keep an extra upload allocation resident. Creating fresh large textures reduced the end-of-route private reading from about 137 to 74 MiB in a mixed-format trial. Uploading in 4 MiB strips increased peak memory on the seven-photo route. Explicit immutable D3D11 textures gave no consistent benefit. Neither alternative shipped. An isolated optimized sort comparison on 100,000 generated paths in one directory took 116.1 → 38.9 ms shuffled and 7.4 → 6.4 ms ordered (upper middle of 12 alternating trials, excluding path creation and file I/O). The benchmark verified identical order.
+
+**Correctness.** The [GPU tests](../crates/ultrapxl-desktop/src/benchmark/tests/gpu.rs) read back pixels before Present. They cover four rotations, four DPI settings, repeated resizes, a transparent replacement, Fit, two 16 MiB textures and panning at 100% to the final pixel. Hardware-specific readback skips when a flip chain cannot be created. Both tests ran on this desktop. Separate tests cover the window fallback after reset. The hidden native hold test passed three rounds per speed, 144 steps with release and focus-loss cancellation, with 505 handles at every round boundary. Visible 180 Hz presentation, other drivers, real hardware removal and laptop behavior remain unverified.
 
 ### Desktop results for 0.1.4
 

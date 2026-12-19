@@ -1,4 +1,5 @@
 //! Direct2D resources never leave the window thread.
+mod flip;
 use crate::{runtime::Photo, ui};
 use std::{sync::Arc, time::Instant};
 use ultrapxl_core::Viewport;
@@ -24,6 +25,10 @@ pub struct PaintProfile {
     pub upload_us: u128,
     pub record_us: u128,
     pub end_draw_us: u128,
+    pub backend: &'static str,
+    pub present_us: u128,
+    #[cfg(test)]
+    pub capture: Option<Vec<u8>>,
 }
 
 impl PaintProfile {
@@ -36,6 +41,10 @@ impl PaintProfile {
             upload_us: 0,
             record_us: 0,
             end_draw_us: 0,
+            backend: "hwnd",
+            present_us: 0,
+            #[cfg(test)]
+            capture: None,
         }
     }
 
@@ -48,32 +57,51 @@ impl PaintProfile {
 }
 
 pub struct Renderer {
-    factory: ID2D1Factory,
     target: Option<Target>,
     bitmap: Option<(u64, ID2D1Bitmap)>,
     ui: ui::Ui,
+    legacy: bool,
 }
 
 // Keep target-dependent resources together so a device reset drops all
 // references. Reusing a brush avoids a graphics allocation on every pan.
 struct Target {
-    rt: ID2D1HwndRenderTarget,
+    rt: ID2D1RenderTarget,
+    backend: Backend,
     brush: ID2D1SolidColorBrush,
-    context: Option<ID2D1DeviceContext>,
+}
+
+enum Backend {
+    Window(Option<ID2D1DeviceContext>),
+    Flip(flip::Chain),
+}
+
+impl Backend {
+    fn context(&self) -> Option<&ID2D1DeviceContext> {
+        match self {
+            Self::Window(ctx) => ctx.as_ref(),
+            Self::Flip(chain) => Some(&chain.context),
+        }
+    }
+    fn reuse(&self, bytes: usize) -> bool {
+        // Large CopyFromMemory transfers on the flip path can leave
+        // a full staging allocation resident even after changing sizes.
+        matches!(self, Self::Window(_)) || bytes < 16 * 1024 * 1024
+    }
 }
 
 impl Renderer {
     pub fn new() -> Result<Self> {
-        // SAFETY: all factory objects are created and used on this thread.
-        let factory = unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
         Ok(Self {
-            factory,
             target: None,
             bitmap: None,
             ui: ui::Ui::new()?,
+            legacy: false,
         })
     }
     pub fn reset(&mut self) {
+        // A failed device must not trap the retry on the same backend.
+        self.legacy = true;
         self.bitmap = None;
         self.target = None;
     }
@@ -109,13 +137,21 @@ impl Renderer {
         // SAFETY: hwnd is live and belongs to this thread. The device
         // context and brush stay with the render target that created them.
         unsafe {
+            if self.target.is_none() && !immediate && !self.legacy {
+                match flip::Chain::create(hwnd, size, dpi, ui::background(m.dark)) {
+                    Ok(target) => self.target = Some(target),
+                    Err(_) => self.legacy = true,
+                }
+            }
             if self.target.is_none() {
                 let props = D2D1_RENDER_TARGET_PROPERTIES {
                     dpiX: dpi,
                     dpiY: dpi,
                     ..Default::default()
                 };
-                let rt = self.factory.CreateHwndRenderTarget(
+                let factory: ID2D1Factory =
+                    D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+                let rt = factory.CreateHwndRenderTarget(
                     &props,
                     &D2D1_HWND_RENDER_TARGET_PROPERTIES {
                         hwnd,
@@ -129,16 +165,20 @@ impl Renderer {
                     },
                 )?;
                 self.target = Some(Target {
-                    context: rt.cast().ok(),
+                    backend: Backend::Window(rt.cast().ok()),
                     brush: rt.CreateSolidColorBrush(&ui::background(m.dark), None)?,
-                    rt,
+                    rt: rt.into(),
                 });
             }
             let target = self.target.as_ref().unwrap();
             let rt = &target.rt;
             rt.SetDpi(dpi, dpi);
             if rt.GetPixelSize() != size {
-                rt.Resize(&size)?;
+                if let Backend::Flip(chain) = &target.backend {
+                    chain.resize(size, dpi)?;
+                } else {
+                    rt.cast::<ID2D1HwndRenderTarget>()?.Resize(&size)?;
+                }
             }
         }
         Ok(())
@@ -176,6 +216,7 @@ impl Renderer {
                     // a compatible bitmap before binding it to a new photo.
                     if let Some((old_id, b)) = &mut self.bitmap
                         && b.GetPixelSize() == pixels
+                        && target.backend.reuse(img.pixels.len())
                     {
                         b.CopyFromMemory(None, img.pixels.as_ptr().cast(), pitch)?;
                         *old_id = id;
@@ -252,7 +293,7 @@ impl Renderer {
                 // When supported, sample multiple texels when reducing big photos.
                 // Keep exact-pixel inspection and the basic D2D fallback available.
                 if view.scale() < 0.75
-                    && let Some(context) = &target.context
+                    && let Some(context) = target.backend.context()
                 {
                     context.DrawBitmap(
                         b,
@@ -287,10 +328,22 @@ impl Renderer {
                 p.record_us = p.lap();
             }
             rt.EndDraw(None, None)?;
-            if let Some(p) = profile {
+            if let Some(p) = &mut profile {
                 p.end_draw_us = p.lap();
             }
-            drawn
+            drawn?;
+            if let Backend::Flip(chain) = &target.backend {
+                #[cfg(test)]
+                if let Some(bytes) = profile.as_mut().and_then(|p| p.capture.as_mut()) {
+                    flip::read_back(&chain.context, bytes)?;
+                }
+                chain.present()?;
+                if let Some(p) = profile {
+                    p.backend = "flip";
+                    p.present_us = p.lap();
+                }
+            }
+            Ok(())
         }
     }
 }

@@ -1,6 +1,6 @@
 //! Opt-in local benchmark. Exercise the real viewer, workers, and Direct2D
 //! renderer on a fixed hidden window, independently of saved preferences.
-//! EndDraw measures CPU submission, not physical screen presentation.
+//! Timing ends at CPU submission. Physical presentation is separate.
 use crate::{
     render::{PaintProfile, Renderer},
     viewer::Viewer,
@@ -182,7 +182,7 @@ fn sample(out: &mut impl Write, phase: &str, v: &Viewer, frame: &Frame) -> Resul
     if let Some(setup) = frame.startup_target_us {
         write!(out, "{setup}")?;
     }
-    writeln!(out)?;
+    writeln!(out, ",{},{}", p.backend, p.present_us)?;
     out.flush()?;
     Ok(())
 }
@@ -233,7 +233,7 @@ fn measure(input: PathBuf, output: PathBuf, options: Options, entered: Instant) 
         concat!(
             "version,phase,position,width,height,wait_us,fit_draw_us,actual_draw_us,private_ws_bytes,private_commit_bytes,peak_total_ws_bytes,",
             "fit_target_us,fit_upload,fit_upload_us,fit_record_us,fit_end_draw_us,first_fit_us,presentation,",
-            "source,lookup_us,revision_us,decode_us,reserved_bytes,cached_bytes,startup_target_us"
+            "source,lookup_us,revision_us,decode_us,reserved_bytes,cached_bytes,startup_target_us,backend,fit_present_us"
         )
     )?;
     let mut start = Instant::now();
@@ -358,6 +358,8 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> std::result::Result<(), 
 mod tests {
     use super::*;
 
+    mod gpu;
+
     fn fixtures() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
@@ -393,10 +395,9 @@ mod tests {
         assert_eq!(renderer.current_bitmap().unwrap().1, second);
         renderer.reset();
         assert!(renderer.current_bitmap().is_none());
-        assert_eq!(
-            surface.paint(&mut viewer, &mut renderer)?.1.upload,
-            "create"
-        );
+        let (_, fallback) = surface.paint(&mut viewer, &mut renderer)?;
+        assert_eq!(fallback.backend, "hwnd");
+        assert_eq!(fallback.upload, "create");
         let (recovered_id, recovered) = renderer.current_bitmap().unwrap();
         assert_eq!(recovered_id, second_id);
         assert_ne!(recovered, second);
@@ -448,11 +449,17 @@ mod tests {
                 let value = |key: &str| cells[header.iter().position(|name| *name == key).unwrap()];
                 let us = |key| value(key).parse::<u128>().unwrap();
                 assert_eq!(value("presentation"), mode);
+                assert!(matches!(value("backend"), "flip" | "hwnd"));
+                if mode == "immediate" {
+                    assert_eq!(value("backend"), "hwnd");
+                    assert_eq!(us("fit_present_us"), 0);
+                }
                 assert_eq!(value("actual_draw_us").is_empty(), !flags.is_empty());
                 let stages = us("fit_target_us")
                     + us("fit_upload_us")
                     + us("fit_record_us")
-                    + us("fit_end_draw_us");
+                    + us("fit_end_draw_us")
+                    + us("fit_present_us");
                 assert!(stages <= us("fit_draw_us"));
                 if index == 0 {
                     assert_eq!(value("source"), "demand");

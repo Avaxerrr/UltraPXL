@@ -2,7 +2,7 @@
 
 **A native photo viewer for Windows, written in Rust.** Open a file from Explorer, move through a folder with the arrow keys, and zoom into detail without losing your place.
 
-**Status — 0.1.4 preview for Windows x64.** A working still-image viewer. The design documents describe the longer-term plan, including features outside this preview. The project is intended for open source. A license has yet to be selected.
+**Status — 0.1.5 preview for Windows x64.** A working still-image viewer. The design documents describe the longer-term plan, including features outside this preview. The project is intended for open source. A license has yet to be selected.
 
 ## Try it
 
@@ -87,4 +87,4 @@ Start-Process -Wait -FilePath .\UltraPXL.exe -ArgumentList '--benchmark "C:\Pict
 Start-Process -Wait -FilePath .\UltraPXL.exe -ArgumentList '--benchmark "C:\Pictures\Test Photos" "run-02.csv" 65 roundtrip'
 ```
 
-The CSV includes per-stage draw times, the source of each frame and the current speculative pixel count. Use `--fit-only` at the end of the command to skip the extra 100% draw. See [how to read the results](docs/verification.md#benchmark-mode) and the [image fidelity requirements](docs/product.md#image-fidelity-and-efficiency).
+The CSV includes the rendering backend, per-stage draw times, the source of each frame and the current speculative pixel count. Use `--fit-only` at the end of the command to skip the extra 100% draw. See [how to read the results](docs/verification.md#benchmark-mode) and the [image fidelity requirements](docs/product.md#image-fidelity-and-efficiency).

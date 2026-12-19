@@ -9,7 +9,7 @@ use draw::{Paint, Style, Text, rect, rgb};
 use layout::{Control, Layout};
 pub use layout::{TITLE_HEIGHT, canvas, hit};
 use windows::Win32::Graphics::Direct2D::{
-    Common::D2D1_COLOR_F, ID2D1HwndRenderTarget, ID2D1SolidColorBrush,
+    Common::D2D1_COLOR_F, ID2D1RenderTarget, ID2D1SolidColorBrush,
 };
 use windows::core::Result;
 
@@ -118,7 +118,7 @@ impl Ui {
 
     pub fn draw(
         &self,
-        rt: &ID2D1HwndRenderTarget,
+        rt: &ID2D1RenderTarget,
         brush: &ID2D1SolidColorBrush,
         m: &Model<'_>,
     ) -> Result<()> {

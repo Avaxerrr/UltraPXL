@@ -190,9 +190,9 @@ impl Workers {
             FolderJob::Scan(session, path, hint) => {
                 let files = list(&path);
                 if let Some(hint) = hint
-                    && let Some(pair) = files.windows(2).find(|pair| pair[0] == path)
+                    && let Some(next) = ultrapxl_core::next_after(&files, &path)
                 {
-                    let _ = hint.set(pair[1].clone());
+                    let _ = hint.set(next.to_owned());
                 }
                 scanned(Event::Listed(session, files));
             }

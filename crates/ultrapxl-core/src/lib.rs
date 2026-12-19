@@ -8,5 +8,5 @@ mod viewport;
 
 pub use cache::CachePolicy;
 pub use navigation::Gallery;
-pub use ordering::sort_paths;
+pub use ordering::{next_after, sort_paths};
 pub use viewport::Viewport;

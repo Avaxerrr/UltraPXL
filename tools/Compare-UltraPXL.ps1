@@ -8,7 +8,8 @@ param(
     [ValidateRange(1,20)][int]$Trials = 1,
     [string]$OutputDirectory = $PSScriptRoot,
     [ValidateRange(0,60000)][int]$DwellMs = 100,
-    [switch]$Roundtrip
+    [switch]$Roundtrip,
+    [switch]$FitOnly
 )
 $ErrorActionPreference = 'Stop'
 $source = Get-Item -LiteralPath $InputPath
@@ -35,6 +36,7 @@ $summary = foreach ($trial in 1..$Trials) {
         $arguments = '--benchmark "{0}" "{1}"' -f $source.FullName,$csv
         if ($PSBoundParameters.ContainsKey('DwellMs')) { $arguments += " $DwellMs" }
         if ($Roundtrip) { $arguments += ' roundtrip' }
+        if ($FitOnly) { $arguments += ' --fit-only' }
         $child = Start-Process -FilePath $app.FullName -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
         if ($child.ExitCode -ne 0) { throw "Benchmark failed for $($app.Name). Check the input and output paths." }
         $rows = @(Import-Csv -LiteralPath $csv)
