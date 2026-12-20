@@ -30,6 +30,15 @@ Add `-Features` to the last command to exercise the mixed animation gallery, sho
 
 The [five basic test images](crates/ultrapxl-image/tests/fixtures) are tiny grids. They make the basic checks reproducible without downloading photographs. They cannot establish performance on large files. Separate [still fixtures](crates/ultrapxl-image/tests/still) and [animation fixtures](crates/ultrapxl-image/src/animation/fixtures) exercise the extended decoders. The regular suite compares the grids with WIC. The ignored [corpus test](docs/verification.md#reference-pixel-check) accepts your own local reference images.
 
+### Optional camera corpus
+
+Use the [RAW setup](README.md#camera-raw-setup) first. Choose a folder containing supported camera files and run the full decoder and preview check. This test validates output, cancellation boundaries and the allocation budget on local data.
+
+```powershell
+$env:ULTRAPXL_RAW_CORPUS = 'D:\Photos\Camera samples'
+cargo test --release --locked -p ultrapxl-image --lib camera_corpus -- --ignored --nocapture
+```
+
 ## Report a problem
 
 Include the version or commit, Windows build, image format and pixel dimensions. Describe how to reproduce the issue, what you expected and what appeared. For navigation bugs, distinguish taps, held keys, mouse wheel and slideshow. Include the speed setting, file order and whether you reversed direction.

@@ -2,7 +2,7 @@
 
 [Project home](../README.md) · [Product](product.md) · [Interface](interface.md) · [Verification](verification.md)
 
-**Architecture — a modular monolith with a functional core and a Windows host.** Ship one process and one executable. Keep viewer decisions in plain Rust. The host performs I/O and owns native resources. Small typed messages connect them.
+**Architecture — a modular monolith with a functional core and a Windows host.** Ship one executable, with an optional local camera decoder library. Keep viewer decisions in plain Rust. The host performs I/O and owns native resources. Small typed messages connect them.
 
 ## Current implementation
 
@@ -28,7 +28,9 @@ Each worker owns one decoder. The engine reads the signature, applies a format p
 | [PNG](../crates/ultrapxl-image/src/png.rs) | Static non-interlaced 8-bit images of at least one million pixels. Minimum file bytes per pixel are 0.5 for RGB, grayscale and indexed files, 1 for grayscale with alpha and 1.5 for RGBA. | The [PNG reader](https://docs.rs/png/0.18.1/png/struct.Reader.html) streams rows into the final buffer. Check cancellation every 32 rows. The [decoder limit](https://docs.rs/png/0.18.1/png/struct.Decoder.html#method.set_limits) is 8 MiB for its tracked intermediate allocations. Highly compressible images usually benefit from WIC. |
 | [WebP](../crates/ultrapxl-image/src/webp.rs) | RIFF WebP content, independent of Windows extensions | Decode through image-webp. Expand opaque RGB backwards in groups of four pixels or premultiply RGBA in place. |
 | [Additional stills](../crates/ultrapxl-image/src/still.rs) | HEIC/HEIF and AVIF via `heifer`, JPEG XL via `jxl`, QOI, TGA and Netpbm via `image` | Verify output dimensions and reserve full-size storage. The primary image or first visible frame is used. TGA requires its filename extension and a plausible header. |
-| [SVG](../crates/ultrapxl-image/src/still/svg.rs) and [PSD](../crates/ultrapxl-image/src/still/psd.rs) | Restricted static SVG rendering via `resvg` and RGB PSD version 1 merged previews | No SVG image fetching. Skip Photoshop layer data and decode only the compatibility image. See [limits](../README.md#formats-and-limits). |
+| [SVG](../crates/ultrapxl-image/src/still/svg.rs) and [PSD](../crates/ultrapxl-image/src/still/psd.rs) | Restricted static SVG rendering via `resvg` and 8-bit RGB or CMYK PSD version 1 merged previews | No SVG image fetching. Skip Photoshop layer data and decode only the compatibility image. See [limits](../README.md#formats-and-limits). |
+| [HEIF variants](../crates/ultrapxl-image/src/still/heif.rs) | Selected JPEG and uncompressed RGB primary items outside the standard heifer path | Probe associated item properties and extents, constrain expansion, and preserve the request’s reservation. |
+| [Camera RAW](../crates/ultrapxl-image/src/raw.rs) | Load a pinned [LibRaw runtime](../tools/Install-LibRaw.ps1) on demand with a per-call decoder. WIC can try files that LibRaw cannot open. | Limit the sensor before unpacking. Only the selection worker develops RAW. Thumbnails use embedded camera JPEGs. |
 | [WIC](../crates/ultrapxl-image/src/wic.rs) | Remaining formats, unsupported variants, and JPEG or PNG requiring a quarter-turn transpose | Use [CopyPixels](https://learn.microsoft.com/en-us/windows/win32/api/wincodec/nf-wincodec-iwicbitmapsource-copypixels) on the worker. Transposed reads poll between bands. A single native decode or WebP call may run to completion. |
 
 A new selection cancels the previous foreground token. Removing a prediction from the active plan cancels its token unless it became the selection. Active reservations stay charged until work exits. Returning to a canceled prediction permits a retry after it exits. Generation and file revision checks still control delivery. Cancellation saves work and never changes tap ordering or the held-key interval.
@@ -52,7 +54,7 @@ The [details worker](../crates/ultrapxl-desktop/src/runtime/extras.rs) reads up 
 
 ## Full-resolution inspection
 
-The viewer holds the oriented, full-resolution CPU image for the selected photo. Direct2D also keeps a bitmap for drawing. Fit changes the destination rectangle. Zoom, pan, and manual rotation reuse the bitmap while the device remains available. The CPU image supports full-size clipboard output and recovery if the graphics device is lost.
+The viewer holds the oriented, full-resolution CPU image for the selected photo. Direct2D normally keeps a single bitmap. [Tiled uploads](../crates/ultrapxl-desktop/src/render/tiles.rs) handle frames over 384 MiB, custom display transforms and dimensions above the device’s single bitmap limit. Each visible tile covers up to 2048 × 2048 pixels plus a two-pixel sampling border. Aliased clips prevent double blending between tiles. Fit can require all tiles. Zooming in releases tiles outside the viewport and panning can upload new ones without repeating the file decode. The CPU image always stays complete. The CPU image supports full-size clipboard output and recovery if the graphics device is lost.
 
 These implementation choices preserve full-resolution inspection.
 
@@ -68,7 +70,7 @@ These implementation choices preserve full-resolution inspection.
 
 ## Dependency rules
 
-The arrows show the [desktop package's](../crates/ultrapxl-desktop/Cargo.toml) direct dependencies on other workspace members in 0.1.8. The [core](../crates/ultrapxl-core/Cargo.toml) has no dependencies. The [image crate](../crates/ultrapxl-image/Cargo.toml) uses Windows imaging APIs and Rust codecs independently of the core.
+The arrows show the [desktop package's](../crates/ultrapxl-desktop/Cargo.toml) direct dependencies on other workspace members in 0.1.12. The [core](../crates/ultrapxl-core/Cargo.toml) has no dependencies. The [image crate](../crates/ultrapxl-image/Cargo.toml) uses Windows imaging APIs and Rust codecs independently of the core.
 
 ```mermaid
 flowchart LR
@@ -111,7 +113,7 @@ Separate **requested selection** from **presented content**. A selected photo ca
 - **Selection.** A folder session rejects late listings after another Open. The gallery generation distinguishes visits to the same path. In A → B → A, the result of the first A cannot replace the final selection simply because both paths match.
 - **File revision.** Workers compare creation time, last write time and encoded length. These checks can miss a replacement that preserves all three fields. Explicit reload starts a new session. The viewer has no live directory watcher.
 - **Presentation.** Keep the last photo visible while the next loads. File actions require a matching displayed image. A terminal error clears the old frame. Cancellation saves work while the acceptance checks also protect against late results from non-interruptible codecs.
-- **Future previews.** If reduced-resolution decoding is ever introduced, also track representation quality. A late preview must never replace a full frame. See the [test plan](verification.md#deterministic-core-tests).
+- **Camera previews.** The foreground worker can publish a temporary camera JPEG before developing the full sensor image. They share a single completion slot but have distinct texture keys. A drawn preview can release a queued step. Only the full image is eligible for history, inspection and export. Stale completions cannot replace a newer selection.
 
 ## Scheduling and memory
 

@@ -17,6 +17,12 @@ use ultrapxl_core::{Gallery, Viewport};
 mod tests;
 use windows_sys::Win32::Foundation::HWND;
 
+// Keep preview texture keys separate from incremental gallery generations
+// and the descending serials used by animation frames.
+fn preview_id(id: u64) -> u64 {
+    id ^ (1 << 63)
+}
+
 pub struct Viewer {
     pub gallery: Gallery,
     pub view: Viewport,
@@ -114,7 +120,11 @@ impl Viewer {
             info: self.info,
             rows: &self.extras.rows,
             offset: self.info_scroll,
-            note: self.player.note.as_deref(),
+            note: if self.showing_preview() {
+                Some("Camera preview · Developing RAW…")
+            } else {
+                self.player.note.as_deref()
+            },
             w: self.w,
             h: self.h,
             dark: self.dark,
@@ -246,7 +256,9 @@ impl Viewer {
     /// Called only after a successful paint. A repaint of the outgoing photo
     /// or a loading placeholder cannot unlock the next request.
     pub fn did_paint(&mut self, now: Instant) -> bool {
-        if self.loading || self.gallery.is_empty() {
+        // The user can move on once a labeled camera preview has actually
+        // been drawn. Copy, print, zoom and the slideshow still wait for RAW.
+        if (self.loading && !self.showing_preview()) || self.gallery.is_empty() {
             return false;
         }
         self.presented.get_or_insert(now);
@@ -350,6 +362,13 @@ impl Viewer {
             write!(self.position, "{} / {}", i + 1, self.gallery.len()).unwrap();
         }
     }
+    pub fn showing_preview(&self) -> bool {
+        self.loading
+            && self
+                .photo
+                .as_ref()
+                .is_some_and(|(id, _)| *id == preview_id(self.gallery.generation()))
+    }
     pub fn drain(&mut self) -> bool {
         let mut changed = false;
         while let Some(result) = self.workers.take_event() {
@@ -376,6 +395,15 @@ impl Viewer {
                         self.prepare();
                     }
                 }
+            }
+            Event::Preview(id, photo) if self.loading && id == self.gallery.generation() => {
+                // A preview never enters history or export. The final version
+                // needs a fresh texture upload, even at identical dimensions.
+                self.view.set_image(photo.image.width, photo.image.height);
+                if let Some((_, old)) = self.photo.replace((preview_id(id), photo)) {
+                    self.workers.release(old);
+                }
+                self.update_labels();
             }
             Event::Loaded(id, result) if id == self.gallery.generation() => {
                 self.loading = false;
@@ -406,7 +434,14 @@ impl Viewer {
         }
     }
     fn predicted_neighbor(&self) -> Option<&Path> {
-        if (self.loading && self.photo.is_none()) || self.minimized || self.gallery.is_scanning() {
+        if (self.loading && self.photo.is_none())
+            || self.minimized
+            || self.gallery.is_scanning()
+            || self
+                .photo
+                .as_ref()
+                .is_some_and(|(_, p)| p.image.pixels.len() > ultrapxl_image::NORMAL_FRAME_BYTES)
+        {
             return None;
         }
         let direction = self.taps.front().copied().unwrap_or(self.direction);

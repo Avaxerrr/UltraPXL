@@ -178,3 +178,85 @@ fn checkerboard_stays_inside_the_image_and_does_not_reupload() -> Result<()> {
     assert_eq!(&a[i - 4..i], &b[i - 4..i]);
     Ok(())
 }
+
+#[test]
+fn tiled_and_single_texture_match_at_seams_and_rotated_corners() -> Result<()> {
+    let surface = Surface::new(false)?;
+    let mut renderer = Renderer::new()?;
+    let mut v = Viewer::new(surface.hwnd, true);
+    v.fullscreen = true;
+    v.chrome = false;
+    v.resize(318, 216, 120, false);
+    v.open(fixtures().join("grid.bmp"));
+    wait_for_frame(&mut v)?;
+    let image = &mut std::sync::Arc::get_mut(&mut v.photo.as_mut().unwrap().1)
+        .unwrap()
+        .image;
+    image.width = 4100;
+    image.height = 2090;
+    image.pixels = [30u8, 50, 100, 128].repeat(4100 * 2090);
+    for y in 0..2090 {
+        for x in [0, 1, 2047, 2048, 2049, 4095, 4096, 4099] {
+            let start = (y * 4100 + x) * 4;
+            image.pixels[start..start + 4].copy_from_slice(&[y as u8, x as u8, 80, 255]);
+        }
+    }
+    v.view.set_image(4100, 2090);
+    v.view.actual();
+    for _ in 0..4 {
+        for &(x, y) in &[(0., 0.), (6000., 6000.), (-6000., -6000.)] {
+            v.view.pan(x, y);
+            renderer.force_tiles = false;
+            let p = capture(&surface, &mut renderer, &v)?;
+            if p.backend != "flip" {
+                return Ok(());
+            }
+            renderer.force_tiles = true;
+            let tiled = capture(&surface, &mut renderer, &v)?;
+            assert_eq!(tiled.upload, "tiles");
+            let a = p.capture.unwrap();
+            let b = tiled.capture.unwrap();
+            assert_eq!(
+                a.iter().zip(&b).position(|(x, y)| x != y),
+                None,
+                "turn {}, pan {x},{y}",
+                v.view.turns()
+            );
+        }
+        v.view.rotate(true);
+    }
+    Ok(())
+}
+
+#[test]
+fn display_profile_only_affects_pixels_sent_to_the_monitor() -> Result<()> {
+    let surface = Surface::new(false)?;
+    let mut renderer = Renderer::new()?;
+    let mut v = Viewer::new(surface.hwnd, true);
+    v.fullscreen = true;
+    v.chrome = false;
+    v.resize(300, 200, 96, false);
+    v.open(fixtures().join("grid.bmp"));
+    wait_for_frame(&mut v)?;
+    v.view.actual();
+    let original = v.displayed().unwrap().1.image.pixels.clone();
+    let before = capture(&surface, &mut renderer, &v)?;
+    if before.backend != "flip" {
+        return Ok(());
+    }
+    let data = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+    renderer.display.transform = ultrapxl_image::color::Transform::monitor(&data)?;
+    renderer.invalidate_pixels();
+    let converted = capture(&surface, &mut renderer, &v)?;
+    assert_eq!(converted.upload, "tiles");
+    assert_ne!(
+        before.capture.as_ref().unwrap(),
+        converted.capture.as_ref().unwrap()
+    );
+    assert_eq!(v.displayed().unwrap().1.image.pixels, original);
+    renderer.display.transform = None;
+    renderer.invalidate_pixels();
+    let restored = capture(&surface, &mut renderer, &v)?;
+    assert!(before.capture == restored.capture);
+    Ok(())
+}

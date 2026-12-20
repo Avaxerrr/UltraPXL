@@ -4,6 +4,15 @@
 
 These are development previews. The version numbers identify builds used in testing. The repository history groups 0.1.2 through 0.1.4 in one commit.
 
+## 0.1.12
+
+This preview combines milestones 0.1.9 through 0.1.12.
+
+- Extended HEIF support to JPEG payloads and additional compressed or uncompressed RGB layouts. Open merged RGB and CMYK Photoshop images with transparency.
+- Added an [optional camera decoder](README.md#camera-raw-setup) and marked embedded previews. Move on after a preview draws or wait for full detail.
+- Added memory checks and visible GPU tiles for images over 384 MiB, with a 512 MiB ceiling and unchanged 16,384-pixel side limit.
+- Added [SDR color management](docs/color-management.md) for supported embedded and monitor profiles, with profile status in the image information panel.
+
 ## 0.1.8
 
 This preview combines the planned 0.1.7 static-format work and the 0.1.8 playback milestone with the photo viewer tools.

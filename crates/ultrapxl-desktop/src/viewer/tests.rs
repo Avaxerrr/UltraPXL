@@ -486,3 +486,48 @@ fn display_failure_stops_playback_and_late_panels() {
     assert!(v.can_interact());
     assert_eq!(v.info_scroll, 0);
 }
+
+#[test]
+fn preview_cannot_be_exported_or_replace_the_developed_frame() {
+    let mut v = Viewer::new(null_mut(), false);
+    v.open(sample("grid.png"));
+    settle(&mut v);
+    let old = v.gallery.generation();
+    let preview = v.photo.as_ref().unwrap().1.clone();
+    v.navigate(-1);
+    let id = v.gallery.generation();
+    v.accept(Event::Preview(old, preview.clone()));
+    assert!(!v.showing_preview());
+    v.accept(Event::Preview(id, preview.clone()));
+    assert!(v.showing_preview() && v.model().note.is_some());
+    assert!(!v.did_paint(Instant::now()));
+    assert!(v.file().is_none());
+    assert_ne!(v.displayed().unwrap().0, id);
+    settle(&mut v);
+    assert_eq!(v.displayed().unwrap().0, id);
+    assert!(!v.showing_preview());
+    v.accept(Event::Preview(id, preview));
+    assert_eq!(v.displayed().unwrap().0, id);
+    assert!(v.file().is_some());
+}
+
+#[test]
+fn only_a_drawn_camera_preview_can_advance_queued_browsing() {
+    let mut v = Viewer::new(null_mut(), false);
+    v.open(sample("grid.bmp"));
+    settle(&mut v);
+    let preview = v.photo.as_ref().unwrap().1.clone();
+    v.navigate(1);
+    let id = v.gallery.generation();
+    assert!(!v.step(1, false, Instant::now()));
+    assert!(!v.did_paint(Instant::now()));
+    v.accept(Event::Preview(id, preview.clone()));
+    assert!(!v.advance_pending());
+    assert!(v.did_paint(Instant::now()));
+    assert!(v.advance_pending());
+    assert!(v.loading && !v.showing_preview());
+    v.accept(Event::Loaded(id, Ok(preview)));
+    assert!(v.file().is_none());
+    settle(&mut v);
+    assert_eq!(v.file().unwrap().0, sample("grid.jpeg"));
+}

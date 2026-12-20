@@ -120,7 +120,13 @@ impl Ui {
     }
 }
 impl Resources {
-    pub(super) fn draw(&mut self, p: &Paint<'_>, m: &Model<'_>, c: &Palette) -> Result<()> {
+    pub(super) fn draw(
+        &mut self,
+        p: &Paint<'_>,
+        m: &Model<'_>,
+        c: &Palette,
+        monitor: Option<&ultrapxl_image::color::Transform>,
+    ) -> Result<()> {
         self.tiles.retain(|(img, _)| {
             m.tiles
                 .iter()
@@ -182,9 +188,20 @@ impl Resources {
                 let b = if let Some((_, b)) = self.tiles.iter().find(|(a, _)| Arc::ptr_eq(a, img)) {
                     b
                 } else {
+                    let mut copy;
+                    let pixels = if let Some(t) = monitor {
+                        copy = img.pixels.clone();
+                        t.apply(&mut copy, &ultrapxl_image::Cancellation::default())
+                            .map_err(|_| {
+                                windows::core::Error::from(windows::Win32::Foundation::E_FAIL)
+                            })?;
+                        &copy
+                    } else {
+                        &img.pixels
+                    };
                     self.tiles.push((
                         img.clone(),
-                        bitmap(p.target, img.width, img.height, &img.pixels, 96.)?,
+                        bitmap(p.target, img.width, img.height, pixels, 96.)?,
                     ));
                     &self.tiles.last().unwrap().1
                 };

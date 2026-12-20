@@ -24,10 +24,13 @@ fn fallback_shares_one_reservation_and_cannot_change_shape() {
 
 fn reference(path: &Path, wic: &wic::Context) -> Result<Image, String> {
     let mut reader = BufReader::new(File::open(path).map_err(|e| e.to_string())?);
+    // Compare both decoders in the viewer's working space. The independent
+    // patch references in color/tests.rs check the actual color conversion.
+    let color = crate::color::embedded(&mut reader);
     let tag = orientation::read(&mut reader).unwrap_or(1);
     let mut file = reader.into_inner();
     file.rewind().map_err(|e| e.to_string())?;
-    wic.decode(
+    let mut image = wic.decode(
         &file,
         tag,
         &mut Request {
@@ -35,7 +38,11 @@ fn reference(path: &Path, wic: &wic::Context) -> Result<Image, String> {
             admit: Some(|_| true),
             reserved: None,
         },
-    )
+    )?;
+    if let Some(transform) = color {
+        transform.apply(&mut image.pixels, &Cancellation::default())?;
+    }
+    Ok(image)
 }
 
 fn compare_with_wic(dir: PathBuf) {

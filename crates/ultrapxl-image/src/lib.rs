@@ -1,10 +1,13 @@
 //! Worker-side image loading. No file or platform handles escape the decoder.
 
 pub mod animation;
+pub mod color;
 mod engine;
 mod jpeg;
 mod orientation;
 mod png;
+mod raw;
+pub use raw::raw_preview;
 mod still;
 mod webp;
 mod wic;
@@ -21,7 +24,34 @@ pub struct Image {
     pub pixels: Vec<u8>,
 }
 
-pub(crate) const MAX_BYTES: u64 = 384 * 1024 * 1024;
+/// Above the ordinary ceiling, decode only with room for codec scratch,
+/// orientation, the previous photo and the visible GPU tiles.
+pub const NORMAL_FRAME_BYTES: usize = 384 << 20;
+pub(crate) const MAX_BYTES: u64 = 512 << 20;
+
+fn ample_memory(bytes: u64, available: u64, commit: u64, load: u32) -> bool {
+    load < 75 && available.min(commit) / 8 >= bytes
+}
+
+fn can_open_large(bytes: u64) -> bool {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut m = MEMORYSTATUSEX {
+        dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: the size and lifetime match the Win32 output structure.
+    unsafe { GlobalMemoryStatusEx(&mut m) }.is_ok()
+        && ample_memory(bytes, m.ullAvailPhys, m.ullAvailPageFile, m.dwMemoryLoad)
+}
+
+#[test]
+fn large_images_require_headroom_for_decode_and_display() {
+    let len = 10_916 * 9_985 * 4;
+    assert!(ample_memory(len, 8 << 30, 8 << 30, 50));
+    assert!(!ample_memory(len, 3 << 30, 8 << 30, 50));
+    assert!(!ample_memory(len, 8 << 30, 2 << 30, 50));
+    assert!(!ample_memory(len, 8 << 30, 8 << 30, 75));
+}
 
 pub const EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "jfif", "jpe", "png", "bmp", "gif", "webp", "tif", "tiff", "ico", "apng",
@@ -53,7 +83,7 @@ pub(crate) fn premultiply_rgba(bytes: &mut [u8]) {
 }
 
 impl Image {
-    // A single texture must fit the renderer. Check this before allocating or
+    // Validate the output before allocating or
     // calling the decoder, including the stride and WIC's 32-bit byte count.
     fn blank(width: u32, height: u32) -> Result<Self, String> {
         let len = Self::byte_len(width, height)?;

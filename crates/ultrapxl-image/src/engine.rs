@@ -45,6 +45,9 @@ impl<A: FnOnce(usize) -> bool> Request<'_, A> {
             if !admit(len) {
                 return Err("Image exceeds the requested decode budget.".into());
             }
+            if len > super::NORMAL_FRAME_BYTES && !super::can_open_large(len as u64) {
+                return Err("Insufficient memory headroom for full-resolution viewing. Free memory and retry.".into());
+            }
             self.reserved = Some((w, h));
         }
         if self.reserved != Some((w, h)) {
@@ -107,14 +110,29 @@ impl Decoder {
         let mut reader = BufReader::with_capacity(64 * 1024, file);
         let head = reader.fill_buf().map_err(|e| e.to_string())?;
         self.animation_candidate = super::animation::candidate(head);
-        let (image, backend) = if let Some(format) = super::still::identify(head, path) {
+        let is_jpeg = head.starts_with(b"\xff\xd8");
+        let is_png = head.starts_with(b"\x89PNG");
+        let is_webp = head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP");
+        let format = super::still::identify(head, path);
+        let color = if is_jpeg || is_png || is_webp {
+            super::color::embedded(&mut reader)
+        } else {
+            None
+        };
+        request.check()?;
+        let (mut image, backend) = if !is_jpeg
+            && !is_png
+            && !is_webp
+            && super::camera_raw(path)
+            && let Some(image) = super::raw::try_decode(path, &mut request)?
+        {
+            (image, "libraw")
+        } else if let Some(format) = format {
             super::still::decode(reader, format, &mut request)?
-        } else if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP") {
+        } else if is_webp {
             let (image, tag) = webp::decode(reader, &mut request)?;
             (orientation::apply(image, tag)?, "webp")
         } else {
-            let is_jpeg = head.starts_with(b"\xff\xd8");
-            let is_png = head.starts_with(b"\x89PNG\r\n\x1a\n");
             let tag = orientation::read(&mut reader).unwrap_or(1);
             request.check()?;
             // For quarter-turn EXIF orientations WIC writes transposed bands
@@ -143,6 +161,10 @@ impl Decoder {
                 (context.decode_path(&file, tag, &mut request, path)?, "wic")
             }
         };
+        request.check()?;
+        if let Some(transform) = color {
+            transform.apply(&mut image.pixels, cancel)?;
+        }
         request.check()?;
         self.backend = backend;
         Ok(image)

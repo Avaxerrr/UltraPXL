@@ -5,7 +5,8 @@ use image::{ImageDecoder, ImageFormat};
 use jxl::api::{self, JxlSignature};
 use std::{fs::File, io::BufReader, path::Path};
 
-mod psd;
+mod heif;
+pub(crate) mod psd;
 mod svg;
 
 /// Candidates only. WIC support varies with installed codecs and camera model.
@@ -39,10 +40,11 @@ pub(super) fn identify(head: &[u8], path: &Path) -> Option<Format> {
             Some(Format::Jxl)
         }
         [_, _, _, _, b'f', b't', b'y', b'p', ..]
-            if matches!(
-                heifer::check_file_type(head),
-                heifer::FileTypeResult::Supported | heifer::FileTypeResult::MayBe
-            ) =>
+            if head.get(8..12) == Some(b"jpeg")
+                || matches!(
+                    heifer::check_file_type(head),
+                    heifer::FileTypeResult::Supported | heifer::FileTypeResult::MayBe
+                ) =>
         {
             Some(Format::Heif)
         }
@@ -92,13 +94,17 @@ fn heif(
 ) -> Result<(Image, &'static str), String> {
     // Reader mode only gathers the primary item's extents. Container rotation,
     // mirroring and cropping are included in both reported size and output.
-    let info = heifer::read_info_reader(&mut reader).map_err(|e| e.to_string())?;
+    let info = match heifer::read_info_reader(&mut reader) {
+        Ok(info) => info,
+        Err(e) => return heif::decode(reader, request, e),
+    };
     if !info.has_primary_image {
         return Err("HEIF file has no primary still image.".into());
     }
     request.reserve(info.width, info.height)?;
     request.check()?;
     let options = heifer::Options::new()
+        .with_fallback_to_coded_color(true)
         .with_max_threads(2)
         .with_max_pixels(MAX_BYTES / 4);
     let cancel = request.cancel.clone();
@@ -109,8 +115,13 @@ fn heif(
             stop.cancel();
         }
     });
-    let frame = heifer::decode_reader_rgba8_with_control(reader, &options, &control)
-        .map_err(|e| e.to_string())?;
+    let frame = match heifer::decode_reader_srgb_rgba8_with_control(&mut reader, &options, &control)
+    {
+        Ok(frame) => frame,
+        // heifer can probe planar unci but expects a single compressed stream.
+        Err(e) if info.item_type.0 == *b"unci" => return heif::decode(reader, request, e),
+        Err(e) => return Err(e.to_string()),
+    };
     request.reserve(frame.width, frame.height)?;
     if frame.data.len() != Image::byte_len(frame.width, frame.height)? {
         return Err("Unexpected HEIF pixel layout.".into());

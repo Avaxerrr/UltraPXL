@@ -1,0 +1,238 @@
+//! Narrow dynamic binding to the LibRaw 0.22.3 Win64 C API. One library per
+//! process, one private decoder per call. See tools/Install-LibRaw.ps1.
+use super::Cancellation;
+use std::{ffi::c_void, os::windows::ffi::OsStrExt, path::Path, ptr::NonNull, sync::OnceLock};
+use windows::{
+    Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
+    core::{PCSTR, PCWSTR},
+};
+
+// Only this prefix of libraw_data_t is needed. The C API exposes unrotated
+// iwidth and iheight, but no getter for the camera orientation. Do not accept
+// a different ABI without checking libraw/libraw_types.h.
+#[repr(C)]
+struct Data {
+    image: *mut c_void,
+    raw_height: u16,
+    raw_width: u16,
+    height: u16,
+    width: u16,
+    top: u16,
+    left: u16,
+    iheight: u16,
+    iwidth: u16,
+    pitch: u32,
+    pixel_aspect: f64,
+    flip: i32,
+}
+
+// libraw_processed_image_t, followed by 'size' bytes in the same allocation.
+#[repr(C)]
+struct Header {
+    kind: u32,
+    height: u16,
+    width: u16,
+    channels: u16,
+    bits: u16,
+    size: u32,
+}
+
+type Raw = *mut Data;
+type Step = unsafe extern "C" fn(Raw) -> i32;
+type Export = unsafe extern "C" fn(Raw, *mut i32) -> *mut Header;
+type Progress = unsafe extern "C" fn(*const Cancellation, i32, i32, i32) -> i32;
+
+macro_rules! bindings {
+    ($($field:ident : $signature:ty),+ $(,)?) => {
+        #[allow(non_snake_case)]
+        struct Api { $($field: $signature),+ }
+        impl Api {
+            fn load() -> Option<Self> {
+                let path = library_path()?;
+                let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+                // SAFETY: absolute UTF-16 path with a trailing NUL. Dependencies
+                // resolve from System32, never from the selected photo's folder.
+                // Keep this one module loaded for the lifetime of the process.
+                unsafe {
+                    let dll = LoadLibraryExW(PCWSTR(wide.as_ptr()), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+                    let api = Api {
+                        $($field: std::mem::transmute::<unsafe extern "system" fn() -> isize, $signature>(
+                            GetProcAddress(dll, PCSTR(concat!("libraw_", stringify!($field), "\0").as_ptr()))?
+                        )),+
+                    };
+                    ((api.versionNumber)() == 0x1603).then_some(api)
+                }
+            }
+        }
+    }
+}
+
+bindings! {
+    versionNumber: unsafe extern "C" fn() -> i32,
+    init: unsafe extern "C" fn(u32) -> Raw,
+    close: unsafe extern "C" fn(Raw),
+    open_wfile: unsafe extern "C" fn(Raw, *const u16) -> i32,
+    set_progress_handler: unsafe extern "C" fn(Raw, Progress, *const Cancellation),
+    get_cam_mul: unsafe extern "C" fn(Raw, i32) -> f32,
+    set_user_mul: unsafe extern "C" fn(Raw, i32, f32),
+    set_gamma: unsafe extern "C" fn(Raw, i32, f32),
+    unpack: Step,
+    unpack_thumb: Step,
+    dcraw_process: Step,
+    dcraw_make_mem_image: Export,
+    dcraw_make_mem_thumb: Export,
+    dcraw_clear_mem: unsafe extern "C" fn(*mut Header),
+}
+
+fn library_path() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    // Cargo can run unit tests from build/ultrapxl-image/<hash>/out.
+    // Never traverse above the executable directory in the actual viewer.
+    #[cfg(test)]
+    let dir = if dir.ends_with("out") && dir.ancestors().nth(2)?.ends_with("build/ultrapxl-image") {
+        dir.ancestors().nth(4)?
+    } else {
+        dir
+    };
+    Some(dir.join("raw").join("libraw.dll"))
+}
+
+unsafe extern "C" fn progress(token: *const Cancellation, _: i32, _: i32, _: i32) -> i32 {
+    // SAFETY: the context holds this shared borrow until libraw_close.
+    i32::from(!unsafe { &*token }.current())
+}
+
+pub(super) struct Context<'a> {
+    api: &'static Api,
+    data: NonNull<Data>,
+    cancel: &'a Cancellation,
+}
+
+impl<'a> Context<'a> {
+    pub fn open(path: &Path, cancel: &'a Cancellation) -> Option<Self> {
+        static API: OnceLock<Option<Api>> = OnceLock::new();
+        let api = API.get_or_init(Api::load).as_ref()?;
+        let path = path.canonicalize().ok()?;
+        let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: the unique context owns its handle until close, including on
+        // a failed open. Flag 2 disables stderr data-error reports.
+        unsafe {
+            let data = NonNull::new((api.init)(2))?;
+            let ctx = Self { api, data, cancel };
+            (api.set_progress_handler)(data.as_ptr(), progress, cancel);
+            ((api.open_wfile)(data.as_ptr(), wide.as_ptr()) == 0).then_some(ctx)
+        }
+    }
+
+    pub fn dimensions(&self) -> (u32, u32, i32) {
+        // SAFETY: successful identify populated these fields, no active call.
+        let d = unsafe { self.data.as_ref() };
+        (d.width.into(), d.height.into(), d.flip)
+    }
+
+    pub fn sensor_pixels(&self) -> u64 {
+        // SAFETY: same as dimensions.
+        let d = unsafe { self.data.as_ref() };
+        u64::from(d.raw_width) * u64::from(d.raw_height)
+    }
+
+    pub fn preview(self) -> Option<Buffer> {
+        // SAFETY: this context has been opened and is consumed once.
+        if unsafe { (self.api.unpack_thumb)(self.data.as_ptr()) } != 0 {
+            return None;
+        }
+        self.export(self.api.dcraw_make_mem_thumb)
+    }
+
+    pub fn develop(self) -> Option<Buffer> {
+        let api = self.api;
+        let p = self.data.as_ptr();
+        // SAFETY: successful open; process only after unpack and use only
+        // documented indices. Match the viewer's sRGB transfer curve.
+        unsafe {
+            if (api.unpack)(p) != 0 || !self.cancel.current() {
+                return None;
+            }
+            (api.set_gamma)(p, 0, 1.0 / 2.4);
+            (api.set_gamma)(p, 1, 12.92);
+            let mut wb: [f32; 4] = std::array::from_fn(|i| (api.get_cam_mul)(p, i as i32));
+            let valid = |v: &f32| v.is_finite() && *v > 0.;
+            if wb[..3].iter().all(valid) {
+                if !valid(&wb[3]) {
+                    wb[3] = wb[1];
+                }
+                for (i, v) in wb.into_iter().enumerate() {
+                    (api.set_user_mul)(p, i as i32, v);
+                }
+            }
+            if (api.dcraw_process)(p) != 0 {
+                return None;
+            }
+        }
+        self.export(api.dcraw_make_mem_image)
+    }
+
+    fn export(&self, make: Export) -> Option<Buffer> {
+        if !self.cancel.current() {
+            return None;
+        }
+        let mut status = 0;
+        // SAFETY: only called with the matching export after unpack/process.
+        let data = NonNull::new(unsafe { make(self.data.as_ptr(), &mut status) })?;
+        (status == 0).then_some(Buffer {
+            api: self.api,
+            data,
+        })
+    }
+}
+
+impl Drop for Context<'_> {
+    fn drop(&mut self) {
+        // SAFETY: uniquely owned libraw_init allocation.
+        unsafe { (self.api.close)(self.data.as_ptr()) }
+    }
+}
+
+pub(super) struct Buffer {
+    api: &'static Api,
+    data: NonNull<Header>,
+}
+
+impl Buffer {
+    fn header(&self) -> &Header {
+        // SAFETY: export owns an independent libraw_processed_image_t.
+        unsafe { self.data.as_ref() }
+    }
+
+    pub fn is_jpeg(&self) -> bool {
+        self.header().kind == 1
+    }
+
+    pub fn bitmap(&self) -> Option<(u32, u32, usize)> {
+        let h = self.header();
+        (h.kind == 2 && h.bits == 8 && matches!(h.channels, 1 | 3)).then_some((
+            h.width.into(),
+            h.height.into(),
+            h.channels.into(),
+        ))
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        // SAFETY: the contiguous payload immediately follows the 16-byte
+        // header. LibRaw owns the allocation until dcraw_clear_mem.
+        unsafe {
+            std::slice::from_raw_parts(
+                self.data.as_ptr().add(1).cast(),
+                self.header().size as usize,
+            )
+        }
+    }
+}
+
+impl Drop for Buffer {
+    fn drop(&mut self) {
+        // SAFETY: only this owner releases the exported image.
+        unsafe { (self.api.dcraw_clear_mem)(self.data.as_ptr()) }
+    }
+}

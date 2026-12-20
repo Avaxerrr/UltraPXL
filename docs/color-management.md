@@ -2,22 +2,26 @@
 
 [Project home](../README.md) · [Architecture](architecture.md) · [Verification](verification.md)
 
-## What the viewer does today
+## SDR behavior in 0.1.12
 
-At 100% zoom one decoded pixel maps to one physical screen pixel. That guarantees geometry. Color can still differ from a profile-aware editor.
+The working frame is an oriented, premultiplied 8-bit BGRA image in an sRGB working space. At 100% zoom one decoded pixel maps to one physical screen pixel. A display transform can change that pixel’s color while preserving its position.
 
-- The [image contract](../crates/ultrapxl-image/src/lib.rs) carries dimensions and premultiplied BGRA8 pixels. It carries no color profile. Individual codecs may already have converted their output.
-- The Rust [PNG](../crates/ultrapxl-image/src/png.rs) and [APNG](../crates/ultrapxl-image/src/animation.rs) paths skip embedded `iCCP` chunks. The [WIC adapter](../crates/ultrapxl-image/src/wic.rs) requests a pixel format without explicitly transforming between color profiles.
-- The [renderer](../crates/ultrapxl-desktop/src/render.rs) uploads these bytes to a Direct2D bitmap without selecting a monitor profile. Windows display processing may still affect the result. UltraPXL makes no claim of end-to-end ICC accuracy, HDR fidelity or printer proofing.
+### Source profiles
 
-## Proposed first step for SDR photos
+- The [embedded profile reader](../crates/ultrapxl-image/src/color/embedded.rs) scans up to 8 MiB of JPEG, PNG or WebP headers. It accepts RGB ICC data up to 4 MiB and checks split JPEG profiles and compressed PNG profile data. [Animation decoding](../crates/ultrapxl-image/src/animation.rs) also uses the source profile for APNG and animated WebP.
+- The [transform](../crates/ultrapxl-image/src/color.rs) uses relative colorimetric intent. It skips recognized sRGB identity profiles, converts straight color in bounded blocks and restores premultiplied alpha. Very low alpha can limit precision. Unsupported profiles leave the default appearance usable. The information panel reports profile status for JPEG, PNG, WebP and PSD.
+- A [Photoshop composite](../crates/ultrapxl-image/src/still/psd.rs) can carry RGB or CMYK profile data. Unprofiled or unsupported CMYK uses an approximate conversion. An extra channel is treated as merged transparency only when the layer record declares it.
+- The standard HEIF path requests SDR sRGB from heifer, allowing a fallback to coded color. JPEG XL, WIC-only formats and RAW have codec-specific conversions. The viewer cannot guarantee that every color tag in these formats is honored. The camera JPEG preview can have different processing from LibRaw’s developed pixels.
 
-1. Start with tagged RGB JPEG and PNG. Identify the color space of the pixels each decoder actually returns. Read bounded profile metadata on a worker using [WIC frame color contexts](https://learn.microsoft.com/en-us/windows/win32/api/wincodec/nf-wincodec-iwicbitmapframedecode-getcolorcontexts) or the codec equivalent. For untagged RGB without other color hints, document an sRGB assumption. Report invalid profiles and keep the photo viewable.
-2. Prototype a [WIC color transform](https://learn.microsoft.com/en-us/windows/win32/api/wincodec/nf-wincodec-iwiccolortransform-initialize) from the decoded color space to sRGB. Preserve alpha and transform straight color before premultiplying. Skip identity conversions. An 8-bit sRGB intermediate limits gamut and precision. Track source precision separately for future wide-gamut work.
-3. Follow [Windows Advanced Color guidance](https://learn.microsoft.com/en-us/windows/win32/wcs/advanced-color-icc-profiles). With automatic color management active, submit sRGB and let Windows map it to the display. On a conventional SDR desktop, evaluate a [Direct2D color management effect](https://learn.microsoft.com/en-us/windows/win32/direct2d/color-management) for the monitor profile. Test a CPU alternative for the window-target fallback. Never apply the display transform twice.
-4. Keep monitor-specific corrections out of source files, reusable CPU frames, clipboard and print data. Refresh the display transform when the window changes monitors, the active profile changes or the graphics device resets. Include transform policy in cache identity.
+### Display profile
 
-## Verification before enabling it
+The [display worker](../crates/ultrapxl-desktop/src/render/display.rs) queries the window’s monitor at startup, on a monitor move and after display or settings changes. It reads the default [Windows device profile](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-geticmprofilew) off the UI thread. While a new lookup is pending, a previous transform or sRGB may be visible briefly. A late reply for a different monitor cannot overwrite the current selection.
+
+Windows normally [exposes sRGB or no custom profile with Advanced Color active](https://learn.microsoft.com/en-us/windows/win32/wcs/advanced-color-icc-profiles). In that case the system handles display mapping. When a supported non-sRGB SDR profile is returned, the renderer converts visible tiles and thumbnails during upload and invalidates them on a profile change. Custom profiles add work during painting. The CPU photo, clipboard and print data stay independent of monitor-specific corrections.
+
+This path clips colors outside the SDR working space. HDR output, wide-gamut intermediates, soft proofing and printer profile selection remain outside this preview.
+
+## Checks for changes
 
 - Compare tagged sRGB, Display P3 and Adobe RGB patches representing the same in-gamut colors against an independent reference transform with the same rendering intent. Set channel tolerances before testing. Include ICC v2 and v4 cases from the [International Color Consortium test](https://www.color.org/version4html/).
 - Check transparent edges, grayscale, invalid or missing profiles, EXIF rotations, thumbnails and animation frames. Verify unchanged dimensions, alpha and file bytes. Confirm that identity conversions preserve decoded pixels.

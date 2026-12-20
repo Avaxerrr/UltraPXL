@@ -94,7 +94,9 @@ fn check_size(width: u32, height: u32) -> Result<(), String> {
     Ok(())
 }
 
-fn animated_webp(input: Input) -> Result<Option<Animation>, String> {
+fn animated_webp(mut input: Input) -> Result<Option<Animation>, String> {
+    let profile = crate::color::embedded(&mut input);
+    let cancel = crate::Cancellation::default();
     let mut reader = image_webp::WebPDecoder::new(input).map_err(error)?;
     if !reader.is_animated() || reader.num_frames() < 2 {
         return Ok(None);
@@ -119,6 +121,9 @@ fn animated_webp(input: Input) -> Result<Option<Animation>, String> {
             .read_frame(bytes.get_mut(..len).ok_or("Invalid WebP layout.")?)
             .map_err(error)?;
         webp::convert(bytes, len, reader.has_alpha())?;
+        if let Some(transform) = &profile {
+            transform.apply(bytes, &cancel)?;
+        }
         Ok(Some(Frame {
             image: orientation::apply(image, tag)?,
             delay: Duration::from_millis(ms.into()),
@@ -131,6 +136,8 @@ fn animated_webp(input: Input) -> Result<Option<Animation>, String> {
 }
 
 fn apng(mut input: Input) -> Result<Option<Animation>, String> {
+    let profile = crate::color::embedded(&mut input);
+    let cancel = crate::Cancellation::default();
     let tag = orientation::read(&mut input).unwrap_or(1);
     input.rewind().map_err(error)?;
     let mut decoder = png::Decoder::new_with_limits(input, png::Limits { bytes: 32 << 20 });
@@ -168,6 +175,9 @@ fn apng(mut input: Input) -> Result<Option<Animation>, String> {
             out.line_size
         };
         let mut frame = canvas.compose(fc, out.color_type, stride)?;
+        if let Some(transform) = &profile {
+            transform.apply(&mut frame.image.pixels, &cancel)?;
+        }
         frame.image = orientation::apply(frame.image, tag)?;
         Ok(Some(frame))
     };

@@ -2,7 +2,7 @@
 
 [Project home](../README.md) · [Product](product.md) · [Architecture](architecture.md) · [Verification](verification.md)
 
-For the controls available in 0.1.8, see [input defaults](#input-defaults). The layout, frame contract, appearance and design review describe design goals. Accessibility, high contrast, Snap and multi-monitor behavior still need validation.
+For the controls available in 0.1.12, see [input defaults](#input-defaults). The layout, frame contract, appearance and design review describe design goals. Accessibility, high contrast, Snap and multi-monitor behavior still need validation.
 
 **Agreed direction.** A modern, minimalist custom Windows frame around the photograph. Keep the classic viewer's centered controls and direct access to common actions. Preserve normal Windows behavior.
 
@@ -108,7 +108,7 @@ For example, a 4000 × 2000 photo fits an 800 × 600 canvas at 20%. Scrolling ou
 - **Empty.** Offer Open and drag-and-drop. Hide unavailable metadata and disable commands that require an image.
 - **Opening.** Start immediately. Show progress only if a delay becomes perceptible. Keep it unobtrusive and indeterminate unless actual progress is known. During navigation, label any retained image correctly and indicate the pending target separately.
 - **Ready.** A new photo starts in Fit with the whole oriented image visible and full detail available. Ctrl+1 switches directly to actual pixels. Wheel zoom keeps the same source point under the cursor unless clamped at an edge. Panning across the photo should reveal detail immediately, without a blurry intermediate image or a loading flash.
-- **Reduced previews, future experiment only.** If a user opts into a reduced view, label it while detail is pending. Keep the original dimensions in the status area. Preserve the zoom anchor and orientation on upgrade. Never report actual pixels while showing an enlarged preview.
+- **Camera preview.** A RAW with an embedded JPEG can show a labeled temporary view. The previous picture may stay visible until the preview or developed frame arrives. A drawn preview lets you move to the next file. Image operations and slideshow advancement wait for the developed frame.
 - **Error.** Show the attempted filename, reason, and available recovery actions inline. Do not show a modal dialog for every damaged image during navigation.
 - **Fullscreen.** Remove window chrome and use the entire display. Overlay controls appear on input and hide after inactivity. Keep them visible during keyboard focus, active dragging, or an open menu. Restore the preceding placement and view mode on exit.
 - **Video, later.** Keep folder position and navigation. Replace photo-specific controls with a seek bar, elapsed time, duration, play/pause, volume, and fullscreen. Keep file navigation distinct from seeking.

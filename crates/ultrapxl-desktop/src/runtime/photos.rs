@@ -39,6 +39,23 @@ struct Selection {
 }
 
 impl Selection {
+    fn preview(&self) -> Option<Arc<Photo>> {
+        if self.hit.is_some() || !ultrapxl_image::camera_raw(&self.path) {
+            return None;
+        }
+        let rev = revision(&self.path)?;
+        let image = ultrapxl_image::raw_preview(&self.path, &self.cancel)?;
+        (self.cancel.current() && revision(&self.path) == Some(rev)).then(|| {
+            Arc::new(Photo {
+                image,
+                revision: rev,
+                candidate: false,
+                decode_us: 0,
+                codec: "camera preview",
+            })
+        })
+    }
+
     fn load(&mut self, decoder: &mut Decoder) -> Result<Arc<Photo>, String> {
         let started = self.profile.as_ref().map(|_| Instant::now());
         let rev = revision(&self.path)
@@ -371,6 +388,11 @@ impl Shared {
         if !cancel.current() || limit == 0 || path.to_string_lossy().starts_with(r"\\") {
             return None;
         }
+        // A RAW development has a much larger working set than its result.
+        // Keep it off both speculative lanes, even when the file is tiny.
+        if ultrapxl_image::camera_raw(path) {
+            return None;
+        }
         let m = fs::symlink_metadata(path).ok()?;
         // Skip reparse points, offline/cloud placeholders and large inputs.
         if !m.is_file()
@@ -413,6 +435,9 @@ impl Photos {
                                 if !s.cancel.current() {
                                     continue;
                                 }
+                                if let Some(frame) = s.preview() {
+                                    notify(Event::Preview(s.id, frame));
+                                }
                                 let result = s.load(&mut decoder);
                                 if !s.cancel.current() {
                                     continue;
@@ -426,7 +451,12 @@ impl Photos {
                                     .first_neighbor
                                     .as_ref()
                                     .and_then(|cell| cell.get())
-                                    .filter(|_| result.is_ok());
+                                    .filter(|_| {
+                                        result.as_ref().is_ok_and(|p| {
+                                            p.image.pixels.len()
+                                                <= ultrapxl_image::NORMAL_FRAME_BYTES
+                                        })
+                                    });
                                 notify(Event::Loaded(s.id, result));
                                 if let Some(next) = hint {
                                     let policy = budget();

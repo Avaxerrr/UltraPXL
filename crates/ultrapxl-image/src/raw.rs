@@ -1,0 +1,135 @@
+//! Optional, demand-loaded camera RAW development. A camera preview is never
+//! returned from the full-detail path or substituted for an unsupported RAW.
+use super::{Cancellation, Image, camera_raw, engine::Request, orientation};
+use std::path::Path;
+use zune_jpeg::{
+    JpegDecoder, JpegScale,
+    zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions},
+};
+
+mod native;
+
+// LibRaw also needs temporary sensor, demosaic and RGB storage. This limit
+// applies before unpacking, independently of the viewer's BGRA budget.
+const MAX_SENSOR_PIXELS: u64 = 64 * 1024 * 1024;
+const MAX_PREVIEW_BYTES: usize = 32 << 20;
+
+fn open<'a>(path: &Path, cancel: &'a Cancellation) -> Result<Option<native::Context<'a>>, String> {
+    if !cancel.current() || !camera_raw(path) {
+        return Ok(None);
+    }
+    if path.metadata().map_err(|e| e.to_string())?.len() > 512 << 20 {
+        return Err("RAW file exceeds the 512 MiB encoded size limit.".into());
+    }
+    let Some(ctx) = native::Context::open(path, cancel) else {
+        return Ok(None);
+    };
+    let (w, h, _) = ctx.dimensions();
+    if ctx.sensor_pixels().max(u64::from(w) * u64::from(h)) > MAX_SENSOR_PIXELS {
+        return Err("RAW sensor exceeds the development memory limit.".into());
+    }
+    Ok(Some(ctx))
+}
+
+/// Extract the embedded JPEG if present. The result may differ from the
+/// developed frame in size, crop and color. It is suitable for browsing only.
+pub fn raw_preview(path: &Path, cancel: &Cancellation) -> Option<Image> {
+    let ctx = open(path, cancel).ok()??;
+    let (_, _, flip) = ctx.dimensions();
+    let thumb = ctx.preview()?;
+    if !thumb.is_jpeg() {
+        return None;
+    }
+    preview_jpeg(thumb.bytes(), flip, cancel)
+}
+
+fn preview_jpeg(bytes: &[u8], flip: i32, cancel: &Cancellation) -> Option<Image> {
+    if bytes.len() > 16 << 20 || !cancel.current() {
+        return None;
+    }
+    let options = DecoderOptions::default()
+        .set_max_width(16384)
+        .set_max_height(16384)
+        .set_strict_mode(true)
+        .jpeg_set_out_colorspace(ColorSpace::BGRA);
+    let mut jpeg = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
+    let token = cancel.clone();
+    jpeg.set_cancel(move || !token.current());
+    jpeg.decode_headers().ok()?;
+    // Some cameras embed a full-resolution JPEG. Reduce the IDCT for these
+    // temporary frames so the preview cannot rival the RAW in memory usage.
+    let image = if jpeg.output_buffer_size()? > MAX_PREVIEW_BYTES {
+        let scale = [JpegScale::Half, JpegScale::Quarter, JpegScale::Eighth]
+            .into_iter()
+            .find(|&s| {
+                jpeg.scaled_output_buffer_size(s)
+                    .is_some_and(|n| n <= MAX_PREVIEW_BYTES)
+            })?;
+        let (w, h) = jpeg.scaled_dimensions(scale)?;
+        let mut frame = Image::blank(w as u32, h as u32).ok()?;
+        jpeg.decode_scaled_into(scale, &mut frame.pixels).ok()?;
+        frame
+    } else {
+        let info = jpeg.info()?;
+        let mut frame = Image::blank(info.width.into(), info.height.into()).ok()?;
+        jpeg.decode_into(&mut frame.pixels).ok()?;
+        frame
+    };
+    // Map dcraw's flip bitfield to the corresponding EXIF orientation.
+    let tag = [1, 2, 4, 3, 5, 8, 6, 7][(flip & 7) as usize];
+    let image = orientation::apply(image, tag).ok()?;
+    cancel.current().then_some(image)
+}
+
+pub(super) fn try_decode(
+    path: &Path,
+    request: &mut Request<'_, impl FnOnce(usize) -> bool>,
+) -> Result<Option<Image>, String> {
+    let Some(ctx) = open(path, request.cancel)? else {
+        request.check()?;
+        return Ok(None); // Allow the Windows RAW decoder to try.
+    };
+    let (w, h, flip) = ctx.dimensions();
+    let (w, h) = if flip & 4 == 0 { (w, h) } else { (h, w) };
+    request.reserve(w, h)?;
+    let output = ctx.develop();
+    request.check()?;
+    let output = output.ok_or("LibRaw could not develop this camera file.")?;
+    let (width, height, channels) = output.bitmap().ok_or("Unsupported RAW output layout.")?;
+    let mut image = request.allocate(width, height)?;
+    write_bgra(&mut image, output.bytes(), channels, request.cancel)?;
+    Ok(Some(image))
+}
+
+fn write_bgra(
+    image: &mut Image,
+    input: &[u8],
+    channels: usize,
+    cancel: &Cancellation,
+) -> Result<(), String> {
+    if !matches!(channels, 1 | 3) || input.len() != image.pixels.len() / 4 * channels {
+        return Err("Unexpected RAW output length.".into());
+    }
+    for (src, dst) in input
+        .chunks(8192 * channels)
+        .zip(image.pixels.chunks_mut(8192 * 4))
+    {
+        if !cancel.current() {
+            return Err("Decode superseded.".into());
+        }
+        let pixels = dst.as_chunks_mut::<4>().0;
+        if channels == 3 {
+            for (&[r, g, b], pixel) in src.as_chunks::<3>().0.iter().zip(pixels) {
+                *pixel = [b, g, r, 255];
+            }
+        } else {
+            for (&v, pixel) in src.iter().zip(pixels) {
+                *pixel = [v, v, v, 255];
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

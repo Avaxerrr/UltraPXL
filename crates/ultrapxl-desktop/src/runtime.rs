@@ -48,6 +48,7 @@ pub struct Photo {
 
 pub enum Event {
     Listed(u64, Vec<PathBuf>),
+    Preview(u64, Arc<Photo>),
     Loaded(u64, Result<Arc<Photo>, String>),
 }
 
@@ -72,7 +73,11 @@ impl Completions {
         let wake = self.listing.is_none() && self.photo.is_none();
         match event {
             Event::Listed(id, _) if id == self.session => self.listing = Some(event),
-            Event::Loaded(id, _) if id == self.generation => self.photo = Some(event),
+            // Preview and final result share a slot. A fast final decode
+            // replaces a preview the UI hasn't consumed yet.
+            Event::Loaded(id, _) | Event::Preview(id, _) if id == self.generation => {
+                self.photo = Some(event)
+            }
             _ => return false,
         }
         wake

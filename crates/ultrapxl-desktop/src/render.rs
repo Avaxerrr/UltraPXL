@@ -1,4 +1,7 @@
 //! Direct2D resources never leave the window thread.
+mod display;
+mod tiles;
+pub use display::UPDATED as DISPLAY_UPDATED;
 mod flip;
 use crate::{runtime::Photo, ui};
 use std::{sync::Arc, time::Instant};
@@ -58,6 +61,10 @@ impl PaintProfile {
 
 pub struct Renderer {
     target: Option<Target>,
+    pub display: display::Display,
+    tiles: tiles::Tiles,
+    #[cfg(test)]
+    pub force_tiles: bool,
     bitmap: Option<(u64, ID2D1Bitmap)>,
     ui: ui::Ui,
     legacy: bool,
@@ -94,6 +101,10 @@ impl Renderer {
     pub fn new() -> Result<Self> {
         Ok(Self {
             target: None,
+            display: Default::default(),
+            tiles: Default::default(),
+            #[cfg(test)]
+            force_tiles: false,
             bitmap: None,
             ui: ui::Ui::new()?,
             legacy: false,
@@ -102,9 +113,13 @@ impl Renderer {
     pub fn reset(&mut self) {
         // A failed device must not trap the retry on the same backend.
         self.legacy = true;
+        self.invalidate_pixels();
+        self.target = None;
+    }
+    pub fn invalidate_pixels(&mut self) {
+        self.tiles.clear();
         self.ui.reset_resources();
         self.bitmap = None;
-        self.target = None;
     }
     #[cfg(test)]
     pub fn current_bitmap(&self) -> Option<(u64, ID2D1Bitmap)> {
@@ -204,7 +219,29 @@ impl Renderer {
             if let Some(p) = &mut profile {
                 p.target_us = p.lap();
             }
+            let tiled = photo.is_some_and(|(_, p)| {
+                p.image.pixels.len() > ultrapxl_image::NORMAL_FRAME_BYTES
+                    || self.display.transform.is_some()
+                    || p.image.width.max(p.image.height) > rt.GetMaximumBitmapSize()
+            });
+            #[cfg(test)]
+            let tiled = tiled || (self.force_tiles && photo.is_some());
+            if !tiled {
+                self.tiles.clear();
+            }
             match photo {
+                Some(item) if tiled => {
+                    self.bitmap = None;
+                    let uploaded = self.tiles.prepare(
+                        rt,
+                        item,
+                        (view, m, ratio),
+                        self.display.transform.as_ref(),
+                    )?;
+                    if uploaded && let Some(p) = &mut profile {
+                        p.upload = "tiles";
+                    }
+                }
                 Some((id, p)) if self.bitmap.as_ref().map(|b| b.0) != Some(id) => {
                     let img = &p.image;
                     let pixels = D2D_SIZE_U {
@@ -253,7 +290,7 @@ impl Renderer {
             }
             rt.BeginDraw();
             rt.Clear(Some(&ui::background(m.dark)));
-            if let (Some((_, b)), Some((_, p))) = (&self.bitmap, photo) {
+            if let Some((_, p)) = photo {
                 let (x, y, w, h) = m.canvas();
                 rt.PushAxisAlignedClip(
                     &D2D_RECT_F {
@@ -309,29 +346,33 @@ impl Renderer {
                 };
                 // When supported, sample multiple texels when reducing big photos.
                 // Keep exact-pixel inspection and the basic D2D fallback available.
-                if view.scale() < 0.75
-                    && let Some(context) = target.backend.context()
-                {
-                    context.DrawBitmap(
-                        b,
-                        Some(&dest),
-                        1.,
-                        D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR,
-                        None,
-                        None,
-                    );
-                } else {
-                    rt.DrawBitmap(
-                        b,
-                        Some(&dest),
-                        1.,
-                        if actual {
-                            D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR
-                        } else {
-                            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR
-                        },
-                        None,
-                    );
+                if tiled {
+                    self.tiles.draw(target, &p.image, view.scale(), ratio);
+                } else if let Some((_, b)) = &self.bitmap {
+                    if view.scale() < 0.75
+                        && let Some(context) = target.backend.context()
+                    {
+                        context.DrawBitmap(
+                            b,
+                            Some(&dest),
+                            1.,
+                            D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR,
+                            None,
+                            None,
+                        );
+                    } else {
+                        rt.DrawBitmap(
+                            b,
+                            Some(&dest),
+                            1.,
+                            if actual {
+                                D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR
+                            } else {
+                                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR
+                            },
+                            None,
+                        );
+                    }
                 }
                 rt.SetTransform(&Matrix3x2 {
                     M11: 1.,
@@ -340,7 +381,9 @@ impl Renderer {
                 });
                 rt.PopAxisAlignedClip();
             }
-            let drawn = self.ui.draw(rt, &target.brush, m);
+            let drawn = self
+                .ui
+                .draw(rt, &target.brush, m, self.display.transform.as_ref());
             if let Some(p) = &mut profile {
                 p.record_us = p.lap();
             }

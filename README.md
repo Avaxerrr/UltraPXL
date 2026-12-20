@@ -2,7 +2,7 @@
 
 **A native photo viewer for Windows, written in Rust.** Open a file from Explorer, move through a folder with the arrow keys, and zoom into detail without losing your place.
 
-**0.1.8 preview · Windows x64 · Photos and animated images**
+**0.1.12 preview · Windows x64 · Photos and animated images**
 
 [Build from source](#build-on-windows) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [License status](#license-status)
 
@@ -40,18 +40,18 @@ By default, UltraPXL browses the current folder in natural filename order (`2.jp
 | --- | --- |
 | JPEG (`.jpg`, `.jpeg`, `.jfif`, `.jpe`), PNG, BMP | Still image |
 | GIF, WebP, APNG (`.png` or `.apng`) | Still or automatic animation playback, respecting frame delays and loop counts |
-| HEIC / HEIF, AVIF | Primary still image using bundled codecs |
+| HEIC / HEIF, AVIF | Primary still image using bundled codecs. Includes selected HEIF JPEG and uncompressed RGB variants |
 | JPEG XL (`.jxl`) | First visible frame |
 | QOI, TGA, Netpbm (`.pbm`, `.pgm`, `.ppm`, `.pam`, `.pnm`) | Raster image |
 | SVG | Static preview at intrinsic size. Text, linked or embedded images, animations, masks, filters and patterns are unsupported. |
-| PSD | Merged 8-bit RGB preview with three channels, uncompressed or PackBits. Requires compatibility data. |
-| Camera RAW | Experimental. Requires a compatible Windows Imaging Component decoder for the specific camera and file. |
+| PSD | Merged 8-bit RGB or CMYK preview, including transparency, uncompressed or PackBits. Requires compatibility data. |
+| Camera RAW | Optional [LibRaw runtime](#camera-raw-setup) or compatible Windows decoder. Model support varies. |
 | TIFF (`.tif`, `.tiff`) | First page |
 | ICO | Largest readable entry by pixel area among the first 256 entries |
 
-The [extension list](crates/ultrapxl-image/src/lib.rs) controls folder browsing and the Open dialog. The decoder checks the file contents. Each side is limited to 16,384 pixels and a decoded frame to 384 MiB. Graphics hardware can impose smaller limits. Video, automatic file associations and an installer are planned for later.
+The [extension list](crates/ultrapxl-image/src/lib.rs) controls folder browsing and the Open dialog. The decoder checks the file contents. Each side is limited to 16,384 pixels. Frames above 384 MiB can open up to 512 MiB if memory load is below 75% and both available physical and commit memory are at least eight times the frame size. A large image still needs one full CPU buffer. The viewer uploads visible tiles to the GPU as you pan. Video, automatic file associations and an installer are planned for later.
 
-Playback has a separate limit of 48 MiB per decoded canvas. Larger animations keep their still image when decodable. SVG previews are limited to 4 MiB of UTF-8 input and 16,777,216 pixels. The [RAW extension list](crates/ultrapxl-image/src/still.rs) identifies candidates for Windows to decode. Camera support varies, and a successful RAW decode has yet to be verified on the development system.
+Playback has a separate limit of 48 MiB per decoded canvas. Larger animations keep their still image when decodable. SVG previews are limited to 4 MiB of UTF-8 input and 16,777,216 pixels. The [camera extension list](crates/ultrapxl-image/src/still.rs) includes CR2, CR3, NEF, NRW, ARW, ORF, RW2, RAF, PEF, SRW and DNG.
 
 ## Files and settings
 
@@ -71,7 +71,7 @@ The [decoding engine](docs/architecture.md#decoding-engine) chooses a codec from
 
 Press **Ctrl+1** to inspect actual pixels. Each decoded pixel maps to one physical screen pixel using nearest-neighbor sampling and pixel-aligned placement. Fit and other resized views use linear interpolation, with multisample smoothing for large reductions where supported. UltraPXL applies EXIF orientation and converts images to premultiplied 8-bit BGRA for display. It adds no sharpening, contrast boost, or creative filters. Viewing never rewrites the file.
 
-The current viewer has no end-to-end [ICC color management](docs/color-management.md). A 100% view describes pixel geometry. Colors may differ from a color-managed editor.
+Supported [ICC profiles](docs/color-management.md) are converted to 8-bit sRGB. The display path can also use an SDR monitor profile. Press **I** to see the detected profile status on supported formats. Wide-gamut colors, HDR highlights and printer output may differ from a professional editor.
 
 Single taps and clicks start as soon as the current image has been drawn. Navigation keeps the current photo on screen while the next one loads. A 75 ms timer controls when the progress label appears during keyboard browsing. A ready image displays immediately. Hold an arrow key to browse in order. Once Windows starts repeating, UltraPXL allows at least **65 ms per drawn photo** by default. Slower files can take longer. Releasing the key cancels further repeats. A step already in progress can finish.
 
@@ -91,6 +91,18 @@ cargo build --release --locked
 ```
 
 Launch `.\target\release\UltraPXL.exe` without arguments for an empty window. To open a different image, pass its path in quotes. The [build script](crates/ultrapxl-desktop/build.rs) generates the icon and embeds Windows resources.
+
+### Camera RAW setup
+
+For the optional Windows x64 decoder, run the [setup script](tools/Install-LibRaw.ps1) from the project root. It verifies the pinned LibRaw 0.22.3 archive and places the runtime and notices in the Cargo output directories. This is a separate download. For offline setup pass `-Archive` with the path to the same Win64 ZIP.
+
+```powershell
+pwsh -NoProfile -File .\tools\Install-LibRaw.ps1
+```
+
+Keep the `raw` directory beside `UltraPXL.exe` when copying the viewer. The DLL is loaded on demand and needs the Microsoft Visual C++ runtime. The app also works without it. In that case Windows handles camera formats where a suitable codec is installed.
+
+An embedded camera JPEG can appear with a **Camera preview** label while the worker develops the full RAW. The final image can differ in crop, white balance and contrast. Inspection, copying and printing become available when development finishes. Cameras without a usable preview open directly to the developed image. LibRaw input is capped at 512 MiB and the sensor at 67,108,864 pixels.
 
 ### Development checks
 

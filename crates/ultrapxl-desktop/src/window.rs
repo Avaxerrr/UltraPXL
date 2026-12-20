@@ -121,7 +121,8 @@ fn refresh(hwnd: HWND) {
     update_title(hwnd);
     // Don't spend a synchronized present drawing the old image just to
     // flash an opening label. READY always schedules the new image at once.
-    let pending = with(|a| a.viewer.loading && a.viewer.photo.is_some());
+    let pending =
+        with(|a| a.viewer.loading && a.viewer.photo.is_some() && !a.viewer.showing_preview());
     // SAFETY: a window-local timer with no callback, canceled on completion.
     unsafe {
         if pending && SetTimer(hwnd, PROGRESS, 75, None) != 0 {
@@ -237,6 +238,21 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     repaint(hwnd);
                 } else {
                     hold::cancel(hwnd);
+                }
+            }
+            WM_MOVE | WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
+                with(|a| a.renderer.display.refresh(hwnd, msg != WM_MOVE));
+                return DefWindowProcW(hwnd, msg, wp, lp);
+            }
+            crate::render::DISPLAY_UPDATED => {
+                if with(|a| {
+                    if !a.renderer.display.receive() {
+                        return false;
+                    }
+                    a.renderer.invalidate_pixels();
+                    true
+                }) {
+                    repaint(hwnd);
                 }
             }
             WM_DPICHANGED => {
@@ -519,7 +535,8 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
         if let Some(path) = path {
             viewer.open(path);
         }
-        let renderer = Renderer::new()?;
+        let mut renderer = Renderer::new()?;
+        renderer.display.refresh(hwnd, false);
         APP.with(|slot| {
             *slot.borrow_mut() = Some(App {
                 viewer,

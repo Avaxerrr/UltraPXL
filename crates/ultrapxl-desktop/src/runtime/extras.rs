@@ -69,6 +69,10 @@ fn metadata(path: &Path) -> Rows {
     if rows.is_empty() {
         rows.push(("EXIF", "No readable tags".into()));
     }
+    if let Ok(file) = fs::File::open(path) {
+        let status = ultrapxl_image::color::profile_status(&mut std::io::BufReader::new(file));
+        rows.push(("ICC profile", status.into()));
+    }
     rows
 }
 
@@ -130,8 +134,14 @@ fn spawn() -> Mailbox<Job> {
                 if m.len() > limit as u64 {
                     continue;
                 }
-                let Ok(image) = decoder.decode_while(path, |size| size <= limit, &job.cancel)
-                else {
+                let image = if ultrapxl_image::camera_raw(path) {
+                    ultrapxl_image::raw_preview(path, &job.cancel)
+                } else {
+                    decoder
+                        .decode_while(path, |size| size <= limit, &job.cancel)
+                        .ok()
+                };
+                let Some(image) = image else {
                     continue;
                 };
                 if revision(path) != Some(rev) {
@@ -247,6 +257,12 @@ fn exif_selects_known_tags_and_handles_missing_metadata() {
         .unwrap();
     let rows = metadata(&path);
     fs::remove_file(&path).unwrap();
-    assert_eq!(rows, [("Make", "Cam".to_owned())]);
+    assert_eq!(
+        rows,
+        [
+            ("Make", "Cam".to_owned()),
+            ("ICC profile", "No supported profile".to_owned())
+        ]
+    );
     assert_eq!(metadata(&path)[0].0, "EXIF");
 }

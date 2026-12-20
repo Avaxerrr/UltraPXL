@@ -134,6 +134,7 @@ impl Ui {
         rt: &ID2D1RenderTarget,
         brush: &ID2D1SolidColorBrush,
         m: &Model<'_>,
+        monitor: Option<&ultrapxl_image::color::Transform>,
     ) -> Result<()> {
         let p = Paint {
             target: rt,
@@ -142,7 +143,7 @@ impl Ui {
         };
         let colors = Palette::new(m.dark);
         let layout = Layout::new(m);
-        self.panels.draw(&p, m, &colors)?;
+        self.panels.draw(&p, m, &colors, monitor)?;
         if !m.fullscreen {
             title(&p, m, &colors, &layout)?;
         }
@@ -157,7 +158,10 @@ impl Ui {
                 layout.content_y,
             );
         } else if m.loading && m.fullscreen {
-            let content = format!("Opening {}…", m.title);
+            let content = m
+                .note
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("Opening {}…", m.title));
             let visible = shorten(&content, m.w - 64., |s| p.text.width(s, Style::Caption));
             let width = p.text.width(&visible, Style::Caption) + 28.;
             p.fill(rect((m.w - width) / 2., 18., width, 32.), 9., colors.panel);

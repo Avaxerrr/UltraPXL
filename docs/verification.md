@@ -4,7 +4,7 @@
 
 **Status — preview validation.** The 0.1 workspace covers navigation, sorting, zoom, rotation, image decoding, control geometry, cache pressure, asynchronous navigation, missing files, and stale completions. Run the [development checks](../README.md#development-checks) on Windows. A deliberate malformed JPEG test can print a decoder diagnostic even when the test passes.
 
-For a fresh checkout, start with the [contributor commands](../CONTRIBUTING.md#set-up-a-checkout) and the [nine-frame smoke test](../README.md#measuring-performance). The [0.1.8 measurements](#desktop-results-for-018) use a larger local collection outside this repository. File numbers such as 068 and 069 refer to positions in that collection. The [first milestone](#first-milestone) and following sections are a test plan, including future features. Performance targets are goals until measured.
+For a fresh checkout, start with the [contributor commands](../CONTRIBUTING.md#set-up-a-checkout) and the [nine-frame smoke test](../README.md#measuring-performance). The [0.1.12 measurements](#desktop-results-for-0112) use a larger local collection outside this repository. File numbers such as 068 and 069 refer to positions in that collection. The [first milestone](#first-milestone) and following sections are a test plan, including future features. Performance targets are goals until measured.
 
 Manual checks on the development machine covered a 3840 × 2400 JPEG, a four-photo folder, keyboard navigation, rotation, actual pixels, fullscreen, slideshow advancement, and exit. Launch latency, frame pacing at 180 Hz, and empty-window memory targets remain unmeasured.
 
@@ -79,6 +79,29 @@ The bundled grids verify that both builds visit the same positions and dimension
 
 The historical 0.1.1 comparison used an instrumented build based on `62c85fd` with the 0.1.2 benchmark harness. The original 0.1.1 executable has no benchmark command. The intermediate 0.1.2 and 0.1.3 builds and that instrumented executable are unavailable in the tracked source. For a historical comparison between two tracked versions, use 0.1.5 (`34f72eb`) and 0.1.6 (`ff974d3`).
 
+### Desktop results for 0.1.12
+
+On Windows x64, 141 tests passed in each of the debug and release suites. Both opt-in corpus checks also passed. The WIC comparison matched 451 decodes after applying the same working-space policy to both paths. The camera check covered 17 RAW files. Formatting and Clippy with warnings denied passed. A Direct2D readback check caught and fixed a tile offset at 125% scaling. It now compares single-bitmap and tiled rendering at actual pixels, across seams, corners and all four rotations. A simulated Display P3 monitor test checked that restoring the original display profile restored the original render and left the CPU photo unchanged. This does not measure physical panel output.
+
+**Format coverage.** A local gallery of 104 images in eight folders completed 200 positions with 65 ms requested dwell on a forward and reverse pass through each folder. The benchmark checked selection order, submitted Fit and actual-pixel draws and verified dimensions on return. The original 68 files included 16 previously failing cases. The extra 36 comprised six cameras, 14 HEIF layouts, 13 color charts and three large grid images.
+
+- [LibRaw](../tools/Install-LibRaw.ps1) developed all 17 camera files. Sixteen had a usable embedded JPEG. The Sigma fp DNG had none. Full development on the Fujifilm X-T2 took roughly nine seconds in this run. Camera JPEGs can differ from developed pixels. The [optional corpus test](../CONTRIBUTING.md#optional-camera-corpus) checks actual decoded frames.
+- Both original HEIF payload variants matched their independent JPEG or RGBA references. Six alternate compression layouts of the same RGB scene produced identical decoded pixels.
+- Both Photoshop composites opened. The RGB preview and alpha planes matched reference pixels. The CMYK comparison against LittleCMS differed by up to three 8-bit levels on opaque color channels. On the synthetic tagged JPEG, PNG, WebP and APNG opening frames, the largest observed difference from a relative-colorimetric LittleCMS reference was four levels per channel. The sRGB and invalid-profile fallback checks matched exactly.
+- The 10,916 × 9,985 JPEG XL used a 415.8 MiB output buffer. A separate stress route used a 16,384-pixel-wide grid and two images above 100 MP. The latter route peaked at about 867 MiB of total process working set as large buffers overlapped. The 512 MiB ceiling applies to a single decoded output. It does not cap the process, decoder scratch or GPU memory.
+
+**Performance against 0.1.8.** Two release trials alternated the run order on the Ryzen 7 7700 / RTX 4070 desktop. Each cell shows 0.1.8 → 0.1.12. Counts exclude the first open. Timing covers the CPU wait and Fit submission. The hidden benchmark uses the working sRGB frame and excludes the optional upload transform for a non-sRGB monitor, on-screen presentation and animation playback. Private memory is median resident private working set after drawing.
+
+| Route and dwell | Steps per build | Median Fit (ms) | p95 Fit (ms) | Private (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| 222 mixed JPEGs, 100 ms | 442 | 4.59 → 4.24 | 43.49 → 32.00 | 333.7 → 308.6 |
+| 60 4K JPEGs, 65 ms | 118 | 3.06 → 3.10 | 5.64 → 6.48 | 166.5 → 174.8 |
+| 38 mixed samples, 65 ms | 74 | 1.17 → 1.26 | 52.86 → 53.52 | 72.2 → 74.6 |
+
+The two PQ HDR AVIFs take considerably longer with SDR tone mapping. Opening the first 4K example took 956–978 ms against 254–257 ms. The worst subsequent Fit in this folder rose from about 203 to 863 ms. These outliers are easy to miss in a median or p95. The previous version displayed the coded values. This comparison includes the cost of converting to SDR. JPEG performance differences varied by folder. Two trials cannot establish a general speed improvement.
+
+**Input checks.** Three native rounds completed 144 navigation steps with 509–511 handles sampled, ending at 509. Seven additional selections exercised playback and saved preferences. An isolated hidden-window test advanced across six camera files and back using ten quick taps. The selection changed in order and stayed on the first file after late work finished. This checks selection behavior independently of full development time. A fresh extraction of the local portable ZIP opened PNG, PSD, DNG with LibRaw, and HEIF successfully.
+
 ### Desktop results for 0.1.8
 
 The hidden benchmark measures first stills with default sorting, no playback and no optional panels. The [native input test](../tools/Test-UltraPXL.ps1) with `-Features` and the [GPU tests](../crates/ultrapxl-desktop/src/benchmark/tests/gpu.rs) exercise the interactive paths separately.
@@ -126,7 +149,7 @@ All 790 transitions per build agreed on order and dimensions. The native held-ke
 
 ### Reference pixel check
 
-To repeat the pixel check, substitute an absolute path to a folder of valid local files supported by WIC. The example uses the bundled grids. It checks one directory of JPEG, PNG/APNG, GIF, TIFF, BMP and ICO files and holds two full frames per comparison. Dedicated codec tests cover WebP and the added still formats.
+To repeat the pixel check, substitute an absolute path to a folder of valid local files supported by WIC. The example uses the bundled grids. It checks one directory of JPEG, PNG/APNG, GIF, TIFF, BMP and ICO files and holds two full frames per comparison. Both RGB paths receive the same source profile conversion before comparison. This isolates decoder differences. Independent color patches check the transforms. Dedicated codec tests cover WebP and the added still formats.
 
 ```powershell
 $previous = $env:ULTRAPXL_PARITY_DIR

@@ -22,9 +22,9 @@ The defining test is a folder of large photos. Double-click one near the middle.
 - **Respect the source.** Viewing and rotating leave the file and metadata intact. Apply orientation and display scaling without automatic sharpening, denoising, saturation, contrast, or other creative adjustments. Copy uses the full oriented image, even when the window shows a smaller view.
 - **Spend memory where it helps.** A 50 MP photo needs about 191 MiB for one 4-byte-per-pixel buffer. Look for duplicate buffers, redundant work, and unused preloads. Preserve responsive controls and ordered navigation. Evaluate both peak and settled memory alongside the time to see and inspect the image.
 
-Reduced-resolution browsing is a possible future opt-in experiment. It would need a clear indication of incomplete detail, original-resolution inspection and copying, and checks for changes in sharpness or zoom latency. There is no such mode in 0.1.8.
+Only RAW uses a labeled, temporary embedded JPEG while developing the full sensor image. Other formats continue to open at full resolution.
 
-Color fidelity is a separate goal. The current 8-bit display path does not provide end-to-end ICC color management. Future work should test embedded profiles, monitor profiles, wide-gamut images and higher bit depths against known references before claiming color accuracy.
+Color fidelity is a separate goal. The [SDR color pipeline](color-management.md) uses sRGB as an intermediate and supports selected embedded and monitor profiles. Higher bit depths, full wide-gamut output and HDR remain future work.
 
 ## First photo release
 
@@ -54,7 +54,7 @@ The following scope is proposed. Each row describes a user-visible acceptance co
 
 | Stage | Proposed coverage | Conditions |
 | --- | --- | --- |
-| 0.1.8 preview | [Current format matrix](../README.md#formats-and-limits), including HEIC, AVIF, JPEG XL, GIF, APNG, WebP and additional raster formats | Still-image limits, a separate animation budget, limited SVG and merged PSD previews, and optional Windows camera decoding |
+| 0.1.12 preview | [Current format matrix](../README.md#formats-and-limits), including HEIC, AVIF, JPEG XL, GIF, APNG, WebP and additional raster formats | Still-image limits, a separate animation budget, limited SVG and merged PSD previews, and optional LibRaw or Windows camera decoding |
 | Further image work | Broader vector and layered document support, camera-specific testing and [color management](color-management.md) | Validate against reference files and profiles, document limitations and measure memory costs. |
 | Later video | Start with one local MP4 sample with H.264 video and audio. Evaluate MOV, MKV, WebM, AVI, M4V, WMV, HEVC, VP9, and AV1 | Test container, video codec, audio codec, and available acceleration together before advertising support. |
 

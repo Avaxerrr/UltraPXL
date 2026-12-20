@@ -16,7 +16,7 @@ fn fixture(format: &str) -> PathBuf {
 }
 
 #[test]
-fn raw_requires_a_real_windows_camera_decoder() {
+fn raw_rejects_generic_tiff_and_damaged_data() {
     for ext in ultrapxl_image::RAW_EXTENSIONS {
         assert!(ultrapxl_image::camera_raw(&fixture(&ext.to_uppercase())));
         assert!(supported(&fixture(ext)));
@@ -56,6 +56,45 @@ fn psd_preview_decodes_uncompressed_and_packbits_planes() {
         );
         assert!(decode_bytes(&bytes[..bytes.len() - 1], "psd").is_err());
     }
+}
+
+#[test]
+fn psd_transparency_uses_the_signed_layer_count_and_removes_white_matte() {
+    let mut image = psd(0, &[]);
+    image[13] = 4;
+    // Six-byte layer section. A negative count marks merged transparency.
+    let layer_len = image.len() - 6;
+    image[layer_len + 3] = 6;
+    image.splice(layer_len + 4..layer_len + 4, [0, 0, 0, 2, 255, 255]);
+    image.extend([255, 255, 10, 255, 127, 20, 255, 128, 30, 0, 128, 255]);
+    let rgba = decode_bytes(&image, "psd").unwrap();
+    assert_eq!(rgba.pixels, [0, 0, 0, 0, 1, 0, 128, 128, 30, 20, 10, 255]);
+
+    // A positive layer count leaves an extra selection channel invisible.
+    image[layer_len + 8..layer_len + 10].copy_from_slice(&[0, 1]);
+    let opaque = decode_bytes(&image, "psd").unwrap();
+    assert_eq!(
+        opaque.pixels,
+        [255, 255, 255, 255, 128, 127, 255, 255, 30, 20, 10, 255]
+    );
+}
+
+#[test]
+fn psd_unprofiled_cmyk_inverts_ink_and_preserves_transparency() {
+    let mut image = psd(0, &[]);
+    image[13] = 5;
+    image[25] = 4;
+    let layer_len = image.len() - 6;
+    image[layer_len + 3] = 6;
+    image.splice(layer_len + 4..layer_len + 4, [0, 0, 0, 2, 255, 255]);
+    image.extend([
+        255, 127, 255, 0, 255, 255, 0, 255, 255, 255, 255, 255, 255, 128, 0,
+    ]);
+    let result = decode_bytes(&image, "psd").unwrap();
+    assert_eq!(
+        result.pixels,
+        [0, 0, 255, 255, 128, 128, 0, 128, 0, 0, 0, 0]
+    );
 }
 
 #[test]
