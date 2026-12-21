@@ -4,6 +4,8 @@
 
 **0.1.16 preview · Windows x64 · Photos and animated images**
 
+Browse a folder in filename order, pin two photos side by side with **C**, or press **Ctrl+1** to inspect individual pixels. Viewing and rotating leave the source files untouched.
+
 [Build from source](#build-on-windows) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [License status](#license-status)
 
 ## Try it

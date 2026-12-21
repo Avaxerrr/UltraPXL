@@ -6,6 +6,8 @@ UltraPXL is a Windows still-image viewer preparing for an open-source release. T
 
 ## Set up a checkout
 
+The [Windows checks](.github/workflows/windows.yml) run on pull requests to `main` and can be started manually from GitHub Actions. They cover formatting, Clippy, debug and release tests, and a release build. Run the native navigation, hardware and optional codec checks locally.
+
 Use the [Windows build prerequisites](README.md#build-on-windows). Run commands from the repository root in PowerShell. If you installed Rust using rustup, `rustup component add rustfmt clippy` installs the formatting and lint tools. Check `rustc -Vv` for the `x86_64-pc-windows-msvc` host. A missing `link.exe` or `rc.exe` usually points to the C++ toolchain or Windows SDK.
 
 ```powershell
