@@ -62,7 +62,9 @@ Append `--fit-only` to skip the extra draw at actual pixels. Its timing column w
 
 For native input stress testing, run `./tools/Test-UltraPXL.ps1 -Executable ./target/release/UltraPXL.exe -Rounds 1` in PowerShell on Windows. The script uses isolated preferences and ten numbered PNG copies. It checks selection order, release, focus loss and preference round trips at all speeds, and reports process handles and private commit. It forces hidden-window paints, so it cannot measure refresh cadence. Separate Rust tests verify every pixel and index through a 500-step mixed-format route including intentional missing files, and through rapid reopens and reversals.
 
-For comparisons, use [Compare-UltraPXL.ps1](../tools/Compare-UltraPXL.ps1) with two builds that support the same benchmark command. Each trial runs both builds and alternates the order between trials. It checks the sequence of positions and dimensions and saves individual reports and `Summary.csv` under a fresh results directory. Use the same local files throughout. Both builds must support optional `-DwellMs` and `-Roundtrip` arguments if used. Pass `-FitOnly` to compare two builds that support `--fit-only`. The summary gives the median, nearest-rank p95, worst Fit submission, worker wait and private memory. The default loop does not enforce the held-key interval.
+For comparisons, use [Compare-UltraPXL.ps1](../tools/Compare-UltraPXL.ps1) with two builds that support the same benchmark command. Each trial runs both builds and alternates the order between trials. It checks the sequence of positions and dimensions and saves individual reports, `Summary.csv` and `Steps.csv` under a fresh results directory. Use the same local files throughout. Both builds must support optional `-DwellMs` and `-Roundtrip` arguments if used. Pass `-FitOnly` to compare two builds that support `--fit-only`. The summary gives the median, nearest-rank p95, worst Fit submission, worker wait and private memory. The default loop does not enforce the held-key interval.
+
+`Steps.csv` gives separate median and worst wait plus Fit times for each visit, including the first open and the return leg. Positive `DeltaFitMs` means the candidate was slower. Supply `-MaxFitIncreaseMs` with a millisecond allowance to fail the comparison if any visit's median increases by more than that amount. The reports are written before the failure. Use repeated trials and choose the allowance based on run-to-run variation. Position and dimensions cannot distinguish files of identical size in pixels.
 
 Build the baseline revision first. Save a copy under a new name before changing the source. Use the same toolchain and release profile for the candidate.
 
@@ -78,6 +80,31 @@ cargo build --release --locked
 The bundled grids verify that both builds visit the same positions and dimensions. For useful timings, replace `-InputPath` with a local folder containing representative images. Include a mix of small and large files, EXIF rotations and transparent images. Record their order, dimensions and sizes. The [measurement protocol](#measurement-protocol) explains which runs are comparable.
 
 The historical 0.1.1 comparison used an instrumented build based on `62c85fd` with the 0.1.2 benchmark harness. The original 0.1.1 executable has no benchmark command. The intermediate 0.1.2 and 0.1.3 builds and that instrumented executable are unavailable in the tracked source. For a historical comparison between two tracked versions, use 0.1.5 (`34f72eb`) and 0.1.6 (`ff974d3`).
+
+### Desktop results for 0.1.14
+
+Compared the 0.1.13 release (`e39ad6f`) with 0.1.14 on Windows x64, Ryzen 7 7700 and RTX 4070. Two trials alternated build order on each route at 65 ms dwell. Both builds had the same optional four-thread LibRaw build. The following numbers are median worker decode times per image. They exclude presentation, and can include work finished before selection.
+
+| Input | 0.1.13 | 0.1.14 |
+| --- | ---: | ---: |
+| 4K BT.2020 PQ AVIF, two cases | 925 / 1,083 ms | 291 / 410 ms |
+| 4K BT.2020 HLG AVIF, two cases | 693 / 742 ms | 374 / 461 ms |
+| 4K BT.709 PQ AVIF, two originals | 247 / 340 ms | 246 / 348 ms |
+| 16-bit RGB, RGBA and RGB PNG ramps | 33 / 32 / 43 ms | 19 / 32 / 26 ms |
+
+**Camera files.** All 17 developments matched stock LibRaw byte for byte, including the final BGRA conversion. The conversion now initializes pixels directly in reserved memory. An isolated 23.94 MP buffer test over eight paired iterations reduced median conversion time from 18.1 to 11.9 ms for gray and from 20.3 to 17.6 ms for RGB. This removes an extra write but preserves the same output allocation. The six-camera full decode totals were 7.00 and 7.04 seconds. The Leica monochrome DNG was 513 and 517 ms, with overlapping measurements. The Sony sample was about 30 ms slower in the two-trial comparison. A separate five-trial Leica and Sony route gave medians of 464 and 447 ms before and 468 and 445 ms after. The Sony slowdown did not reproduce. Forcing the stock decoder or changing compiler optimization flags produced no consistent overall win, so decoder selection is unchanged.
+
+**Browsing.** On 60 ordinary 4K JPEGs out and back, the first two trials gave median / p95 wait plus Fit submission of 3.39 / 6.56 ms before and 3.43 / 6.59 ms after. Three additional trials gave 3.43 / 7.12 ms before and 3.41 / 7.69 ms after. The slowest individual differences moved between visits. These runs show similar typical navigation with some tail variation. On a three-trial repeat, the two original BT.709 files decoded in 253 and 334 ms before and 254 and 337 ms after. This change targets other AVIF color profiles.
+
+**Memory.** Maximum total working set went from 288 to 280 MiB on the four BT.2020 cases, 150 to 149 MiB on the PNG ramps and 710 to 705 MiB on the camera route. In separate concurrent 30-second idle checks, private working set went from 57 to 61 MiB for HLG, 64 to 64 MiB for the RGBA ramp and 144 to 139 MiB for the X-T2. These spot checks do not establish a general memory saving.
+
+**Color checks.** The 4K BT.2020 timings use changed color tags on two existing photographs to isolate conversion cost. They are synthetic cases. All 16 original and metadata cases matched heifer's SDR pixels, including missing peak and varied peak metadata. Three separate 10-bit SVT-AV1 ramp fixtures exercise BT.709 PQ, BT.2020 PQ and BT.2020 HLG in the regular suite. These checks do not measure native HDR or panel accuracy.
+
+On a grayscale ramp through all 65,536 sample values, the previous PNG path differed from nearest rounding in 8,007 color-channel bytes. The new path matched the numerical reference for grayscale, RGB and their alpha variants. A rotated ramp with a partial final band matched its Adam7 counterpart. The separate WIC comparison matched 218 JPEG and four WIC decodes. That comparison covers the original 8-bit path.
+
+**Large stills.** The previous build rejected the 32,768 × 337 and 311 × 25,000 PNGs and a 12,288 × 12,288 grid. The new build opened these at full resolution. A GPU readback test checks both ends and the center seam of a 32,768-pixel panorama at 100% zoom with Windows scaling set to 125%. A single 16,384 × 16,384 PNG required a 1 GiB frame and reached 1,091 MiB total process working set. A round trip across three 151 MP JPEG, TIFF and PNG grids reached 1,222 MiB as the outgoing and incoming frames overlapped. Those frames bypass preloading. GPU allocations and decoder scratch are separate from the frame limit.
+
+**Verification.** The debug and release suites each passed 153 tests. Formatting and Clippy with warnings denied passed. The extracted portable build completed 225 positions across 118 files in 11 folders. Each return leg preserved dimensions and order. A separate copy with just the stock DLL opened the preview-free Sigma fp DNG. Hidden input checks covered 96 ordered native steps at three speeds, seven feature selections, ten RAW taps with a reversal in each preview mode and 22 more taps through panoramas, color ramps and large grids.
 
 ### Desktop results for 0.1.13
 

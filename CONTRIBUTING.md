@@ -32,11 +32,11 @@ The [five basic test images](crates/ultrapxl-image/tests/fixtures) are tiny grid
 
 ### Optional HDR AVIF comparison
 
-Use a folder with opaque 10-bit PQ AVIFs tagged with BT.709 primaries and no ICC profile. This check requires at least one matching file. It verifies that the optimized path ran and compares every output byte with heifer’s standard SDR conversion.
+Use a folder with opaque 10-bit AVIFs tagged BT.709 PQ, BT.2020 PQ or BT.2020 HLG, without an ICC profile. This check requires at least one matching file. It verifies that the optimized path ran and compares every output byte with heifer’s standard SDR conversion.
 
 ```powershell
-$env:ULTRAPXL_PQ_DIR = 'D:\Photos\PQ AVIF samples'
-cargo test --release --locked -p ultrapxl-image --lib pq_pixels_match_reference -- --ignored --nocapture
+$env:ULTRAPXL_HDR_DIR = 'D:\Photos\PQ AVIF samples'
+cargo test --release --locked -p ultrapxl-image --lib hdr_pixels_match_reference -- --ignored --nocapture
 ```
 
 ### Optional camera corpus
@@ -47,6 +47,8 @@ Use the [RAW setup](README.md#camera-raw-setup) first. Choose a folder containin
 $env:ULTRAPXL_RAW_CORPUS = 'D:\Photos\Camera samples'
 cargo test --release --locked -p ultrapxl-image --lib camera_corpus -- --ignored --nocapture
 ```
+
+For a byte comparison against the stock LibRaw DLL, set `$env:ULTRAPXL_RAW_PARITY = '1'` before the test. This extra pass holds the first frame while developing the second one. Clear the variable after testing.
 
 ## Report a problem
 

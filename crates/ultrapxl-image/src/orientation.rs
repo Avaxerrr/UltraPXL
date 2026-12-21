@@ -139,8 +139,8 @@ fn transpose_band(dest: &mut Image, tag: u16, y: usize, bytes: &[u8]) {
     }
 }
 
-/// The destination has its final dimensions. Scratch space is at most 1 MiB
-/// even at the maximum supported width of 16,384 source pixels.
+/// The destination has its final dimensions. Scratch space is at most 2 MiB
+/// even at the maximum supported width of 32,768 source pixels.
 pub(super) fn read_transposed(
     dest: &mut Image,
     tag: u16,

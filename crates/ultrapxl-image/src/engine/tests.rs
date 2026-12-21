@@ -22,6 +22,27 @@ fn fallback_shares_one_reservation_and_cannot_change_shape() {
     assert_eq!(calls, 1);
 }
 
+#[test]
+fn extended_rasters_still_obey_preload_and_codec_limits() {
+    let cancel = Cancellation::default();
+    let mut seen = None;
+    let mut r = Request {
+        cancel: &cancel,
+        admit: Some(|n| {
+            seen = Some(n);
+            false
+        }),
+        reserved: None,
+    };
+    assert!(r.reserve(12288, 12288).unwrap_err().contains("512 MiB"));
+    assert!(
+        r.allocate_raster(12288, 12288)
+            .unwrap_err()
+            .contains("budget")
+    );
+    assert_eq!(seen, Some(576 << 20));
+}
+
 fn reference(path: &Path, wic: &wic::Context) -> Result<Image, String> {
     let mut reader = BufReader::new(File::open(path).map_err(|e| e.to_string())?);
     // Compare both decoders in the viewer's working space. The independent

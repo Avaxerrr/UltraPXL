@@ -27,7 +27,10 @@ pub struct Image {
 /// Above the ordinary ceiling, decode only with room for codec scratch,
 /// orientation, the previous photo and the visible GPU tiles.
 pub const NORMAL_FRAME_BYTES: usize = 384 << 20;
+// Keep complex codecs on the existing working-set budget. Only raster
+// paths that can write rows directly to the output use the larger limit.
 pub(crate) const MAX_BYTES: u64 = 512 << 20;
+const MAX_RASTER_BYTES: u64 = 1 << 30;
 
 fn ample_memory(bytes: u64, available: u64, commit: u64, load: u32) -> bool {
     load < 75 && available.min(commit) / 8 >= bytes
@@ -46,6 +49,9 @@ fn can_open_large(bytes: u64) -> bool {
 
 #[test]
 fn large_images_require_headroom_for_decode_and_display() {
+    assert_eq!(Image::byte_len(32768, 8192), Ok(1 << 30));
+    assert!(!ample_memory(1 << 30, (8 << 30) - 1, 8 << 30, 50));
+    assert!(ample_memory(1 << 30, 8 << 30, 8 << 30, 50));
     let len = 10_916 * 9_985 * 4;
     assert!(ample_memory(len, 8 << 30, 8 << 30, 50));
     assert!(!ample_memory(len, 3 << 30, 8 << 30, 50));
@@ -100,10 +106,10 @@ impl Image {
     }
 
     fn byte_len(width: u32, height: u32) -> Result<usize, String> {
-        const MAX_SIDE: u32 = 16_384;
+        const MAX_SIDE: u32 = 32_768;
         if !(1..=MAX_SIDE).contains(&width)
             || !(1..=MAX_SIDE).contains(&height)
-            || u64::from(width) * u64::from(height) * 4 > MAX_BYTES
+            || u64::from(width) * u64::from(height) * 4 > MAX_RASTER_BYTES
         {
             return Err(format!(
                 "Unsupported image dimensions ({width} × {height})."
@@ -136,7 +142,7 @@ fn speculative_limit_does_not_change_full_decode() {
 
 #[test]
 fn rejects_impossible_sizes_before_allocation() {
-    for (w, h) in [(0, 1), (1, 16_385), (12_000, 12_000), (u32::MAX, u32::MAX)] {
+    for (w, h) in [(0, 1), (1, 32_769), (16_384, 16_385), (u32::MAX, u32::MAX)] {
         assert!(Image::blank(w, h).is_err());
     }
 }

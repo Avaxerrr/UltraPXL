@@ -126,7 +126,23 @@ impl Context {
             }
             let frame = frame(&decoder).map_err(|_| "Could not read the image frame.")?;
             let (width, height) = size(&frame)?;
-            let mut image = request.allocate(width, height)?;
+            // Authorize the larger budget only for known raster containers,
+            // never from a filename suffix or an arbitrary installed codec.
+            let large = Image::byte_len(width, height)? as u64 > super::MAX_BYTES;
+            let mut image = if (large || width.max(height) > 16_384)
+                && decoder.GetContainerFormat().is_ok_and(|kind| {
+                    [
+                        GUID_ContainerFormatPng,
+                        GUID_ContainerFormatJpeg,
+                        GUID_ContainerFormatTiff,
+                        GUID_ContainerFormatBmp,
+                    ]
+                    .contains(&kind)
+                }) {
+                request.allocate_raster(width, height)?
+            } else {
+                request.allocate(width, height)?
+            };
             let source = WICConvertBitmapSource(&GUID_WICPixelFormat32bppPBGRA, &frame)
                 .map_err(|_| "Unsupported pixel format.")?;
             if matches!(tag, 5..=8) {
@@ -145,9 +161,28 @@ impl Context {
                 })?;
                 return Ok(image);
             }
-            source
-                .CopyPixels(ptr::null(), width * 4, &mut image.pixels)
-                .map_err(|_| "The image data could not be decoded.")?;
+            if large {
+                // Sequential bands let superseded selections stop without
+                // reading the rest of a very large file.
+                let pitch = width as usize * 4;
+                let rows = (4 << 20) / pitch;
+                for (i, band) in image.pixels.chunks_mut(rows * pitch).enumerate() {
+                    request.check()?;
+                    let rect = WICRect {
+                        X: 0,
+                        Y: (i * rows) as i32,
+                        Width: width as i32,
+                        Height: (band.len() / pitch) as i32,
+                    };
+                    source
+                        .CopyPixels(&rect, width * 4, band)
+                        .map_err(|_| "The image data could not be decoded.")?;
+                }
+            } else {
+                source
+                    .CopyPixels(ptr::null(), width * 4, &mut image.pixels)
+                    .map_err(|_| "The image data could not be decoded.")?;
+            }
             request.check()?;
             orientation::apply(image, tag)
         }

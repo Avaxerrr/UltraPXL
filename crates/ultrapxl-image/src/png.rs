@@ -1,4 +1,4 @@
-//! Stream dense, non-interlaced PNGs into the final premultiplied BGRA frame.
+//! Stream 16-bit and dense non-interlaced 8-bit PNGs into premultiplied BGRA.
 use super::{Image, engine::Request};
 use ::png::{BitDepth, ColorType, Decoder, Transformations};
 use std::{
@@ -10,7 +10,7 @@ fn eligible(header: &[u8], bytes: u64) -> bool {
     let Some(h) = header.get(8..29) else {
         return false;
     };
-    if &h[..8] != b"\x00\x00\x00\x0dIHDR" || h[16] != 8 || h[20] != 0 {
+    if &h[..8] != b"\x00\x00\x00\x0dIHDR" || !matches!(h[16], 8 | 16) {
         return false;
     }
     let w = u32::from_be_bytes(h[8..12].try_into().unwrap());
@@ -18,6 +18,12 @@ fn eligible(header: &[u8], bytes: u64) -> bool {
     let Ok(size) = Image::byte_len(w, hgt) else {
         return false;
     };
+    if h[16] == 16 {
+        return matches!(h[17], 0 | 2 | 4 | 6);
+    }
+    if h[20] != 0 {
+        return false;
+    }
     let n = size as u64 / 4;
     // WIC wins on very compressible screenshots. Require a higher
     // density for RGBA because every channel needs premultiplication.
@@ -63,9 +69,47 @@ pub(super) fn row(output: &mut [u8], data: &[u8], kind: ColorType) -> bool {
     true
 }
 
+// PNG samples are big-endian. Quantize only after premultiplication so
+// low bits in both color and alpha can contribute to the final BGRA8 byte.
+fn row16(output: &mut [u8], data: &[u8], kind: ColorType) -> bool {
+    let stride = kind.samples() * 2;
+    if data.len() != output.len() / 4 * stride || kind == ColorType::Indexed {
+        return false;
+    }
+    let sample = |p: &[u8]| u16::from_be_bytes([p[0], p[1]]);
+    let round = |c: u16| ((u32::from(c) + 128) / 257) as u8;
+    for (out, p) in output
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(data.chunks_exact(stride))
+    {
+        let r = sample(p);
+        let (g, b) = if stride >= 6 {
+            (sample(&p[2..]), sample(&p[4..]))
+        } else {
+            (r, r)
+        };
+        let a = if stride == 4 || stride == 8 {
+            sample(&p[stride - 2..])
+        } else {
+            u16::MAX
+        };
+        *out = if a == u16::MAX {
+            [round(b), round(g), round(r), 255]
+        } else {
+            const DIVISOR: u64 = 65535 * 257;
+            let premul = |c: u16| ((u64::from(c) * u64::from(a) + DIVISOR / 2) / DIVISOR) as u8;
+            [premul(b), premul(g), premul(r), round(a)]
+        };
+    }
+    true
+}
+
 pub(super) fn decode(
     reader: &mut BufReader<File>,
     request: &mut Request<'_, impl FnOnce(usize) -> bool>,
+    tag: u16,
 ) -> Result<Option<Image>, String> {
     let Ok(meta) = reader.get_ref().metadata() else {
         return Ok(None);
@@ -82,26 +126,72 @@ pub(super) fn decode(
     };
     let (kind, depth) = png.output_color_type();
     let info = png.info();
-    if depth != BitDepth::Eight || info.interlaced || info.animation_control.is_some() {
+    if info.animation_control.is_some() {
         return Ok(None);
     }
+    let convert = match depth {
+        BitDepth::Sixteen => row16,
+        BitDepth::Eight if !info.interlaced => row,
+        _ => return Ok(None),
+    };
     let (w, h) = info.size();
-    let mut image = request.allocate(w, h)?;
-    for (y, dest) in image.pixels.chunks_exact_mut(w as usize * 4).enumerate() {
-        if y % 32 == 0 {
-            request.check()?
+    let pitch = w as usize * 4;
+    let mut image = request.allocate_raster(w, h)?;
+    let transpose = !info.interlaced && matches!(tag, 5..=8);
+    if info.interlaced {
+        let mut scratch = vec![0; pitch];
+        loop {
+            request.check()?;
+            let Ok(line) = png.next_interlaced_row() else {
+                return Ok(None);
+            };
+            let Some(line) = line else {
+                break;
+            };
+            let ::png::InterlaceInfo::Adam7(pass) = line.interlace() else {
+                return Ok(None);
+            };
+            let n = line.data().len() / (kind.samples() * 2) * 4;
+            if n > pitch || !convert(&mut scratch[..n], line.data(), kind) {
+                return Ok(None);
+            }
+            ::png::expand_interlaced_row(&mut image.pixels, pitch, &scratch[..n], pass, 32);
         }
-        let Ok(Some(src)) = png.next_row() else {
-            return Ok(None);
+    } else {
+        let mut rows = |pixels: &mut [u8]| -> Result<(), String> {
+            for (y, dest) in pixels.chunks_exact_mut(pitch).enumerate() {
+                if y % 32 == 0 {
+                    request.check()?;
+                }
+                let Ok(Some(src)) = png.next_row() else {
+                    return Err("Incomplete PNG.".into());
+                };
+                if !convert(dest, src.data(), kind) {
+                    return Err("Invalid PNG scanline.".into());
+                }
+            }
+            Ok(())
         };
-        if !row(dest, src.data(), kind) {
+        let result = if transpose {
+            std::mem::swap(&mut image.width, &mut image.height);
+            super::orientation::read_transposed(&mut image, tag, |_, _, p| rows(p))
+        } else {
+            rows(&mut image.pixels)
+        };
+        if result.is_err() || !matches!(png.next_row(), Ok(None)) {
+            request.check()?;
             return Ok(None);
         }
     }
-    if !matches!(png.next_row(), Ok(None)) || png.finish().is_err() {
+    if png.finish().is_err() {
         return Ok(None);
     }
-    Ok(Some(image))
+    request.check()?;
+    if transpose {
+        Ok(Some(image))
+    } else {
+        super::orientation::apply(image, tag).map(Some)
+    }
 }
 
 #[test]
@@ -121,6 +211,6 @@ fn size_density_depth_and_interlace_guard_the_png_path() {
     assert!(!eligible(&header, 1_500_000));
     header[28] = 0;
     header[24] = 16;
-    assert!(!eligible(&header, 2_000_000));
+    assert!(eligible(&header, 2_000_000));
     assert!(!eligible(&header[..25], 2_000_000));
 }

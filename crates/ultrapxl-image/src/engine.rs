@@ -39,8 +39,21 @@ impl<A: FnOnce(usize) -> bool> Request<'_, A> {
     }
 
     pub fn reserve(&mut self, w: u32, h: u32) -> Result<(), String> {
+        if w.max(h) > 16_384 {
+            return Err(format!("Unsupported image dimensions ({w} × {h})."));
+        }
+        self.reserve_with_limit(w, h, super::MAX_BYTES)
+    }
+
+    fn reserve_with_limit(&mut self, w: u32, h: u32, limit: u64) -> Result<(), String> {
         self.check()?;
         let len = Image::byte_len(w, h)?;
+        if len as u64 > limit {
+            return Err(format!(
+                "This decoder supports up to {} MiB per frame.",
+                limit >> 20
+            ));
+        }
         if let Some(admit) = self.admit.take() {
             if !admit(len) {
                 return Err("Image exceeds the requested decode budget.".into());
@@ -54,6 +67,13 @@ impl<A: FnOnce(usize) -> bool> Request<'_, A> {
             return Err("The image dimensions changed during decoding.".into());
         }
         self.check()
+    }
+
+    // Only for verified scanline decoders. The same admission callback and
+    // physical/commit headroom checks apply even during fallback.
+    pub fn allocate_raster(&mut self, w: u32, h: u32) -> Result<Image, String> {
+        self.reserve_with_limit(w, h, super::MAX_RASTER_BYTES)?;
+        Image::blank(w, h)
     }
 
     pub fn allocate(&mut self, w: u32, h: u32) -> Result<Image, String> {
@@ -112,6 +132,7 @@ impl Decoder {
         self.animation_candidate = super::animation::candidate(head);
         let is_jpeg = head.starts_with(b"\xff\xd8");
         let is_png = head.starts_with(b"\x89PNG");
+        let png16 = is_png && head.get(24) == Some(&16);
         let is_webp = head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP");
         let format = super::still::identify(head, path);
         let color = if is_jpeg || is_png || is_webp {
@@ -135,21 +156,24 @@ impl Decoder {
         } else {
             let tag = orientation::read(&mut reader).unwrap_or(1);
             request.check()?;
-            // For quarter-turn EXIF orientations WIC writes transposed bands
-            // directly to the destination without a second full-size frame.
-            let candidate = if (is_jpeg || is_png) && !matches!(tag, 5..=8) {
+            // Preserve 16-bit PNG samples through alpha conversion even when
+            // EXIF requests a transpose. Other transposes go through WIC.
+            let transpose = matches!(tag, 5..=8);
+            let candidate = if is_jpeg && !transpose {
                 reader.rewind().map_err(|e| e.to_string())?;
-                if is_jpeg {
-                    jpeg::decode(&mut reader, &mut request)?.map(|img| (img, "jpeg"))
-                } else {
-                    png::decode(&mut reader, &mut request)?.map(|img| (img, "png"))
-                }
+                jpeg::decode(&mut reader, &mut request)?
+                    .map(|image| orientation::apply(image, tag))
+                    .transpose()?
+                    .map(|img| (img, "jpeg"))
+            } else if is_png && (png16 || !transpose) {
+                reader.rewind().map_err(|e| e.to_string())?;
+                png::decode(&mut reader, &mut request, tag)?
+                    .map(|img| (img, if png16 { "png16" } else { "png" }))
             } else {
                 None
             };
-            if let Some((image, name)) = candidate {
-                request.check()?;
-                (orientation::apply(image, tag)?, name)
+            if let Some(frame) = candidate {
+                frame
             } else {
                 request.check()?;
                 let mut file = reader.into_inner();

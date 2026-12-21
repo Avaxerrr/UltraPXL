@@ -284,3 +284,115 @@ fn netpbm_rgb_grayscale_bitmap_and_alpha() {
     }
     assert!(decode_bytes(b"P6\n20000 1\n255\n", "pnm").is_err());
 }
+
+fn encode_png(
+    w: u32,
+    h: u32,
+    kind: png::ColorType,
+    depth: png::BitDepth,
+    pixels: &[u8],
+) -> Vec<u8> {
+    let mut data = Vec::new();
+    let mut encoder = png::Encoder::new(&mut data, w, h);
+    encoder.set_color(kind);
+    encoder.set_depth(depth);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(pixels)
+        .unwrap();
+    data
+}
+
+#[test]
+fn png16_rounds_using_low_bits_and_premultiplies_once() {
+    for kind in [
+        png::ColorType::Grayscale,
+        png::ColorType::GrayscaleAlpha,
+        png::ColorType::Rgb,
+        png::ColorType::Rgba,
+    ] {
+        let mut data = Vec::new();
+        let mut expected = Vec::new();
+        for v in 0..=u16::MAX {
+            let (r, g, b) = if kind.samples() >= 3 {
+                (v, v.rotate_left(8), !v)
+            } else {
+                (v, v, v)
+            };
+            let a = if kind.samples().is_multiple_of(2) {
+                v.wrapping_mul(37)
+            } else {
+                u16::MAX
+            };
+            data.extend(r.to_be_bytes());
+            if kind.samples() >= 3 {
+                data.extend(g.to_be_bytes());
+                data.extend(b.to_be_bytes());
+            }
+            if kind.samples().is_multiple_of(2) {
+                data.extend(a.to_be_bytes());
+            }
+            expected.extend(
+                [b, g, r, u16::MAX]
+                    .map(|c| (f64::from(c) * f64::from(a) / 65535. / 257.).round() as u8),
+            );
+        }
+        let image = decode_bytes(
+            &encode_png(256, 256, kind, png::BitDepth::Sixteen, &data),
+            "png",
+        )
+        .unwrap();
+        let count = image
+            .pixels
+            .iter()
+            .zip(&expected)
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(count, 0, "{kind:?}");
+    }
+}
+
+#[test]
+fn wide_png_keeps_every_pixel_across_tile_boundaries() {
+    let w = 32768;
+    let raw: Vec<u8> = (0..w)
+        .flat_map(|x: u32| [x as u8, (x / 256) as u8, 42])
+        .collect();
+    for (width, height) in [(w, 1), (1, w)] {
+        let image = decode_bytes(
+            &encode_png(
+                width,
+                height,
+                png::ColorType::Rgb,
+                png::BitDepth::Eight,
+                &raw,
+            ),
+            "png",
+        )
+        .unwrap();
+        assert_eq!((image.width, image.height), (width, height));
+        for (i, pixel) in image.pixels.as_chunks::<4>().0.iter().enumerate() {
+            assert_eq!(*pixel, [42, (i / 256) as u8, i as u8, 255]);
+        }
+    }
+}
+
+// Both 9 x 17 grayscale fixtures store sample i * 257 + 129 with EXIF 6.
+// The last partial transpose band and Adam7 passes must agree.
+#[test]
+fn png16_orientation_and_interlacing_keep_low_bits() {
+    for name in ["gray16.png", "gray16-adam7.png"] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/still")
+            .join(name);
+        let mut decoder = Decoder::default();
+        let image = decoder.decode_bounded(&path, 9 * 17 * 4).unwrap();
+        assert_eq!(decoder.last_backend(), "png16");
+        assert_eq!((image.width, image.height), (17, 9));
+        for (i, p) in image.pixels.as_chunks::<4>().0.iter().enumerate() {
+            let v = (1 + i / 17 + 9 * (16 - i % 17)) as u8;
+            assert_eq!(*p, [v, v, v, 255], "{name} pixel {i}");
+        }
+    }
+}

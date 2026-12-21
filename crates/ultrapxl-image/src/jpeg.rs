@@ -29,7 +29,8 @@ fn header(input: &mut JpegDecoder<ZCursor<&[u8]>>) -> Option<(u32, u32)> {
     }
     let info = input.info()?;
     let (w, h) = (u32::from(info.width), u32::from(info.height));
-    if info.components != 3
+    if u64::from(w) * u64::from(h) * 4 > super::MAX_BYTES
+        || info.components != 3
         || !matches!(
             info.sample_ratio,
             SampleRatios::None | SampleRatios::HV | SampleRatios::H | SampleRatios::V

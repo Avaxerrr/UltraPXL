@@ -100,39 +100,47 @@ pub(super) fn try_decode(
     request.check()?;
     let output = output.ok_or("LibRaw could not develop this camera file.")?;
     let (width, height, channels) = output.bitmap().ok_or("Unsupported RAW output layout.")?;
-    let mut image = request.allocate(width, height)?;
-    write_bgra(&mut image, output.bytes(), channels, request.cancel)?;
-    Ok(Some(image))
+    request.reserve(width, height)?;
+    let count = width as usize * height as usize;
+    let pixels = bgra(output.bytes(), channels, count, request.cancel)?;
+    Ok(Some(Image {
+        width,
+        height,
+        pixels,
+    }))
 }
 
-fn write_bgra(
-    image: &mut Image,
+// Reserve the complete frame once, then initialize it as we convert. A blank
+// intermediate would write up to 256 MiB of zeros just to overwrite them.
+fn bgra(
     input: &[u8],
     channels: usize,
+    count: usize,
     cancel: &Cancellation,
-) -> Result<(), String> {
-    if !matches!(channels, 1 | 3) || input.len() != image.pixels.len() / 4 * channels {
+) -> Result<Vec<u8>, String> {
+    if !matches!(channels, 1 | 3) || input.len() != count * channels {
         return Err("Unexpected RAW output length.".into());
     }
-    for (src, dst) in input
-        .chunks(8192 * channels)
-        .zip(image.pixels.chunks_mut(8192 * 4))
-    {
+    let mut pixels = Vec::<[u8; 4]>::new();
+    pixels
+        .try_reserve_exact(count)
+        .map_err(|_| "Insufficient memory to open this image.")?;
+    for src in input.chunks(8192 * channels) {
         if !cancel.current() {
             return Err("Decode superseded.".into());
         }
-        let pixels = dst.as_chunks_mut::<4>().0;
         if channels == 3 {
-            for (&[r, g, b], pixel) in src.as_chunks::<3>().0.iter().zip(pixels) {
-                *pixel = [b, g, r, 255];
-            }
+            pixels.extend(
+                src.as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|&[r, g, b]| [b, g, r, 255]),
+            );
         } else {
-            for (&v, pixel) in src.iter().zip(pixels) {
-                *pixel = [v, v, v, 255];
-            }
+            pixels.extend(src.iter().map(|&v| [v, v, v, 255]));
         }
     }
-    Ok(())
+    Ok(pixels.into_flattened())
 }
 
 #[cfg(test)]

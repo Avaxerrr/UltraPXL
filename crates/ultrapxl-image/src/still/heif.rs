@@ -1,7 +1,7 @@
 //! Alternate primary items that heifer's header probe does not implement.
 //! Read the container's pitm/iloc/ipma associations, never scan for JPEG markers
 //! (there may be a thumbnail or an entirely different image in the same file).
-pub(super) mod pq;
+pub(super) mod hdr;
 mod segmented;
 
 use super::{Image, Request, premultiply_rgba};

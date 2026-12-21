@@ -4,6 +4,14 @@
 
 These are development previews. The version numbers identify builds used in testing. The repository history groups 0.1.2 through 0.1.4 in one commit.
 
+## 0.1.14
+
+- Extended full-resolution JPEG, PNG, TIFF and BMP viewing to 32,768 pixels per side and 1 GiB of decoded pixels when memory permits. The other format limits and preload budget remain in place.
+- Accelerated SDR rendering for opaque 10-bit BT.2020 PQ and HLG AVIFs with explicit color tags. Avoided the full lookup table setup on small BT.709 PQ images.
+- Corrected 16-bit still PNG rounding, including alpha, interlacing and rotated photos. The working image remains 8-bit BGRA.
+- Removed a redundant full-frame write during RAW display conversion. Added [pixel comparisons](CONTRIBUTING.md#optional-camera-corpus) against stock LibRaw.
+- Added per-visit benchmark results and an optional slowdown threshold. See [performance and limits](docs/verification.md#desktop-results-for-0114).
+
 ## 0.1.13
 
 - Accelerated SDR display of opaque 10-bit BT.709 PQ AVIF images without an ICC profile. Native HDR output remains future work.

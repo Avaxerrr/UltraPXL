@@ -9,7 +9,9 @@ param(
     [string]$OutputDirectory = $PSScriptRoot,
     [ValidateRange(0,60000)][int]$DwellMs = 100,
     [switch]$Roundtrip,
-    [switch]$FitOnly
+    [switch]$FitOnly,
+    # Optional limit on each route step's increase in median wait + Fit.
+    [ValidateRange(0,[double]::MaxValue)][double]$MaxFitIncreaseMs
 )
 $ErrorActionPreference = 'Stop'
 $source = Get-Item -LiteralPath $InputPath
@@ -31,7 +33,8 @@ $summary = foreach ($trial in 1..$Trials) {
     $order = if ($trial % 2) { 0,1 } else { 1,0 }
     foreach ($index in $order) {
         $app = $apps[$index]
-        Write-Host "Trial $trial - $($app.Name)"
+        $build = @('Baseline', 'Candidate')[$index]
+        Write-Host "Trial $trial - $build - $($app.Name)"
         $csv = Join-Path $directory "trial-$trial-build-$index.csv"
         $arguments = '--benchmark "{0}" "{1}"' -f $source.FullName,$csv
         if ($PSBoundParameters.ContainsKey('DwellMs')) { $arguments += " $DwellMs" }
@@ -42,12 +45,41 @@ $summary = foreach ($trial in 1..$Trials) {
         $rows = @(Import-Csv -LiteralPath $csv)
         $frames = @($rows | Where-Object phase -eq 'frame')
         if (!$frames.Count) { throw 'Missing frame measurements.' }
-        $shape = ($frames | ForEach-Object { "$($_.position)/$($_.width)x$($_.height)" }) -join ','
-        if ($trial -eq 1 -and $index -eq 0) { $expected = $shape }
-        if ($shape -ne $expected) { throw 'Frame order or dimensions changed between runs.' }
+        # One record per visit. Never mix first open, forward and reverse timings.
+        if ($trial -eq 1 -and $index -eq 0) {
+            if ($Roundtrip -and $frames.Count % 2 -eq 0) { throw 'Incomplete round trip.' }
+            $route = @(foreach ($frame in $frames) {
+                [pscustomobject]@{
+                    Position = [int]$frame.position
+                    Width = [int]$frame.width
+                    Height = [int]$frame.height
+                    Baseline = [double[]]::new($Trials)
+                    Candidate = [double[]]::new($Trials)
+                }
+            })
+        }
+        if ($frames.Count -ne $route.Count) { throw "Frame count changed in $csv." }
+        $ms = @(for ($i = 0; $i -lt $frames.Count; $i++) {
+            $frame = $frames[$i]
+            $step = $route[$i]
+            # A single-file run can start at any index in its containing folder.
+            $position = if (!$source.PSIsContainer) { $step.Position }
+                        elseif ($Roundtrip) { [math]::Min($i + 1, $frames.Count - $i) }
+                        else { $i + 1 }
+            $expected = if ($source.PSIsContainer) { $route[$position - 1] } else { $step }
+            if ($position -ne $frame.position -or $expected.Width -ne $frame.width -or
+                $expected.Height -ne $frame.height -or $expected.Width -le 0 -or $expected.Height -le 0) {
+                throw "Unexpected position or dimensions at step $($i + 1) in $csv."
+            }
+            if ($frame.wait_us -notmatch '^\d+$' -or $frame.fit_draw_us -notmatch '^\d+$') {
+                throw "Invalid timing at step $($i + 1) in $csv."
+            }
+            $fitUs = [double]$frame.wait_us + [double]$frame.fit_draw_us
+            $step.$build[$trial - 1] = $fitUs
+            if ($i -gt 0 -or $frames.Count -eq 1) { $fitUs / 1000 }
+        })
         $timed = $frames
         if ($frames.Count -gt 1) { $timed = $frames[1..($frames.Count-1)] }
-        $ms = @($timed | ForEach-Object { ([double]$_.wait_us + [double]$_.fit_draw_us) / 1000 })
         $orderedMs = @($ms | Sort-Object)
         $p95 = $orderedMs[[int][math]::Ceiling(0.95 * $ms.Count) - 1]
         $private = @($timed | Where-Object private_ws_bytes | ForEach-Object { [double]$_.private_ws_bytes / 1MB })
@@ -55,15 +87,16 @@ $summary = foreach ($trial in 1..$Trials) {
         $memory = $rows[-1]
         [pscustomobject]@{
             Trial = $trial
+            Build = $build
             Version = $frames[0].version
             Frames = $frames.Count
             MedianFitMs = [math]::Round((Get-UltraPxlMedian $ms),2)
             P95FitMs = [math]::Round($p95,2)
             WorstFitMs = [math]::Round($orderedMs[-1],2)
             MedianWaitMs = [math]::Round((Get-UltraPxlMedian $wait),3)
-            MedianPrivateMiB = if ($private.Count) { [math]::Round((Get-UltraPxlMedian $private),2) }
-            LastPrivateMiB = if ($memory.private_ws_bytes) { [math]::Round([double]$memory.private_ws_bytes / 1MB,2) }
-            PeakTotalMiB = if ($memory.peak_total_ws_bytes) { [math]::Round([double]$memory.peak_total_ws_bytes / 1MB,2) }
+            MedianPrivateMiB = $(if ($private.Count) { [math]::Round((Get-UltraPxlMedian $private),2) })
+            LastPrivateMiB = $(if ($memory.private_ws_bytes) { [math]::Round([double]$memory.private_ws_bytes / 1MB,2) })
+            PeakTotalMiB = $(if ($memory.peak_total_ws_bytes) { [math]::Round([double]$memory.peak_total_ws_bytes / 1MB,2) })
         }
     }
 }
@@ -71,4 +104,28 @@ $csvOptions = @{ LiteralPath = (Join-Path $directory 'Summary.csv'); Encoding = 
 if ($PSVersionTable.PSVersion.Major -lt 6) { $csvOptions.NoTypeInformation = $true }
 $summary | Export-Csv @csvOptions
 $summary | Format-Table -AutoSize
+$steps = @(for ($i = 0; $i -lt $route.Count; $i++) {
+    $step = $route[$i]
+    $before = Get-UltraPxlMedian $step.Baseline
+    $after = Get-UltraPxlMedian $step.Candidate
+    [pscustomobject]@{
+        Step = $i + 1
+        Position = $step.Position
+        Width = $step.Width
+        Height = $step.Height
+        BaselineMedianFitMs = $before / 1000
+        CandidateMedianFitMs = $after / 1000
+        DeltaFitMs = ($after - $before) / 1000
+        BaselineWorstFitMs = ($step.Baseline | Measure-Object -Maximum).Maximum / 1000
+        CandidateWorstFitMs = ($step.Candidate | Measure-Object -Maximum).Maximum / 1000
+    }
+})
+$csvOptions.LiteralPath = Join-Path $directory 'Steps.csv'
+$steps | Export-Csv @csvOptions
+Write-Host 'Median Fit by step (candidate minus baseline, five highest deltas including first open)'
+$steps | Sort-Object DeltaFitMs -Descending | Select-Object -First 5 | Format-Table -AutoSize
 Write-Host "Results saved to $directory"
+if ($PSBoundParameters.ContainsKey('MaxFitIncreaseMs')) {
+    $over = @($steps | Where-Object DeltaFitMs -gt $MaxFitIncreaseMs)
+    if ($over.Count) { throw "Median Fit increased by more than $MaxFitIncreaseMs ms at $($over.Count) step(s). See Steps.csv." }
+}

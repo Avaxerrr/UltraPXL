@@ -229,6 +229,49 @@ fn tiled_and_single_texture_match_at_seams_and_rotated_corners() -> Result<()> {
 }
 
 #[test]
+fn panorama_keeps_both_ends_and_center_seam_at_actual_size() -> Result<()> {
+    let surface = Surface::new(false)?;
+    let mut renderer = Renderer::new()?;
+    let mut v = Viewer::new(surface.hwnd, true);
+    v.fullscreen = true;
+    v.chrome = false;
+    v.resize(256, 192, 120, false);
+    v.open(fixtures().join("grid.bmp"));
+    wait_for_frame(&mut v)?;
+    let image = &mut std::sync::Arc::get_mut(&mut v.photo.as_mut().unwrap().1)
+        .unwrap()
+        .image;
+    image.width = 32768;
+    image.height = 192;
+    let row: Vec<u8> = (0..image.width)
+        .flat_map(|x| [x as u8, (x >> 8) as u8, 90, 255])
+        .collect();
+    image.pixels = row.repeat(192);
+    v.view.set_image(32768, 192);
+    v.view.actual();
+    for (dx, first) in [(0., 16256), (40000., 0), (-40000., 32512)] {
+        v.view.pan(dx, 0.);
+        let p = capture(&surface, &mut renderer, &v)?;
+        if p.backend != "flip" {
+            return Ok(());
+        }
+        assert_eq!(p.upload, "tiles");
+        let pixels = p.capture.unwrap();
+        let start = 256 * 96 * 4;
+        for i in 0..256 {
+            let offset = start + i * 4;
+            assert_eq!(
+                &pixels[offset..offset + 3],
+                &row[(first + i) * 4..(first + i) * 4 + 3],
+                "column {}",
+                first + i
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn display_profile_only_affects_pixels_sent_to_the_monitor() -> Result<()> {
     let surface = Surface::new(false)?;
     let mut renderer = Renderer::new()?;
