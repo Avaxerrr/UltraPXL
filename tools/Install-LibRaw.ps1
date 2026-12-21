@@ -3,7 +3,8 @@
 [CmdletBinding()]
 param(
     [string]$TargetDirectory = $(if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $PSScriptRoot '..\target' }),
-    [string]$Archive
+    [string]$Archive,
+    [switch]$Parallel
 )
 $ErrorActionPreference = 'Stop'
 $version = '0.22.3'
@@ -29,6 +30,26 @@ try {
     $stream.Position = 0
     $zip = [System.IO.Compression.ZipArchive]::new($stream, [System.IO.Compression.ZipArchiveMode]::Read)
     try {
+        if ($Parallel) {
+            if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64') {
+                $locator = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
+                $vs = & $locator -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+                if (-not $vs) { throw 'The parallel build requires Visual Studio x64 C++ tools.' }
+                Import-Module (Join-Path $vs 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
+                Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+            }
+            # Compile only the DLL, always in a fresh copy of the verified source.
+            $scratch = Join-Path (Resolve-Path -LiteralPath $cache).ProviderPath ([guid]::NewGuid().ToString())
+            [System.IO.Compression.ZipFileExtensions]::ExtractToDirectory($zip, $scratch)
+            Push-Location (Join-Path $scratch "LibRaw-$version")
+            try {
+                & nmake.exe /nologo /f Makefile.msvc COPT_OPT=/openmp 'DLL=bin\parallel.dll' 'LIBDLL=lib\parallel.lib' 'bin\parallel.dll'
+                if ($LASTEXITCODE) { throw "LibRaw build failed with exit code $LASTEXITCODE" }
+                $built = (Resolve-Path -LiteralPath 'bin\parallel.dll').ProviderPath
+            } finally {
+                Pop-Location
+            }
+        }
         foreach ($profile in 'debug', 'release', 'debug\deps', 'release\deps') {
             $folder = Join-Path $TargetDirectory "$profile\raw"
             New-Item -ItemType Directory -Path $folder -Force | Out-Null
@@ -42,7 +63,13 @@ try {
                 }
                 [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $out, $true)
             }
-            "LibRaw $version, unmodified Win64 binary. Source, binary and license texts available at $source (SHA-256 $hash)." |
+            $accelerated = Join-Path $folder 'libraw-parallel.dll'
+            if ($Parallel) { Copy-Item -LiteralPath $built -Destination $accelerated -Force }
+            $notice = "LibRaw $version, stock Win64 binary. Source, binary and license texts available at $source (SHA-256 $hash)."
+            if (Test-Path -LiteralPath $accelerated) {
+                $notice += " libraw-parallel.dll built from the same source with Makefile.msvc COPT_OPT=/openmp."
+            }
+            $notice |
                 Set-Content -LiteralPath (Join-Path $folder 'SOURCE.txt') -Encoding ASCII
             Write-Output "Staged LibRaw $version in $folder"
         }

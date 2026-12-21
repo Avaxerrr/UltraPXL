@@ -1,10 +1,12 @@
-//! Narrow dynamic binding to the LibRaw 0.22.3 Win64 C API. One library per
-//! process, one private decoder per call. See tools/Install-LibRaw.ps1.
+//! Narrow dynamic binding to the LibRaw 0.22.3 Win64 C API. One private
+//! decoder per call, with optional bounded OpenMP development. See tools/Install-LibRaw.ps1.
 use super::Cancellation;
 use std::{ffi::c_void, os::windows::ffi::OsStrExt, path::Path, ptr::NonNull, sync::OnceLock};
 use windows::{
-    Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
-    core::{PCSTR, PCWSTR},
+    Win32::System::LibraryLoader::{
+        GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+    },
+    core::{PCSTR, PCWSTR, s, w},
 };
 
 // Only this prefix of libraw_data_t is needed. The C API exposes unrotated
@@ -47,12 +49,12 @@ macro_rules! bindings {
         #[allow(non_snake_case)]
         struct Api { $($field: $signature),+ }
         impl Api {
-            fn load() -> Option<Self> {
-                let path = library_path()?;
+            fn load(name: &str) -> Option<Self> {
+                let path = library_path(name)?;
                 let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
                 // SAFETY: absolute UTF-16 path with a trailing NUL. Dependencies
                 // resolve from System32, never from the selected photo's folder.
-                // Keep this one module loaded for the lifetime of the process.
+                // Keep each module loaded for the lifetime of the process.
                 unsafe {
                     let dll = LoadLibraryExW(PCWSTR(wide.as_ptr()), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
                     let api = Api {
@@ -84,7 +86,7 @@ bindings! {
     dcraw_clear_mem: unsafe extern "C" fn(*mut Header),
 }
 
-fn library_path() -> Option<std::path::PathBuf> {
+fn library_path(name: &str) -> Option<std::path::PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
     // Cargo can run unit tests from build/ultrapxl-image/<hash>/out.
@@ -95,7 +97,65 @@ fn library_path() -> Option<std::path::PathBuf> {
     } else {
         dir
     };
-    Some(dir.join("raw").join("libraw.dll"))
+    Some(dir.join("raw").join(name))
+}
+
+// The optional build links MSVC OpenMP. Limit the team on the calling
+// worker only and restore its previous setting on cancellation or failure.
+struct Parallel {
+    api: Api,
+    get: unsafe extern "C" fn() -> i32,
+    set: unsafe extern "C" fn(i32),
+}
+
+impl Parallel {
+    fn load() -> Option<Self> {
+        let api = Api::load("libraw-parallel.dll")?;
+        // SAFETY: the pinned /openmp build keeps its runtime loaded. Bind
+        // the documented omp.h signatures only if both exports exist.
+        unsafe {
+            let omp = GetModuleHandleW(w!("vcomp140.dll")).ok()?;
+            Some(Self {
+                api,
+                get: std::mem::transmute::<
+                    unsafe extern "system" fn() -> isize,
+                    unsafe extern "C" fn() -> i32,
+                >(GetProcAddress(omp, s!("omp_get_max_threads"))?),
+                set: std::mem::transmute::<
+                    unsafe extern "system" fn() -> isize,
+                    unsafe extern "C" fn(i32),
+                >(GetProcAddress(omp, s!("omp_set_num_threads"))?),
+            })
+        }
+    }
+
+    fn enter(&'static self) -> Option<Team> {
+        let cpus = std::thread::available_parallelism().ok()?.get();
+        // SAFETY: bound above. No process-wide environment overrides.
+        let previous = unsafe { (self.get)() };
+        let workers = previous.min(cpus.min(4) as i32);
+        if workers < 2 || !crate::can_open_large(crate::MAX_BYTES) {
+            return None;
+        }
+        // SAFETY: positive team size, restored on this thread by Team.
+        unsafe { (self.set)(workers) };
+        Some(Team {
+            runtime: self,
+            previous,
+        })
+    }
+}
+
+struct Team {
+    runtime: &'static Parallel,
+    previous: i32,
+}
+
+impl Drop for Team {
+    fn drop(&mut self) {
+        // SAFETY: the owning context is thread-bound and outlives LibRaw calls.
+        unsafe { (self.runtime.set)(self.previous) };
+    }
 }
 
 unsafe extern "C" fn progress(token: *const Cancellation, _: i32, _: i32, _: i32) -> i32 {
@@ -107,19 +167,37 @@ pub(super) struct Context<'a> {
     api: &'static Api,
     data: NonNull<Data>,
     cancel: &'a Cancellation,
+    _team: Option<Team>,
 }
 
 impl<'a> Context<'a> {
-    pub fn open(path: &Path, cancel: &'a Cancellation) -> Option<Self> {
+    pub fn open(path: &Path, cancel: &'a Cancellation, develop: bool) -> Option<Self> {
         static API: OnceLock<Option<Api>> = OnceLock::new();
-        let api = API.get_or_init(Api::load).as_ref()?;
+        static PARALLEL: OnceLock<Option<Parallel>> = OnceLock::new();
+        let team = if develop {
+            PARALLEL
+                .get_or_init(Parallel::load)
+                .as_ref()
+                .and_then(Parallel::enter)
+        } else {
+            None
+        };
+        let api = match &team {
+            Some(t) => &t.runtime.api,
+            None => API.get_or_init(|| Api::load("libraw.dll")).as_ref()?,
+        };
         let path = path.canonicalize().ok()?;
         let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
         // SAFETY: the unique context owns its handle until close, including on
         // a failed open. Flag 2 disables stderr data-error reports.
         unsafe {
             let data = NonNull::new((api.init)(2))?;
-            let ctx = Self { api, data, cancel };
+            let ctx = Self {
+                api,
+                data,
+                cancel,
+                _team: team,
+            };
             (api.set_progress_handler)(data.as_ptr(), progress, cancel);
             ((api.open_wfile)(data.as_ptr(), wide.as_ptr()) == 0).then_some(ctx)
         }
@@ -235,4 +313,20 @@ impl Drop for Buffer {
         // SAFETY: only this owner releases the exported image.
         unsafe { (self.api.dcraw_clear_mem)(self.data.as_ptr()) }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn parallel_team_is_bounded_and_restored_if_installed() {
+    static RUNTIME: OnceLock<Option<Parallel>> = OnceLock::new();
+    let Some(runtime) = RUNTIME.get_or_init(Parallel::load) else {
+        return;
+    };
+    // SAFETY: same loaded runtime and thread throughout this check.
+    let size = || unsafe { (runtime.get)() };
+    let before = size();
+    if let Some(_team) = runtime.enter() {
+        assert!((2..=before.min(4)).contains(&size()));
+    }
+    assert_eq!(size(), before);
 }

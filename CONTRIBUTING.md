@@ -30,6 +30,15 @@ Add `-Features` to the last command to exercise the mixed animation gallery, sho
 
 The [five basic test images](crates/ultrapxl-image/tests/fixtures) are tiny grids. They make the basic checks reproducible without downloading photographs. They cannot establish performance on large files. Separate [still fixtures](crates/ultrapxl-image/tests/still) and [animation fixtures](crates/ultrapxl-image/src/animation/fixtures) exercise the extended decoders. The regular suite compares the grids with WIC. The ignored [corpus test](docs/verification.md#reference-pixel-check) accepts your own local reference images.
 
+### Optional HDR AVIF comparison
+
+Use a folder with opaque 10-bit PQ AVIFs tagged with BT.709 primaries and no ICC profile. This check requires at least one matching file. It verifies that the optimized path ran and compares every output byte with heifer’s standard SDR conversion.
+
+```powershell
+$env:ULTRAPXL_PQ_DIR = 'D:\Photos\PQ AVIF samples'
+cargo test --release --locked -p ultrapxl-image --lib pq_pixels_match_reference -- --ignored --nocapture
+```
+
 ### Optional camera corpus
 
 Use the [RAW setup](README.md#camera-raw-setup) first. Choose a folder containing supported camera files and run the full decoder and preview check. This test validates output, cancellation boundaries and the allocation budget on local data.

@@ -54,6 +54,7 @@ pub const SLIDE_RANGE: std::ops::RangeInclusive<u32> = 250..=600_000;
 pub struct Settings {
     pub dark: bool,
     pub wheel: bool,
+    pub raw_preview: bool,
     pub speed: BrowseSpeed,
     pub checkerboard: bool,
     pub topmost: bool,
@@ -100,6 +101,7 @@ impl Settings {
         let mut settings = Self {
             dark,
             wheel: false,
+            raw_preview: true,
             speed: BrowseSpeed::default(),
             checkerboard: false,
             topmost: false,
@@ -114,6 +116,7 @@ impl Settings {
         for line in text.lines() {
             match line.split_once('=') {
                 Some(("dark", v)) => settings.dark = v == "true",
+                Some(("raw_preview", v)) => settings.raw_preview = v != "false",
                 Some(("wheel", v)) => settings.wheel = v == "true",
                 Some(("checkerboard", v)) => settings.checkerboard = v == "true",
                 Some(("topmost", v)) => settings.topmost = v == "true",
@@ -171,9 +174,10 @@ impl Settings {
     }
     fn serialize(&self, r: RECT) -> String {
         let mut text = format!(
-            "dark={}\nwheel={}\nbrowse_ms={}\nmaximized={}\nbounds={},{},{},{}\n",
+            "dark={}\nwheel={}\nraw_preview={}\nbrowse_ms={}\nmaximized={}\nbounds={},{},{},{}\n",
             self.dark,
             self.wheel,
+            self.raw_preview,
             self.speed.interval().as_millis(),
             self.maximized,
             r.left,
@@ -208,7 +212,7 @@ mod tests {
     #[test]
     fn existing_settings_keep_the_original_repeat_interval() {
         let old = Settings::parse("dark=false\nwheel=true\nmaximized=true\n", true);
-        assert!(!old.dark && old.wheel && old.maximized);
+        assert!(!old.dark && old.wheel && old.maximized && old.raw_preview);
         assert_eq!(old.speed.interval(), Duration::from_millis(65));
         for invalid in ["", "browse_ms=0", "browse_ms=9999", "browse_ms=bad"] {
             assert_eq!(Settings::parse(invalid, false).speed, BrowseSpeed::Fast);
@@ -234,11 +238,12 @@ mod tests {
         }
         for sort in SortBy::ALL {
             let mut s = Settings::parse(
-                "key.open=Ctrl+Shift+Z\nslide_ms=6750\ncheckerboard=true\nthumbnails=true\ntopmost=true\ndescending=true",
+                "key.open=Ctrl+Shift+Z\nslide_ms=6750\ncheckerboard=true\nthumbnails=true\nraw_preview=false\ntopmost=true\ndescending=true",
                 false,
             );
             s.sort = sort;
             let loaded = Settings::parse(&s.serialize(RECT::default()), true);
+            assert!(!loaded.raw_preview);
             assert_eq!(loaded.slide_ms, 6750);
             assert_eq!(loaded.sort, sort);
             assert!(

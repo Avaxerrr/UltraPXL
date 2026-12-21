@@ -80,7 +80,8 @@ pub(super) fn dialog() -> Vec<u32> {
     t.check(TOP, [148, 18, 116, 12], "Always on &top");
     t.check(GRID, [18, 34, 116, 12], "Transparency &grid");
     t.check(STRIP, [148, 34, 116, 12], "Thumbnail stri&p");
-    t.check(WHEEL, [18, 50, 200, 12], "Mouse &wheel changes images");
+    t.check(WHEEL, [18, 50, 127, 12], "&Wheel changes images");
+    t.check(RAW_PREVIEW, [148, 50, 116, 12], "RAW camera previews");
 
     t.group([8, 72, 272, 71], "Browsing");
     t.label(18, 86, 78, "S&ort by");

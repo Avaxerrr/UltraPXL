@@ -2,7 +2,7 @@
 
 **A native photo viewer for Windows, written in Rust.** Open a file from Explorer, move through a folder with the arrow keys, and zoom into detail without losing your place.
 
-**0.1.12 preview · Windows x64 · Photos and animated images**
+**0.1.13 preview · Windows x64 · Photos and animated images**
 
 [Build from source](#build-on-windows) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [License status](#license-status)
 
@@ -100,9 +100,11 @@ For the optional Windows x64 decoder, run the [setup script](tools/Install-LibRa
 pwsh -NoProfile -File .\tools\Install-LibRaw.ps1
 ```
 
-Keep the `raw` directory beside `UltraPXL.exe` when copying the viewer. The DLL is loaded on demand and needs the Microsoft Visual C++ runtime. The app also works without it. In that case Windows handles camera formats where a suitable codec is installed.
+For faster development, add `-Parallel` to the setup command. This also builds `libraw-parallel.dll` from the same source using Visual Studio x64 C++ tools. UltraPXL uses up to four threads on machines with memory to spare. Parallel development can temporarily use more RAM. Without the optional DLL or the Microsoft OpenMP runtime, UltraPXL uses the stock DLL. To switch back to the stock implementation, close UltraPXL and move `libraw-parallel.dll` out of `raw`.
 
-An embedded camera JPEG can appear with a **Camera preview** label while the worker develops the full RAW. The final image can differ in crop, white balance and contrast. Inspection, copying and printing become available when development finishes. Cameras without a usable preview open directly to the developed image. LibRaw input is capped at 512 MiB and the sensor at 67,108,864 pixels.
+Keep the `raw` directory beside `UltraPXL.exe` when copying the viewer. LibRaw loads on demand and needs the Microsoft Visual C++ runtime. The app also works without it. In that case Windows handles camera formats where a suitable codec is installed.
+
+An embedded camera JPEG can appear with a **Camera preview** label while the worker develops the full RAW. Clear **Settings → RAW camera previews** to wait for the developed photo on subsequent selections. The final image can differ from the preview in crop, white balance and contrast. Inspection, copying and printing become available when development finishes. Cameras without a usable preview open directly to the developed image. LibRaw input is capped at 512 MiB and the sensor at 67,108,864 pixels.
 
 ### Development checks
 

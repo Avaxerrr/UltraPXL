@@ -30,6 +30,7 @@ pub struct LoadProfile {
 }
 
 struct Selection {
+    raw_preview: bool,
     cancel: Cancellation,
     first_neighbor: Option<Arc<OnceLock<PathBuf>>>,
     profile: Option<LoadProfile>,
@@ -40,7 +41,7 @@ struct Selection {
 
 impl Selection {
     fn preview(&self) -> Option<Arc<Photo>> {
-        if self.hit.is_some() || !ultrapxl_image::camera_raw(&self.path) {
+        if !self.raw_preview || self.hit.is_some() || !ultrapxl_image::camera_raw(&self.path) {
             return None;
         }
         let rev = revision(&self.path)?;
@@ -83,6 +84,7 @@ struct Flight {
 
 #[derive(Default)]
 struct Queue {
+    skip_raw_preview: bool,
     foreground: Cancellation,
     opening: Option<u64>,
     closed: bool,
@@ -133,6 +135,7 @@ impl Queue {
         self.foreground.cancel();
         self.foreground = Cancellation::default();
         self.pending = Some(Selection {
+            raw_preview: !self.skip_raw_preview,
             cancel: self.foreground.clone(),
             first_neighbor: None,
             profile,
@@ -476,6 +479,10 @@ impl Photos {
                 .expect("photo worker");
         }
         Self(shared)
+    }
+
+    pub(super) fn set_raw_previews(&self, enabled: bool) {
+        self.0.queue.lock().unwrap().skip_raw_preview = !enabled;
     }
 
     pub(super) fn enable_profile(&self) {

@@ -14,14 +14,18 @@ mod native;
 const MAX_SENSOR_PIXELS: u64 = 64 * 1024 * 1024;
 const MAX_PREVIEW_BYTES: usize = 32 << 20;
 
-fn open<'a>(path: &Path, cancel: &'a Cancellation) -> Result<Option<native::Context<'a>>, String> {
+fn open<'a>(
+    path: &Path,
+    cancel: &'a Cancellation,
+    develop: bool,
+) -> Result<Option<native::Context<'a>>, String> {
     if !cancel.current() || !camera_raw(path) {
         return Ok(None);
     }
     if path.metadata().map_err(|e| e.to_string())?.len() > 512 << 20 {
         return Err("RAW file exceeds the 512 MiB encoded size limit.".into());
     }
-    let Some(ctx) = native::Context::open(path, cancel) else {
+    let Some(ctx) = native::Context::open(path, cancel, develop) else {
         return Ok(None);
     };
     let (w, h, _) = ctx.dimensions();
@@ -34,7 +38,7 @@ fn open<'a>(path: &Path, cancel: &'a Cancellation) -> Result<Option<native::Cont
 /// Extract the embedded JPEG if present. The result may differ from the
 /// developed frame in size, crop and color. It is suitable for browsing only.
 pub fn raw_preview(path: &Path, cancel: &Cancellation) -> Option<Image> {
-    let ctx = open(path, cancel).ok()??;
+    let ctx = open(path, cancel, false).ok()??;
     let (_, _, flip) = ctx.dimensions();
     let thumb = ctx.preview()?;
     if !thumb.is_jpeg() {
@@ -85,7 +89,7 @@ pub(super) fn try_decode(
     path: &Path,
     request: &mut Request<'_, impl FnOnce(usize) -> bool>,
 ) -> Result<Option<Image>, String> {
-    let Some(ctx) = open(path, request.cancel)? else {
+    let Some(ctx) = open(path, request.cancel, true)? else {
         request.check()?;
         return Ok(None); // Allow the Windows RAW decoder to try.
     };

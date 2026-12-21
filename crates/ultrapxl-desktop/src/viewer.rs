@@ -499,6 +499,7 @@ impl Viewer {
         self.checkerboard = visible;
     }
     pub fn configure(&mut self, prefs: &crate::prefs::Settings) -> Option<PathBuf> {
+        self.workers.set_raw_previews(prefs.raw_preview);
         self.speed = prefs.speed;
         self.dark = prefs.dark;
         self.set_grid(prefs.checkerboard);

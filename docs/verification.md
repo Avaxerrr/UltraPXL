@@ -79,6 +79,26 @@ The bundled grids verify that both builds visit the same positions and dimension
 
 The historical 0.1.1 comparison used an instrumented build based on `62c85fd` with the 0.1.2 benchmark harness. The original 0.1.1 executable has no benchmark command. The intermediate 0.1.2 and 0.1.3 builds and that instrumented executable are unavailable in the tracked source. For a historical comparison between two tracked versions, use 0.1.5 (`34f72eb`) and 0.1.6 (`ff974d3`).
 
+### Desktop results for 0.1.13
+
+Compared 0.1.12 (`e41d7a2`) with a release build using [parallel LibRaw](../README.md#camera-raw-setup) on the Ryzen 7 7700 / RTX 4070 desktop. Two trials alternated build order with the same files, 65 ms requested dwell and matching positions and dimensions. The table reports worker decode time. It excludes rendering and display latency. Camera previews are separate from full development.
+
+| Input | 0.1.12 | 0.1.13 |
+| --- | ---: | ---: |
+| Orion 4K PQ AVIF, first open | 899–912 ms | 242–256 ms |
+| Pleiades 4K PQ AVIF | 990–1,005 ms | 330–331 ms |
+| Fujifilm X-T2 RAF | 9.32–9.45 s | 3.05 s |
+| Leica M Monochrom DNG | 471–481 ms | 504–507 ms |
+| Six camera files, sum of full decodes | 16.17–16.54 s | 6.88–6.98 s |
+
+**Memory.** Maximum total working set across trials was 217 MiB in both AVIF runs and rose from 652 to 705 MiB on the six-camera route. A preliminary eight-thread RAW run peaked at 798 MiB. The optional build caps the team at four. In separate concurrent single-file checks, 30-second private working set went from 63 to 57 MiB on Orion and 122 to 118 MiB on the X-T2. Idle results are spot checks. System load and filesystem caches were uncontrolled.
+
+**Fidelity.** Both [PQ images](../CONTRIBUTING.md#optional-hdr-avif-comparison) matched heifer’s SDR output byte for byte. This covers opaque 10-bit BT.709 PQ with explicit peak metadata. It does not validate native HDR. Stock and four-thread LibRaw produced identical developed pixel bytes across 17 camera files using the same white balance and transfer settings. The [camera corpus check](../CONTRIBUTING.md#optional-camera-corpus) found 16 embedded JPEG previews. The Sigma fp opened directly. On the X-T2, a 1920 × 1280 preview took about 8 ms and the developed frame was 6032 × 4028.
+
+**Regression checks.** Both debug and release passed 144 tests each. A 60-image 4K JPEG round trip produced 236 navigation samples per build across two runs, excluding first opens. Median / p95 wait plus Fit submission was 3.07 / 9.23 ms before and 3.06 / 7.61 ms after. The hidden native test completed 96 ordered steps and seven feature selections. A separate six-camera route passed ten taps including a reversal with previews enabled and again with previews disabled. The WIC reference comparison matched all 222 images in a mixed-size folder.
+
+The extracted portable build completed 200 positions across eight folders containing 104 files. Each route returned through the same dimensions in reverse order. The large-grid route reached 866 MiB total working set. A separate copy with just the stock RAW DLL developed the Sigma fp sample successfully.
+
 ### Desktop results for 0.1.12
 
 On Windows x64, 141 tests passed in each of the debug and release suites. Both opt-in corpus checks also passed. The WIC comparison matched 451 decodes after applying the same working-space policy to both paths. The camera check covered 17 RAW files. Formatting and Clippy with warnings denied passed. A Direct2D readback check caught and fixed a tile offset at 125% scaling. It now compares single-bitmap and tiled rendering at actual pixels, across seams, corners and all four rotations. A simulated Display P3 monitor test checked that restoring the original display profile restored the original render and left the CPU photo unchanged. This does not measure physical panel output.

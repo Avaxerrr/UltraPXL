@@ -204,6 +204,10 @@ pub struct Workers {
 }
 
 impl Workers {
+    pub fn set_raw_previews(&self, enabled: bool) {
+        self.photos.set_raw_previews(enabled);
+    }
+
     pub fn new(hwnd: HWND) -> Self {
         let results = Arc::new(Mutex::new(Completions::default()));
         let ready = Arc::downgrade(&results);

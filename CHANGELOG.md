@@ -4,6 +4,12 @@
 
 These are development previews. The version numbers identify builds used in testing. The repository history groups 0.1.2 through 0.1.4 in one commit.
 
+## 0.1.13
+
+- Accelerated SDR display of opaque 10-bit BT.709 PQ AVIF images without an ICC profile. Native HDR output remains future work.
+- Added an optional four-thread LibRaw build with a stock decoder fallback. See [setup](README.md#camera-raw-setup) and [measurements](docs/verification.md#desktop-results-for-0113) for the memory trade-off.
+- Added **RAW camera previews** to Settings. Turn it off to show only the developed frame in the main view.
+
 ## 0.1.12
 
 This preview combines milestones 0.1.9 through 0.1.12.

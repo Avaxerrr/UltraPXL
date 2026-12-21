@@ -54,7 +54,7 @@ The following scope is proposed. Each row describes a user-visible acceptance co
 
 | Stage | Proposed coverage | Conditions |
 | --- | --- | --- |
-| 0.1.12 preview | [Current format matrix](../README.md#formats-and-limits), including HEIC, AVIF, JPEG XL, GIF, APNG, WebP and additional raster formats | Still-image limits, a separate animation budget, limited SVG and merged PSD previews, and optional LibRaw or Windows camera decoding |
+| 0.1.13 preview | [Current format matrix](../README.md#formats-and-limits), including HEIC, AVIF, JPEG XL, GIF, APNG, WebP and additional raster formats | Still-image limits, a separate animation budget, limited SVG and merged PSD previews, and optional LibRaw or Windows camera decoding |
 | Further image work | Broader vector and layered document support, camera-specific testing and [color management](color-management.md) | Validate against reference files and profiles, document limitations and measure memory costs. |
 | Later video | Start with one local MP4 sample with H.264 video and audio. Evaluate MOV, MKV, WebM, AVI, M4V, WMV, HEVC, VP9, and AV1 | Test container, video codec, audio codec, and available acceleration together before advertising support. |
 

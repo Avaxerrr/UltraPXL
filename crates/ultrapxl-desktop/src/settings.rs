@@ -27,6 +27,7 @@ const CTRL: i32 = 112;
 const SHIFT: i32 = 113;
 const NOTE: i32 = 114;
 const RESET: i32 = 115;
+const RAW_PREVIEW: i32 = 116;
 
 pub fn show(owner: HWND, mut edit: Settings) -> Option<Settings> {
     let template = layout::dialog();
@@ -81,6 +82,7 @@ fn load(hwnd: HWND, s: Settings) {
     check(hwnd, GRID, s.checkerboard);
     check(hwnd, STRIP, s.thumbnails);
     check(hwnd, WHEEL, s.wheel);
+    check(hwnd, RAW_PREVIEW, s.raw_preview);
     check(hwnd, DESC, s.descending);
     for (i, mode) in SortBy::ALL.into_iter().enumerate() {
         add(hwnd, SORT, mode.label());
@@ -170,6 +172,7 @@ fn collect(hwnd: HWND, s: Settings) -> Result<Settings, String> {
         checkerboard: checked(hwnd, GRID),
         thumbnails: checked(hwnd, STRIP),
         wheel: checked(hwnd, WHEEL),
+        raw_preview: checked(hwnd, RAW_PREVIEW),
         descending: checked(hwnd, DESC),
         sort: *SortBy::ALL
             .get(index(hwnd, SORT))
@@ -250,8 +253,24 @@ mod tests {
             assert!(!hwnd.is_null(), "{}", std::io::Error::last_os_error());
             assert_eq!(IsWindowVisible(hwnd), 0);
             let tab_order = [
-                DARK, TOP, GRID, STRIP, WHEEL, SORT, DESC, SPEED, INTERVAL, ACTION, KEY, CTRL,
-                SHIFT, RESET, IDOK, IDCANCEL, DARK,
+                DARK,
+                TOP,
+                GRID,
+                STRIP,
+                WHEEL,
+                RAW_PREVIEW,
+                SORT,
+                DESC,
+                SPEED,
+                INTERVAL,
+                ACTION,
+                KEY,
+                CTRL,
+                SHIFT,
+                RESET,
+                IDOK,
+                IDCANCEL,
+                DARK,
             ];
             for pair in tab_order.windows(2) {
                 let start = GetDlgItem(hwnd, pair[0]);
@@ -264,6 +283,8 @@ mod tests {
             assert_eq!(index(hwnd, SPEED), 0);
             check(hwnd, GRID, true);
             check(hwnd, STRIP, true);
+            assert!(checked(hwnd, RAW_PREVIEW));
+            check(hwnd, RAW_PREVIEW, false);
             check(hwnd, DESC, true);
             choose(hwnd, SORT, 3);
             choose(hwnd, SPEED, 2);
@@ -286,7 +307,7 @@ mod tests {
             assert_eq!(s.slide_ms, 750);
             assert_eq!(s.speed, BrowseSpeed::Slow);
             assert_eq!(s.sort, SortBy::Type);
-            assert!(s.descending && s.thumbnails && s.checkerboard);
+            assert!(s.descending && s.thumbnails && s.checkerboard && !s.raw_preview);
             assert_ne!(s.shortcuts, Shortcuts::default());
             SendMessageW(hwnd, WM_COMMAND, RESET as usize, 0);
             assert_eq!(edit.shortcuts, Shortcuts::default());

@@ -115,6 +115,13 @@ fn heif(
             stop.cancel();
         }
     });
+    if info.kind == heifer::FileKind::Avif
+        && info.bit_depth == 10
+        && !info.has_alpha
+        && let Some(image) = heif::pq::decode(&mut reader, request, &options, &control)?
+    {
+        return Ok((image, "avif-pq"));
+    }
     let frame = match heifer::decode_reader_srgb_rgba8_with_control(&mut reader, &options, &control)
     {
         Ok(frame) => frame,

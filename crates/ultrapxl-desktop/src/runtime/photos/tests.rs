@@ -336,3 +336,17 @@ fn shutdown_cancels_even_a_promoted_prediction() {
     assert!(!promoted.current());
     assert!(!foreground.current());
 }
+
+#[test]
+fn disabling_camera_previews_keeps_the_full_selection() {
+    let mut q = Queue::default();
+    let path = Path::new("photo.raf");
+    q.select(1, path, None, NONE, AMPLE);
+    assert!(q.selection().unwrap().raw_preview);
+    q.skip_raw_preview = true;
+    q.select(2, path, None, NONE, AMPLE);
+    let job = q.selection().unwrap();
+    assert!(!job.raw_preview);
+    assert_eq!(job.path, path);
+    assert!(job.cancel.current());
+}
