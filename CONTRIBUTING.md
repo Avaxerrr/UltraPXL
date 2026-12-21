@@ -2,7 +2,7 @@
 
 [Project home](README.md) · [Architecture](docs/architecture.md) · [Verification](docs/verification.md) · [Changelog](CHANGELOG.md)
 
-UltraPXL is a Windows still-image viewer preparing for an open-source release. The project license and contribution terms are pending. This guide covers local development, reproducible reports and review.
+UltraPXL is a Windows photo viewer licensed under the [MIT License](LICENSE). By submitting a contribution, you agree to license your original work under the same terms. Identify any third-party code or assets you include and provide their source and license.
 
 ## Set up a checkout
 
@@ -42,7 +42,9 @@ Expand-Archive -LiteralPath .\target\UltraPXL-preview.zip -DestinationPath .\tar
 .\tools\Test-UltraPXL.ps1 -Executable .\target\preview\UltraPXL.exe -Features -Rounds 1
 ```
 
-The archive includes the viewer, installer, `THIRD-PARTY.txt` and the optional `raw` runtime and its notices. It uses an explicit list of files. The inventory includes build dependencies, Cargo license fields and top-level notice texts from the locked Windows dependency graph. Review missing texts, bundled native code, assets and nested notices separately [before publication](#before-publication). For example, `alloc-stdlib 0.2.4` has no top-level license file in its crate archive.
+The archive includes the viewer, installer, `LICENSE`, `THIRD-PARTY.txt` and the optional `raw` runtime and its notices. It uses an explicit list of files. The inventory includes build dependencies, Cargo license fields and top-level notice texts from the locked Windows dependency graph. Review missing texts, bundled native code, assets and nested notices separately [before publication](#before-publication).
+
+The `alloc-stdlib 0.2.4` crate archive omits its top-level license. The [license at its source revision](https://github.com/dropbox/rust-alloc-no-stdlib/blob/ae42d22078b98549e987d2f03d12df7b984fde47/LICENSE) matches the text included under `alloc-no-stdlib 2.0.4` in `THIRD-PARTY.txt` byte for byte. Recheck this when updating either dependency.
 
 ## Per-user installation and testing
 
@@ -141,7 +143,7 @@ Prefer a synthetic or redistributable sample. Check photos, EXIF metadata, scree
 
 ## Before publication
 
-- [ ] Select a project license, include its text and align the three crate manifests and contribution instructions.
+- [x] Include the MIT license in the repository, portable ZIP and installation. Use the same license in all three crates and contribution instructions.
 - [ ] Review dependency licenses, third-party notices and the provenance of bundled fixtures and assets. Include the appropriate notices with the chosen distribution.
 - [ ] Confirm the project name, public reporting channel and release location. Review tracked files and history for personal data before making them public.
 - [ ] For a binary release, verify the supported Windows versions on clean machines, including an integrated GPU. Document installation, removal and any outstanding compatibility issues.
@@ -154,4 +156,4 @@ $metadata = cargo metadata --format-version 1 --locked | ConvertFrom-Json
 $metadata.packages | Where-Object { $_.source } | Sort-Object name, version | Format-Table name, version, license, license_file
 ```
 
-The workspace uses `publish = false` to disable publishing its crates to a package registry. Project licensing is a separate decision.
+The workspace uses `publish = false` to disable publishing its crates to a package registry.

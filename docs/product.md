@@ -79,4 +79,4 @@ Several parts of stages 1–4 are already available. The exit conditions below d
 | 5. Public distribution | License, dependency notices, optional file association registration and packaging | Decide portable versus installer, validate a clean machine and removal, and complete name and license review before public release. |
 | 6. Video | Mixed-folder prototype, then expanded playback | Demonstrate stop/seek correctness and verify the photo-only startup path is unchanged. |
 
-Portable builds and an optional per-user installer are available for testing. Public release still needs clean-machine and monitor validation, an endurance run, a project license, notices and a distribution decision.
+Portable builds and an optional per-user installer are available for testing under the [MIT License](../LICENSE). Public release still needs clean-machine and monitor validation, an endurance run, third-party notice review and a distribution decision.

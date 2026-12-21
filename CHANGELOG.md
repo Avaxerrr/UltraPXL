@@ -4,6 +4,10 @@
 
 These are development previews. The version numbers identify builds used in testing. The repository history groups 0.1.2 through 0.1.4 in one commit.
 
+## Unreleased
+
+- Adopted the [MIT License](LICENSE) for UltraPXL and included it in portable archives and per-user installations.
+
 ## 0.1.16
 
 - Added linked comparison, zoom persistence, pixel sampling, a histogram, expanded EXIF details, a responsive filmstrip, animation stepping and slideshow looping.

@@ -98,7 +98,7 @@ function Remove-OwnedItems($Receipt) {
         if ($empty) { $root.DeleteSubKey($path, $false) }
     }
 
-    foreach ($name in (@('UltraPXL.exe', $scriptFile, $parallel, 'THIRD-PARTY.txt', 'StartMenu') + $runtime)) {
+    foreach ($name in (@('UltraPXL.exe', $scriptFile, $parallel, 'LICENSE', 'THIRD-PARTY.txt', 'StartMenu') + $runtime)) {
         $file = if ($name -eq 'StartMenu') { $shortcut } else { Join-Path $destination $name }
         $hash = $Receipt.Files.$name
         if (!$hash -or !(Test-Path -LiteralPath $file -PathType Leaf)) { continue }
@@ -139,7 +139,14 @@ function Install-Viewer([bool]$Associations) {
     $sourceExe = Get-Item -LiteralPath (Join-Path $Source 'UltraPXL.exe')
     $version = $sourceExe.VersionInfo.ProductVersion
     if (!$version -or $sourceExe.VersionInfo.ProductName -ne 'UltraPXL') { throw 'Unexpected viewer executable.' }
-    $files = @('UltraPXL.exe',$scriptFile)
+    $license = Join-Path $Source 'LICENSE'
+    if (!(Test-Path -LiteralPath $license -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $PSScriptRoot '..\crates\ultrapxl-desktop\Cargo.toml'))) {
+        # A direct Cargo build keeps the project license in the checkout.
+        $license = Join-Path $PSScriptRoot '..\LICENSE'
+    }
+    if (!(Test-Path -LiteralPath $license -PathType Leaf)) { throw 'Missing UltraPXL LICENSE.' }
+    $files = @('UltraPXL.exe',$scriptFile,'LICENSE')
     if (Test-Path -LiteralPath (Join-Path $Source 'THIRD-PARTY.txt')) { $files += 'THIRD-PARTY.txt' }
     if (Test-Path -LiteralPath (Join-Path $Source 'raw\libraw.dll')) {
         $files += $runtime
@@ -171,7 +178,11 @@ function Install-Viewer([bool]$Associations) {
     New-Item -ItemType Directory -Path $destination | Out-Null
     try {
         foreach ($name in $files) {
-            $from = if ($name -eq $scriptFile) { $PSCommandPath } else { Join-Path $Source $name }
+            $from = switch ($name) {
+                $scriptFile { $PSCommandPath }
+                'LICENSE' { $license }
+                default { Join-Path $Source $name }
+            }
             $to = Join-Path $destination $name
             [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to)) | Out-Null
             [IO.File]::Copy($from, $to, $false)
@@ -230,6 +241,9 @@ function Test-Installer {
     $root = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($branch)
     try {
         Install-Viewer $false
+        $expectedLicense = Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '..\LICENSE')
+        $installedLicense = Get-FileHash -LiteralPath (Join-Path $destination 'LICENSE')
+        if ($installedLicense.Hash -ne $expectedLicense.Hash) { throw 'Installed license differs from the project license.' }
         if ($root.OpenSubKey('Software\Classes')) { throw 'Unexpected default registration.' }
         if ((Remove-Viewer) -or (Test-Path -LiteralPath $destination) -or (Test-Path -LiteralPath $shortcut) -or $root.SubKeyCount) {
             throw 'Plain uninstall left files or registration behind.'

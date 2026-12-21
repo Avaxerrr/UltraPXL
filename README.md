@@ -6,7 +6,7 @@
 
 Browse a folder in filename order, pin two photos side by side with **C**, or press **Ctrl+1** to inspect individual pixels. Viewing and rotating leave the source files untouched.
 
-[Build from source](#build-on-windows) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [License status](#license-status)
+[Build from source](#build-on-windows) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
 
 ## Try it
 
@@ -166,6 +166,6 @@ Import-Csv .\target\smoke.csv | Format-Table position, width, height, codec, sou
 
 The CSV includes the codec used for each file, the rendering backend, per-stage draw times, the source of each frame and the bytes held and reserved for preloading. Use `--fit-only` at the end of the command to skip the extra 100% draw. See [how to read the results](docs/verification.md#benchmark-mode) and the [image fidelity requirements](docs/product.md#image-fidelity-and-efficiency).
 
-## License status
+## License
 
-UltraPXL is preparing for an open-source release. No project license has been selected yet. The [publication checklist](CONTRIBUTING.md#before-publication) tracks the remaining decisions.
+UltraPXL is licensed under the [MIT License](LICENSE). Third-party components retain their own licenses. Portable builds include `THIRD-PARTY.txt` and, when bundled, LibRaw notices in `raw`.
