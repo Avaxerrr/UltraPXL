@@ -39,7 +39,15 @@ fn flip_actual_pixels_survive_rotation_resize_and_dpi_changes() -> Result<()> {
             assert_eq!(p.upload, if i + turn == 0 { "create" } else { "none" });
             let pixels = p.capture.unwrap();
             assert_eq!(pixels.len(), w * h * 4);
-            for (n, src) in photo.image.pixels.as_chunks::<4>().0.iter().enumerate() {
+            for (n, src) in photo
+                .image
+                .as_bgra()
+                .unwrap()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .enumerate()
+            {
                 let (x, y) = (n % 3, n / 3);
                 let (x, y) = match turn {
                     0 => (x, y),
@@ -88,15 +96,18 @@ fn large_textures_replace_cleanly_and_pan_to_the_last_pixel() -> Result<()> {
         let image = &mut std::sync::Arc::get_mut(&mut v.photo.as_mut().unwrap().1)
             .unwrap()
             .image;
-        image.width = 2048;
-        image.height = 2048;
-        image.pixels = color.repeat(2048 * 2048);
+        let mut pixels = color.repeat(2048 * 2048);
         let corner = [0, color[0], 200, 255];
-        image
-            .pixels
+        pixels
             .last_chunk_mut::<4>()
             .unwrap()
             .copy_from_slice(&corner);
+        *image = ultrapxl_image::Image {
+            width: 2048,
+            height: 2048,
+            pixels,
+        }
+        .into();
         v.view.set_image(2048, 2048);
         let fit = capture(&surface, &mut renderer, &v)?;
         if fit.backend != "flip" {
@@ -192,15 +203,19 @@ fn tiled_and_single_texture_match_at_seams_and_rotated_corners() -> Result<()> {
     let image = &mut std::sync::Arc::get_mut(&mut v.photo.as_mut().unwrap().1)
         .unwrap()
         .image;
-    image.width = 4100;
-    image.height = 2090;
-    image.pixels = [30u8, 50, 100, 128].repeat(4100 * 2090);
+    let mut pixels = [30u8, 50, 100, 128].repeat(4100 * 2090);
     for y in 0..2090 {
         for x in [0, 1, 2047, 2048, 2049, 4095, 4096, 4099] {
             let start = (y * 4100 + x) * 4;
-            image.pixels[start..start + 4].copy_from_slice(&[y as u8, x as u8, 80, 255]);
+            pixels[start..start + 4].copy_from_slice(&[y as u8, x as u8, 80, 255]);
         }
     }
+    *image = ultrapxl_image::Image {
+        width: 4100,
+        height: 2090,
+        pixels,
+    }
+    .into();
     v.view.set_image(4100, 2090);
     v.view.actual();
     for _ in 0..4 {
@@ -241,12 +256,15 @@ fn panorama_keeps_both_ends_and_center_seam_at_actual_size() -> Result<()> {
     let image = &mut std::sync::Arc::get_mut(&mut v.photo.as_mut().unwrap().1)
         .unwrap()
         .image;
-    image.width = 32768;
-    image.height = 192;
-    let row: Vec<u8> = (0..image.width)
+    let row: Vec<u8> = (0..32768u32)
         .flat_map(|x| [x as u8, (x >> 8) as u8, 90, 255])
         .collect();
-    image.pixels = row.repeat(192);
+    *image = ultrapxl_image::Image {
+        width: 32768,
+        height: 192,
+        pixels: row.repeat(192),
+    }
+    .into();
     v.view.set_image(32768, 192);
     v.view.actual();
     for (dx, first) in [(0., 16256), (40000., 0), (-40000., 32512)] {
@@ -282,7 +300,7 @@ fn display_profile_only_affects_pixels_sent_to_the_monitor() -> Result<()> {
     v.open(fixtures().join("grid.bmp"));
     wait_for_frame(&mut v)?;
     v.view.actual();
-    let original = v.displayed().unwrap().1.image.pixels.clone();
+    let original = v.displayed().unwrap().1.image.as_bgra().unwrap().to_vec();
     let before = capture(&surface, &mut renderer, &v)?;
     if before.backend != "flip" {
         return Ok(());
@@ -296,10 +314,72 @@ fn display_profile_only_affects_pixels_sent_to_the_monitor() -> Result<()> {
         before.capture.as_ref().unwrap(),
         converted.capture.as_ref().unwrap()
     );
-    assert_eq!(v.displayed().unwrap().1.image.pixels, original);
+    assert_eq!(v.displayed().unwrap().1.image.as_bgra().unwrap(), original);
     renderer.display.transform = None;
     renderer.invalidate_pixels();
     let restored = capture(&surface, &mut renderer, &v)?;
     assert!(before.capture == restored.capture);
+    Ok(())
+}
+
+#[test]
+fn packed_tiles_match_bgra_at_seams_with_and_without_display_conversion() -> Result<()> {
+    let surface = Surface::new(false)?;
+    let mut renderer = Renderer::new()?;
+    let mut v = Viewer::new(surface.hwnd, true);
+    v.fullscreen = true;
+    v.chrome = false;
+    v.resize(318, 216, 120, false);
+    v.open(fixtures().join("grid.bmp"));
+    wait_for_frame(&mut v)?;
+    fn swap_frame(v: &mut Viewer, other: &mut ultrapxl_image::Frame, renderer: &mut Renderer) {
+        let photo = std::sync::Arc::get_mut(&mut v.photo.as_mut().unwrap().1).unwrap();
+        std::mem::swap(other, &mut photo.image);
+        renderer.invalidate_pixels();
+    }
+    let (width, height) = (2050, 258);
+    let bgr: Vec<_> = (0..width * height)
+        .flat_map(|i| [i as u8, (i / width) as u8, !(i as u8)])
+        .collect();
+    let pixels = bgr
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .flat_map(|&[b, g, r]| [b, g, r, 255])
+        .collect();
+    std::sync::Arc::get_mut(&mut v.photo.as_mut().unwrap().1)
+        .unwrap()
+        .image = ultrapxl_image::Image {
+        width,
+        height,
+        pixels,
+    }
+    .into();
+    let mut other = ultrapxl_image::Frame::from_bgr(width, height, bgr).unwrap();
+    v.view.set_image(width, height);
+    v.view.actual();
+    let data = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+    for profile in [None, ultrapxl_image::color::Transform::monitor(&data)?] {
+        renderer.display.transform = profile;
+        for _ in 0..4 {
+            for shift in [0., 6000., -6000.] {
+                v.view.pan(shift, shift);
+                let plain = capture(&surface, &mut renderer, &v)?;
+                if plain.backend != "flip" {
+                    return Ok(());
+                }
+                swap_frame(&mut v, &mut other, &mut renderer);
+                let packed = capture(&surface, &mut renderer, &v)?;
+                assert_eq!(packed.upload, "tiles");
+                assert!(
+                    plain.capture == packed.capture,
+                    "turn {}, pan {shift}",
+                    v.view.turns()
+                );
+                swap_frame(&mut v, &mut other, &mut renderer);
+            }
+            v.view.rotate(true);
+        }
+    }
     Ok(())
 }

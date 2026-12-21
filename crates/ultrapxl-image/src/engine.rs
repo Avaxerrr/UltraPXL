@@ -1,6 +1,6 @@
 //! One worker-local engine. Native and Rust codecs share a single output
 //! reservation, including when the native decoder takes over after a failure.
-use super::{Image, jpeg, orientation, png, webp, wic};
+use super::{Frame, Image, jpeg, orientation, png, webp, wic};
 use std::{
     fs::File,
     io::{BufRead, BufReader, Seek},
@@ -71,8 +71,12 @@ impl<A: FnOnce(usize) -> bool> Request<'_, A> {
 
     // Only for verified scanline decoders. The same admission callback and
     // physical/commit headroom checks apply even during fallback.
+    pub fn reserve_raster(&mut self, w: u32, h: u32) -> Result<(), String> {
+        self.reserve_with_limit(w, h, super::MAX_RASTER_BYTES)
+    }
+
     pub fn allocate_raster(&mut self, w: u32, h: u32) -> Result<Image, String> {
-        self.reserve_with_limit(w, h, super::MAX_RASTER_BYTES)?;
+        self.reserve_raster(w, h)?;
         Image::blank(w, h)
     }
 
@@ -119,6 +123,27 @@ impl Decoder {
         admit: impl FnOnce(usize) -> bool,
         cancel: &Cancellation,
     ) -> Result<Image, String> {
+        self.run(path, admit, cancel, false)?.into_image()
+    }
+
+    /// Keep large opaque stills in their native layout where possible.
+    /// Admission always uses the expanded BGRA size, including for predictions.
+    pub fn decode_for_display(
+        &mut self,
+        path: &Path,
+        admit: impl FnOnce(usize) -> bool,
+        cancel: &Cancellation,
+    ) -> Result<Frame, String> {
+        self.run(path, admit, cancel, true)
+    }
+
+    fn run(
+        &mut self,
+        path: &Path,
+        admit: impl FnOnce(usize) -> bool,
+        cancel: &Cancellation,
+        for_display: bool,
+    ) -> Result<Frame, String> {
         self.backend = "";
         let mut request = Request {
             cancel,
@@ -141,33 +166,35 @@ impl Decoder {
             None
         };
         request.check()?;
-        let (mut image, backend) = if !is_jpeg
+        let (mut frame, backend) = if !is_jpeg
             && !is_png
             && !is_webp
             && super::camera_raw(path)
             && let Some(image) = super::raw::try_decode(path, &mut request)?
         {
-            (image, "libraw")
+            (Frame::from(image), "libraw")
         } else if let Some(format) = format {
-            super::still::decode(reader, format, &mut request)?
+            let (image, name) = super::still::decode(reader, format, &mut request)?;
+            (Frame::from(image), name)
         } else if is_webp {
             let (image, tag) = webp::decode(reader, &mut request)?;
-            (orientation::apply(image, tag)?, "webp")
+            (Frame::from(orientation::apply(image, tag)?), "webp")
         } else {
             let tag = orientation::read(&mut reader).unwrap_or(1);
             request.check()?;
             // Preserve 16-bit PNG samples through alpha conversion even when
             // EXIF requests a transpose. Other transposes go through WIC.
+            let compact = for_display && tag == 1 && color.is_none() && !self.animation_candidate;
             let transpose = matches!(tag, 5..=8);
             let candidate = if is_jpeg && !transpose {
                 reader.rewind().map_err(|e| e.to_string())?;
                 jpeg::decode(&mut reader, &mut request)?
                     .map(|image| orientation::apply(image, tag))
                     .transpose()?
-                    .map(|img| (img, "jpeg"))
+                    .map(|img| (Frame::from(img), "jpeg"))
             } else if is_png && (png16 || !transpose) {
                 reader.rewind().map_err(|e| e.to_string())?;
-                png::decode(&mut reader, &mut request, tag)?
+                png::decode(&mut reader, &mut request, tag, compact)?
                     .map(|img| (img, if png16 { "png16" } else { "png" }))
             } else {
                 None
@@ -182,16 +209,21 @@ impl Decoder {
                     Some(context) => context,
                     None => self.wic.insert(wic::Context::new()?),
                 };
-                (context.decode_path(&file, tag, &mut request, path)?, "wic")
+                (
+                    context.decode_path(&file, tag, &mut request, path, compact)?,
+                    "wic",
+                )
             }
         };
         request.check()?;
         if let Some(transform) = color {
+            let mut image = frame.into_image()?;
             transform.apply(&mut image.pixels, cancel)?;
+            frame = image.into();
         }
         request.check()?;
         self.backend = backend;
-        Ok(image)
+        Ok(frame)
     }
 }
 

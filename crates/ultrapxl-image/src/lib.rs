@@ -3,6 +3,8 @@
 pub mod animation;
 pub mod color;
 mod engine;
+mod frame;
+pub use frame::Frame;
 mod jpeg;
 mod orientation;
 mod png;

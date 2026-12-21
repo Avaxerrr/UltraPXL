@@ -126,7 +126,7 @@ impl Player {
             Ok(Some(Frame { image, delay })) => {
                 self.serial = self.serial.wrapping_sub(1);
                 self.frame = Some(Arc::new(Photo {
-                    image,
+                    image: image.into(),
                     revision: source.revision,
                     candidate: false,
                     decode_us: 0,
@@ -159,7 +159,7 @@ mod tests {
         let path = path("gif");
         let rev = revision(&path).unwrap();
         let photo = Photo {
-            image: ultrapxl_image::decode(&path).unwrap(),
+            image: ultrapxl_image::decode(&path).unwrap().into(),
             revision: rev,
             candidate: true,
             decode_us: 0,
@@ -185,7 +185,7 @@ mod tests {
             } else {
                 ([255, 0, 0, 255], 120)
             };
-            assert_eq!(&p.image.pixels[..4], &color);
+            assert_eq!(&p.image.pixel(0, 0), &color);
             assert_eq!(player.remaining(now), Some(Duration::from_millis(ms)));
             assert!(!player.tick(&photo, now));
             now += Duration::from_millis(ms);

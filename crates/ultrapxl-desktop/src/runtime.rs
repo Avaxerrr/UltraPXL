@@ -38,7 +38,7 @@ pub fn revision(path: &Path) -> Option<Revision> {
 }
 
 pub struct Photo {
-    pub image: Image,
+    pub image: ultrapxl_image::Frame,
     pub revision: Revision,
     pub candidate: bool,
     // The original decode may have happened entirely before selection.
@@ -141,7 +141,7 @@ fn decode(
     cancel: &Cancellation,
 ) -> Result<Arc<Photo>, String> {
     let start = std::time::Instant::now();
-    let image = decoder.decode_while(path, admit, cancel)?;
+    let image = decoder.decode_for_display(path, admit, cancel)?;
     let decode_us = start.elapsed().as_micros();
     if !cancel.current() {
         return Err("Decode superseded.".into());
@@ -297,7 +297,7 @@ impl Workers {
         }
     }
     pub fn release(&self, old: Arc<Photo>) {
-        if old.image.pixels.len() >= 8 << 20 && Arc::strong_count(&old) == 1 {
+        if old.image.storage_len() >= 8 << 20 && Arc::strong_count(&old) == 1 {
             let mut slot = self.scan.pending.lock().unwrap();
             if slot.is_none() {
                 *slot = Some(FolderJob::Release(old));
@@ -351,7 +351,8 @@ mod tests {
                     width: 2048,
                     height: 1024,
                     pixels: vec![0; 8 << 20],
-                },
+                }
+                .into(),
                 decode_us: 0,
                 codec: "test",
                 candidate: false,

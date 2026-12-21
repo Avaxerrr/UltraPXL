@@ -20,7 +20,14 @@ Opening a file, clicking Next, and pressing Right all follow the same update pat
 
 UltraPXL owns the selection, memory limits, cancellation, orientation and pixel conversion around existing codecs. Implementing JPEG or PNG decoding algorithms from scratch would add a maintenance burden. The [codec experiments](verification.md#desktop-results-for-016) measured speed and pixel differences against WIC to decide which files benefit from a dedicated Rust path.
 
-Each worker owns one decoder. The engine reads the signature, applies a format policy and returns one oriented, tightly packed BGRA8 image. A request reserves the exact output size before allocating the frame. When a JPEG or PNG adapter requests fallback, its buffers drop before WIC retries on the same file handle. WebP uses a dedicated decoder and returns errors directly. The fallback can reuse only an identical approved shape. Cancellation and budget rejection end the request. No fallback bypasses those decisions.
+Each worker owns one decoder. The engine reads the signature, applies a format policy and returns one oriented image. Each request reserves the expanded BGRA8 size before allocating pixels. When a JPEG or PNG adapter requests fallback, its buffers drop before WIC retries on the same file handle. WebP uses a dedicated decoder and returns errors directly. The fallback can reuse only an identical approved shape. Cancellation and budget rejection end the request. No fallback bypasses those decisions.
+
+`Decoder::decode_for_display` returns a [Frame](../crates/ultrapxl-image/src/frame.rs). A frame normally owns the original premultiplied BGRA8 buffer. Above 384 MiB of expanded pixels, the following decoders can retain opaque 8-bit samples directly when orientation is identity, no embedded color conversion is needed and the file is outside the animation path.
+
+- WIC reads native gray or BGR rows from JPEG, PNG, TIFF or BMP in sequential bands of at most 4 MiB.
+- The Rust PNG path appends grayscale or RGB rows in file order after expansion by the PNG decoder.
+
+This preserves every sample. The ordinary decoder API still returns a contiguous BGRA8 `Image`. Memory admission, prediction and history use `bgra_len()` even when `storage_len()` is smaller. A large grayscale frame cannot enter the prediction cache just because it fits after packing.
 
 | Path | When used | Resource behavior |
 | --- | --- | --- |
@@ -54,7 +61,7 @@ The [details worker](../crates/ultrapxl-desktop/src/runtime/extras.rs) reads up 
 
 ## Full-resolution inspection
 
-The viewer holds the oriented, full-resolution CPU image for the selected photo. Direct2D normally keeps a single bitmap. [Tiled uploads](../crates/ultrapxl-desktop/src/render/tiles.rs) handle frames over 384 MiB, custom display transforms and dimensions above the device’s single bitmap limit. Each visible tile covers up to 2048 × 2048 pixels plus a two-pixel sampling border. Aliased clips prevent double blending between tiles. Fit can require all tiles. Zooming in releases tiles outside the viewport and panning can upload new ones without repeating the file decode. The CPU image always stays complete. The CPU image supports full-size clipboard output and recovery if the graphics device is lost.
+The viewer holds the oriented, full-resolution CPU image for the selected photo. Direct2D normally keeps a single bitmap. [Tiled uploads](../crates/ultrapxl-desktop/src/render/tiles.rs) handle frames over 384 MiB, custom display transforms and dimensions above the device’s single bitmap limit. BGRA tiles cover up to 2048 × 2048 pixels. Packed frames use 1024 × 1024 tiles and share one temporary BGRA upload buffer per paint, about 4 MiB. Both have a two-pixel sampling border. The renderer applies any monitor transform to the expanded tile. Aliased clips prevent double blending between tiles. Fit can require all tiles. Zooming in releases tiles outside the viewport and panning can upload new ones without repeating the file decode. The complete CPU frame also supports device recovery and direct thumbnail sampling. Clipboard and print output can still allocate a full 32-bit bitmap.
 
 These implementation choices preserve full-resolution inspection.
 
@@ -84,7 +91,7 @@ flowchart LR
 | --- | --- |
 | File selection, folder order | Core [gallery](../crates/ultrapxl-core/src/navigation.rs) and [natural ordering](../crates/ultrapxl-core/src/ordering.rs) |
 | View geometry and memory policy | Core [viewport](../crates/ultrapxl-core/src/viewport.rs) and [cache limits](../crates/ultrapxl-core/src/cache.rs) |
-| Decoded image contract, dimensions, file extensions | Image [public types and limits](../crates/ultrapxl-image/src/lib.rs), [codec selection](#decoding-engine) and [orientation](../crates/ultrapxl-image/src/orientation.rs) |
+| Decoded image contract, dimensions, file extensions | Image [public types and limits](../crates/ultrapxl-image/src/lib.rs), [frame storage](../crates/ultrapxl-image/src/frame.rs), [codec selection](#decoding-engine) and [orientation](../crates/ultrapxl-image/src/orientation.rs) |
 | Startup, preferences, shell and clipboard | Desktop [entry point](../crates/ultrapxl-desktop/src/main.rs), [preferences](../crates/ultrapxl-desktop/src/prefs.rs) and [shell](../crates/ultrapxl-desktop/src/shell.rs) |
 | Keyboard, menus, frame and mouse | [Commands](../crates/ultrapxl-desktop/src/commands.rs), [action dispatch](../crates/ultrapxl-desktop/src/window/actions.rs), [frame](../crates/ultrapxl-desktop/src/window/frame.rs) and [pointer handling](../crates/ultrapxl-desktop/src/window/pointer.rs) |
 | Selection, presentation state, tap queue | Desktop [viewer](../crates/ultrapxl-desktop/src/viewer.rs) and [held-key timer](../crates/ultrapxl-desktop/src/window/hold.rs) |

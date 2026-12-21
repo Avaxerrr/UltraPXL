@@ -1,9 +1,11 @@
-//! Keep the full CPU image. Upload just the visible part of very large
+//! Expand and upload just the visible part of very large
 //! images. A two-pixel gutter lets the sampler read across internal edges.
 use super::*;
-use ultrapxl_image::{Cancellation, Image, color::Transform};
+use ultrapxl_image::{Cancellation, Frame, color::Transform};
 
-const STEP: u32 = 2048;
+fn tile_size(img: &Frame) -> u32 {
+    if img.as_bgra().is_some() { 2048 } else { 1024 }
+}
 const PAD: u32 = 2;
 
 struct Tile {
@@ -17,7 +19,7 @@ pub(super) struct Tiles {
     tiles: Vec<Tile>,
 }
 
-fn visible(view: &Viewport, m: &ui::Model<'_>, ratio: f32, img: &Image) -> D2D_RECT_F {
+fn visible(view: &Viewport, m: &ui::Model<'_>, ratio: f32, img: &Frame) -> D2D_RECT_F {
     let (_, _, w, h) = m.canvas();
     let (cx, cy) = view.center();
     let (u, v) = (w * ratio - cx, h * ratio - cy);
@@ -53,6 +55,7 @@ impl Tiles {
         let (view, model, ratio) = canvas;
         let (key, p) = photo;
         let img = &p.image;
+        let step = tile_size(img);
         if self.key != Some(key) {
             self.clear();
             self.key = Some(key);
@@ -61,37 +64,46 @@ impl Tiles {
         let needed = |x: u32, y: u32| {
             (x as f32) < rect.right
                 && (y as f32) < rect.bottom
-                && ((x + STEP) as f32) > rect.left
-                && ((y + STEP) as f32) > rect.top
+                && ((x + step) as f32) > rect.left
+                && ((y + step) as f32) > rect.top
         };
         self.tiles.retain(|t| needed(t.x, t.y));
         let mut uploaded = false;
         let mut scratch = Vec::new();
-        for y in (0..img.height).step_by(STEP as usize) {
-            for x in (0..img.width).step_by(STEP as usize) {
+        for y in (0..img.height).step_by(step as usize) {
+            for x in (0..img.width).step_by(step as usize) {
                 if !needed(x, y) || self.tiles.iter().any(|t| t.x == x && t.y == y) {
                     continue;
                 }
                 let left = x.saturating_sub(PAD);
                 let top = y.saturating_sub(PAD);
-                let width = (x + STEP + PAD).min(img.width) - left;
-                let height = (y + STEP + PAD).min(img.height) - top;
-                let pitch = img.width * 4;
-                let start = (top * pitch + left * 4) as usize;
-                let source = &img.pixels[start..];
-                let (ptr, stride) = if let Some(t) = transform {
-                    scratch.clear();
-                    for row in 0..height {
-                        let i = (row * pitch) as usize;
-                        scratch.extend_from_slice(&source[i..i + width as usize * 4]);
+                let width = (x + step + PAD).min(img.width) - left;
+                let height = (y + step + PAD).min(img.height) - top;
+                let (ptr, stride) = if let Some(bytes) = img.as_bgra()
+                    && transform.is_none()
+                {
+                    let start = ((top * img.width + left) * 4) as usize;
+                    (bytes[start..].as_ptr(), img.width * 4)
+                } else {
+                    // A single bounded upload buffer covers both native packed
+                    // samples and optional monitor conversion.
+                    if scratch.is_empty() {
+                        let size = (img.width.min(step + 2 * PAD)
+                            * img.height.min(step + 2 * PAD)
+                            * 4) as usize;
+                        scratch.try_reserve_exact(size).map_err(|_| {
+                            windows::core::Error::from(windows::Win32::Foundation::E_OUTOFMEMORY)
+                        })?;
+                        scratch.resize(size, 0);
                     }
-                    t.apply(&mut scratch, &Cancellation::default())
-                        .map_err(|_| {
+                    let tile = &mut scratch[..(width * height * 4) as usize];
+                    img.copy_region(left, top, width, tile);
+                    if let Some(t) = transform {
+                        t.apply(tile, &Cancellation::default()).map_err(|_| {
                             windows::core::Error::from(windows::Win32::Foundation::E_FAIL)
                         })?;
+                    }
                     (scratch.as_ptr(), width * 4)
-                } else {
-                    (source.as_ptr(), pitch)
                 };
                 // SAFETY: extents including padding are clamped to the image.
                 // The source lasts through the synchronous copy.
@@ -117,7 +129,8 @@ impl Tiles {
         Ok(uploaded)
     }
 
-    pub(super) fn draw(&self, target: &Target, img: &Image, zoom: f32, ratio: f32) {
+    pub(super) fn draw(&self, target: &Target, img: &Frame, zoom: f32, ratio: f32) {
+        let step = tile_size(img);
         let scale = zoom / ratio;
         let rt = &target.rt;
         for Tile { x, y, bitmap } in &self.tiles {
@@ -127,12 +140,12 @@ impl Tiles {
                 right: r.min(img.width) as f32 * scale,
                 bottom: b.min(img.height) as f32 * scale,
             };
-            let inner = rect(*x, *y, x + STEP, y + STEP);
+            let inner = rect(*x, *y, x + step, y + step);
             let dest = rect(
                 x.saturating_sub(PAD),
                 y.saturating_sub(PAD),
-                x + STEP + PAD,
-                y + STEP + PAD,
+                x + step + PAD,
+                y + step + PAD,
             );
             // SAFETY: the transform is a multiple of 90 degrees. Aliased
             // clips divide the shared pixels between adjacent tiles exactly once.

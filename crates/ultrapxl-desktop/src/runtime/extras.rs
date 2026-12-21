@@ -76,7 +76,7 @@ fn metadata(path: &Path) -> Rows {
     rows
 }
 
-fn thumbnail(src: &Image) -> Arc<Image> {
+fn thumbnail(src: &ultrapxl_image::Frame) -> Arc<Image> {
     let scale = (128. / src.width as f64)
         .min(96. / src.height as f64)
         .min(1.);
@@ -87,8 +87,7 @@ fn thumbnail(src: &Image) -> Arc<Image> {
         for x in 0..width {
             let sy = (2 * y + 1) * src.height / (2 * height);
             let sx = (2 * x + 1) * src.width / (2 * width);
-            let off = ((sy * src.width + sx) * 4) as usize;
-            pixels.extend_from_slice(&src.pixels[off..off + 4]);
+            pixels.extend_from_slice(&src.pixel(sx, sy));
         }
     }
     Arc::new(Image {
@@ -147,7 +146,7 @@ fn spawn() -> Mailbox<Job> {
                 if revision(path) != Some(rev) {
                     continue;
                 }
-                let tile = thumbnail(&image);
+                let tile = thumbnail(&image.into());
                 if cache.len() == 12 {
                     cache.pop_front();
                 }
@@ -265,4 +264,31 @@ fn exif_selects_known_tags_and_handles_missing_metadata() {
         ]
     );
     assert_eq!(metadata(&path)[0].0, "EXIF");
+}
+
+#[test]
+fn packed_thumbnails_match_bgra() {
+    let (width, height) = (377, 191);
+    let samples: Vec<_> = (0..width * height).map(|i| i as u8).collect();
+    let pixels = samples.iter().flat_map(|&v| [v, v, v, 255]).collect();
+    let expected = thumbnail(
+        &Image {
+            width,
+            height,
+            pixels,
+        }
+        .into(),
+    );
+    let rgb = samples.iter().flat_map(|&v| [v; 3]).collect();
+    for src in [
+        ultrapxl_image::Frame::from_gray(width, height, samples).unwrap(),
+        ultrapxl_image::Frame::from_rgb(width, height, rgb).unwrap(),
+    ] {
+        let thumb = thumbnail(&src);
+        assert_eq!(
+            (thumb.width, thumb.height),
+            (expected.width, expected.height)
+        );
+        assert_eq!(thumb.pixels, expected.pixels);
+    }
 }

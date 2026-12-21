@@ -130,3 +130,68 @@ fn fixture_pixels_match_wic() {
 fn corpus_pixels_match_wic() {
     compare_with_wic(std::env::var_os("ULTRAPXL_PARITY_DIR").unwrap().into());
 }
+
+#[test]
+fn ordinary_display_uses_the_original_bgra_layout() {
+    let mut decoder = Decoder::default();
+    for file in
+        std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")).unwrap()
+    {
+        let path = file.unwrap().path();
+        if !crate::supported(&path) {
+            continue;
+        }
+        let full = crate::decode(&path).unwrap();
+        let frame = decoder
+            .decode_for_display(&path, |n| n == full.pixels.len(), &Cancellation::default())
+            .unwrap();
+        assert_eq!(frame.as_bgra().unwrap(), full.pixels);
+        assert_eq!(frame.storage_len(), frame.bgra_len());
+    }
+}
+
+/// Compare display storage to the established BGRA decoder without allocating
+/// another full-size expanded copy of the compact frame.
+#[test]
+#[ignore = "requires ULTRAPXL_LARGE_DIR containing large, opaque raster images"]
+fn large_display_pixels_match_full_decode() {
+    let mut decoder = Decoder::default();
+    let mut packed = 0;
+    let dir = std::env::var_os("ULTRAPXL_LARGE_DIR").unwrap();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if !crate::supported(&path) {
+            continue;
+        }
+        let cancel = Cancellation::default();
+        let mut charge = None;
+        let frame = decoder
+            .decode_for_display(&path, |n| charge.replace(n).is_none(), &cancel)
+            .unwrap();
+        assert_eq!(charge, Some(frame.bgra_len()));
+        let full = decoder.decode_bounded(&path, frame.bgra_len()).unwrap();
+        assert_eq!((frame.width, frame.height), (full.width, full.height));
+        let pitch = frame.width as usize * 4;
+        let mut band = vec![0; pitch * 32];
+        for (i, src) in full.pixels.chunks(band.len()).enumerate() {
+            let dest = &mut band[..src.len()];
+            frame.copy_region(0, (i * 32) as u32, frame.width, dest);
+            assert!(src == dest, "{path:?} differs at band {i}");
+        }
+        eprintln!(
+            "{path:?}: {} / {} bytes",
+            frame.storage_len(),
+            frame.bgra_len()
+        );
+        if frame.storage_len() < frame.bgra_len() {
+            packed += 1;
+            assert!(
+                decoder
+                    .decode_for_display(&path, |n| n <= frame.storage_len(), &cancel)
+                    .unwrap_err()
+                    .contains("budget")
+            );
+        }
+    }
+    assert!(packed > 0, "no compact images found");
+}

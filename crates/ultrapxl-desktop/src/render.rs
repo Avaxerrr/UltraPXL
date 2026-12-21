@@ -220,7 +220,8 @@ impl Renderer {
                 p.target_us = p.lap();
             }
             let tiled = photo.is_some_and(|(_, p)| {
-                p.image.pixels.len() > ultrapxl_image::NORMAL_FRAME_BYTES
+                p.image.as_bgra().is_none()
+                    || p.image.bgra_len() > ultrapxl_image::NORMAL_FRAME_BYTES
                     || self.display.transform.is_some()
                     || p.image.width.max(p.image.height) > rt.GetMaximumBitmapSize()
             });
@@ -244,19 +245,20 @@ impl Renderer {
                 }
                 Some((id, p)) if self.bitmap.as_ref().map(|b| b.0) != Some(id) => {
                     let img = &p.image;
+                    let data = img.as_bgra().expect("packed frames are always tiled");
                     let pixels = D2D_SIZE_U {
                         width: img.width,
                         height: img.height,
                     };
                     let pitch = img.width * 4;
-                    assert_eq!(img.pixels.len(), pitch as usize * img.height as usize);
+                    assert_eq!(data.len(), pitch as usize * img.height as usize);
                     // The previous draw has finished. Replace every pixel on
                     // a compatible bitmap before binding it to a new photo.
                     if let Some((old_id, b)) = &mut self.bitmap
                         && b.GetPixelSize() == pixels
-                        && target.backend.reuse(img.pixels.len())
+                        && target.backend.reuse(data.len())
                     {
-                        b.CopyFromMemory(None, img.pixels.as_ptr().cast(), pitch)?;
+                        b.CopyFromMemory(None, data.as_ptr().cast(), pitch)?;
                         *old_id = id;
                         if let Some(p) = &mut profile {
                             p.upload = "reuse";
@@ -265,7 +267,7 @@ impl Renderer {
                         self.bitmap = None;
                         let b = rt.CreateBitmap(
                             pixels,
-                            Some(img.pixels.as_ptr().cast()),
+                            Some(data.as_ptr().cast()),
                             pitch,
                             &D2D1_BITMAP_PROPERTIES {
                                 pixelFormat: D2D1_PIXEL_FORMAT {

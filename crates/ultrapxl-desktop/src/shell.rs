@@ -158,7 +158,7 @@ fn fs_regular(path: &Path) -> bool {
 
 const HEADER: usize = 40;
 
-fn write_dib(image: &ultrapxl_image::Image, turns: u8, out: &mut [u8]) {
+fn write_dib(image: &ultrapxl_image::Frame, turns: u8, out: &mut [u8]) {
     let (w, h) = (image.width as usize, image.height as usize);
     let (width, height) = if turns % 2 == 1 { (h, w) } else { (w, h) };
     // CF_DIB, top-down 32-bit BI_RGB. Composite premultiplied alpha on white.
@@ -169,8 +169,7 @@ fn write_dib(image: &ultrapxl_image::Image, turns: u8, out: &mut [u8]) {
     {
         out[i * 4..][..4].copy_from_slice(&n.to_le_bytes());
     }
-    let src = image.pixels.as_chunks::<4>().0;
-    let dst = out[HEADER..].as_chunks_mut::<4>().0;
+    let bits = &mut out[HEADER..];
     let flatten = |[b, g, r, a]: [u8; 4]| {
         let white = 255 - a;
         [
@@ -180,21 +179,53 @@ fn write_dib(image: &ultrapxl_image::Image, turns: u8, out: &mut [u8]) {
             255,
         ]
     };
-    if turns.is_multiple_of(4) {
-        for (to, from) in dst.iter_mut().zip(src) {
-            *to = flatten(*from);
+    if turns.is_multiple_of(2) {
+        if let Some(src) = image.as_bgra() {
+            let dst = bits.as_chunks_mut::<4>().0;
+            let src = src.as_chunks::<4>().0;
+            if turns.is_multiple_of(4) {
+                for (to, from) in dst.iter_mut().zip(src) {
+                    *to = flatten(*from);
+                }
+            } else {
+                for (to, from) in dst.iter_mut().rev().zip(src) {
+                    *to = flatten(*from);
+                }
+            }
+        } else {
+            // Compact frames are opaque. Expand directly into the DIB.
+            image.copy_region(0, 0, image.width, bits);
+            if !turns.is_multiple_of(4) {
+                bits.as_chunks_mut::<4>().0.reverse();
+            }
         }
         return;
     }
-    for (i, px) in src.iter().enumerate() {
-        let (x, y) = (i % w, i / w);
-        let j = match turns % 4 {
-            1 => x * h + h - 1 - y,
-            2 => w * h - 1 - i,
-            3 => (w - 1 - x) * h + y,
-            _ => i,
-        };
-        dst[j] = flatten(*px);
+    // Rotate small blocks so both the source and destination are accessed
+    // in short adjacent runs, with only 16 KiB of extra space.
+    const EDGE: usize = 64;
+    let mut tile = [0; EDGE * EDGE * 4];
+    let dst = bits.as_chunks_mut::<4>().0;
+    let clockwise = turns % 4 == 1;
+    for y in (0..h).step_by(EDGE) {
+        let rows = (h - y).min(EDGE);
+        for x in (0..w).step_by(EDGE) {
+            let cols = (w - x).min(EDGE);
+            let block = &mut tile[..rows * cols * 4];
+            image.copy_region(x as u32, y as u32, cols as u32, block);
+            let src = block.as_chunks::<4>().0;
+            for i in 0..cols {
+                let start = if clockwise {
+                    (x + i) * h + h - y - rows
+                } else {
+                    (w - 1 - x - i) * h + y
+                };
+                for (j, pixel) in dst[start..start + rows].iter_mut().enumerate() {
+                    let row = if clockwise { rows - 1 - j } else { j };
+                    *pixel = flatten(src[row * cols + i]);
+                }
+            }
+        }
     }
 }
 
@@ -202,7 +233,7 @@ pub fn copy(hwnd: HWND, path: &Path, image: Option<(&Photo, u8)>) {
     if let Some((photo, turns)) = image {
         // Write directly into the Windows clipboard block. A staging Vec
         // would briefly duplicate the full-resolution image again.
-        clipboard(hwnd, 8, HEADER + photo.image.pixels.len(), |dst| {
+        clipboard(hwnd, 8, HEADER + photo.image.bgra_len(), |dst| {
             write_dib(&photo.image, turns, dst)
         });
     } else {
@@ -252,7 +283,8 @@ fn clipboard_writes_full_oriented_pixels_directly() {
         pixels: vec![
             1, 2, 3, 255, 2, 0, 0, 255, 3, 0, 0, 255, 4, 0, 0, 255, 5, 0, 0, 255, 0, 0, 0, 0,
         ],
-    };
+    }
+    .into();
     let mut buf = [0xaa; HEADER + 24];
     for (t, expected) in [
         [1, 2, 3, 4, 5, 255],
@@ -276,5 +308,31 @@ fn clipboard_writes_full_oriented_pixels_directly() {
         assert!(px.iter().map(|p| p[0]).eq(expected));
         assert!(px.contains(&[1, 2, 3, 255]));
         assert!(px.contains(&[255; 4]));
+    }
+}
+
+#[test]
+fn compact_clipboard_rotates_partial_blocks_without_losing_pixels() {
+    let (w, h) = (131usize, 73usize);
+    let gray: Vec<_> = (0..w * h).map(|i| i as u8).collect();
+    let frame = ultrapxl_image::Frame::from_gray(w as u32, h as u32, gray).unwrap();
+    assert!(frame.as_bgra().is_none());
+    let mut out = vec![0; HEADER + frame.bgra_len()];
+    assert_eq!(out.len(), HEADER + w * h * 4);
+    for turn in 0..4 {
+        write_dib(&frame, turn, &mut out);
+        let pixels = out[HEADER..].as_chunks::<4>().0;
+        for y in 0..h {
+            for x in 0..w {
+                let i = [
+                    y * w + x,
+                    x * h + h - 1 - y,
+                    (h - y) * w - 1 - x,
+                    (w - 1 - x) * h + y,
+                ];
+                let v = (y * w + x) as u8;
+                assert_eq!(pixels[i[turn as usize]], [v, v, v, 255]);
+            }
+        }
     }
 }

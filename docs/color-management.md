@@ -2,9 +2,9 @@
 
 [Project home](../README.md) · [Architecture](architecture.md) · [Verification](verification.md)
 
-## SDR behavior in 0.1.14
+## SDR behavior in 0.1.15
 
-The working frame is an oriented, premultiplied 8-bit BGRA image in an sRGB working space. At 100% zoom one decoded pixel maps to one physical screen pixel. A display transform can change that pixel’s color while preserving its position.
+The renderer receives oriented, premultiplied 8-bit BGRA pixels in an sRGB working space. Some [large opaque frames](architecture.md#decoding-engine) retain their grayscale or color samples in RAM. Upload expands those samples to BGRA with alpha 255 before the monitor transform. At 100% zoom one decoded pixel maps to one physical screen pixel. A display transform can change that pixel’s color while preserving its position.
 
 ### Source profiles
 

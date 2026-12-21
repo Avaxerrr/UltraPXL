@@ -2,7 +2,7 @@
 
 **A native photo viewer for Windows, written in Rust.** Open a file from Explorer, move through a folder with the arrow keys, and zoom into detail without losing your place.
 
-**0.1.14 preview · Windows x64 · Photos and animated images**
+**0.1.15 preview · Windows x64 · Photos and animated images**
 
 [Build from source](#build-on-windows) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [License status](#license-status)
 
@@ -49,7 +49,11 @@ By default, UltraPXL browses the current folder in natural filename order (`2.jp
 | TIFF (`.tif`, `.tiff`) | First page |
 | ICO | Largest readable entry by pixel area among the first 256 entries |
 
-The [extension list](crates/ultrapxl-image/src/lib.rs) controls folder browsing and the Open dialog. The decoder checks the file contents. JPEG, PNG, TIFF and BMP stills can reach 32,768 pixels on either side with a maximum decoded frame of 1 GiB. Other decoders keep limits of 16,384 pixels per side and 512 MiB or less. Codec-specific limits still apply. Frames above 384 MiB require memory load below 75% and at least eight times the frame size in both available physical memory and commit headroom. A large image still needs one full CPU buffer. The viewer uploads visible tiles to the GPU as you pan. Video, automatic file associations and an installer are planned for later.
+The [extension list](crates/ultrapxl-image/src/lib.rs) controls folder browsing and the Open dialog. The decoder checks the file contents. JPEG, PNG, TIFF and BMP stills can reach 32,768 pixels on either side with a maximum decoded frame of 1 GiB. Other decoders keep limits of 16,384 pixels per side and 512 MiB or less. Codec-specific limits still apply. Frames above 384 MiB require memory load below 75% and at least eight times the frame size in both available physical memory and commit headroom. These checks use the full four-byte display size. Video memory and decoder workspace are separate.
+
+UltraPXL keeps every decoded pixel in RAM so you can zoom and pan without reopening the file. For eligible large, opaque images it stores one byte per grayscale pixel or three per color pixel. A 12,288 × 12,288 grayscale photo then needs 144 MiB for the pixels instead of 576 MiB. The viewer expands visible tiles as it sends them to the GPU. Fit can require the whole image. See [memory and timing measurements](docs/verification.md#desktop-results-for-0115).
+
+Video, automatic file associations and an installer are planned for later.
 
 Playback has a separate limit of 48 MiB per decoded canvas. Larger animations keep their still image when decodable. SVG previews are limited to 4 MiB of UTF-8 input and 16,777,216 pixels. The [camera extension list](crates/ultrapxl-image/src/still.rs) includes CR2, CR3, NEF, NRW, ARW, ORF, RW2, RAF, PEF, SRW and DNG.
 

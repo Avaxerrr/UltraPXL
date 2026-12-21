@@ -30,6 +30,15 @@ Add `-Features` to the last command to exercise the mixed animation gallery, sho
 
 The [five basic test images](crates/ultrapxl-image/tests/fixtures) are tiny grids. They make the basic checks reproducible without downloading photographs. They cannot establish performance on large files. Separate [still fixtures](crates/ultrapxl-image/tests/still) and [animation fixtures](crates/ultrapxl-image/src/animation/fixtures) exercise the extended decoders. The regular suite compares the grids with WIC. The ignored [corpus test](docs/verification.md#reference-pixel-check) accepts your own local reference images.
 
+### Optional large image comparison
+
+Choose a folder with at least one opaque 8-bit grayscale or RGB image above 384 MiB in BGRA, such as a 12,288 × 12,288 grayscale PNG without rotation or a color profile. The test holds both the full BGRA reference and the display frame. It checks dimensions, every output byte and the memory reservation. It fails if no file uses compact storage.
+
+```powershell
+$env:ULTRAPXL_LARGE_DIR = 'D:\Photos\Large rasters'
+cargo test --release --locked -p ultrapxl-image --lib large_display_pixels_match_full_decode -- --ignored --nocapture
+```
+
 ### Optional HDR AVIF comparison
 
 Use a folder with opaque 10-bit AVIFs tagged BT.709 PQ, BT.2020 PQ or BT.2020 HLG, without an ICC profile. This check requires at least one matching file. It verifies that the optimized path ran and compares every output byte with heifer’s standard SDR conversion.

@@ -1,5 +1,5 @@
 //! Stream 16-bit and dense non-interlaced 8-bit PNGs into premultiplied BGRA.
-use super::{Image, engine::Request};
+use super::{Frame, Image, engine::Request};
 use ::png::{BitDepth, ColorType, Decoder, Transformations};
 use std::{
     fs::File,
@@ -110,7 +110,8 @@ pub(super) fn decode(
     reader: &mut BufReader<File>,
     request: &mut Request<'_, impl FnOnce(usize) -> bool>,
     tag: u16,
-) -> Result<Option<Image>, String> {
+    compact: bool,
+) -> Result<Option<Frame>, String> {
     let Ok(meta) = reader.get_ref().metadata() else {
         return Ok(None);
     };
@@ -135,6 +136,38 @@ pub(super) fn decode(
         _ => return Ok(None),
     };
     let (w, h) = info.size();
+    if compact
+        && depth == BitDepth::Eight
+        && matches!(kind, ColorType::Grayscale | ColorType::Rgb)
+        && Image::byte_len(w, h)? > super::NORMAL_FRAME_BYTES
+    {
+        request.reserve_raster(w, h)?;
+        let pitch = w as usize * kind.samples();
+        let mut data = Vec::new();
+        data.try_reserve_exact(pitch * h as usize)
+            .map_err(|_| "Insufficient memory to open this image.")?;
+        for y in 0..h {
+            if y % 32 == 0 {
+                request.check()?;
+            }
+            let Ok(Some(src)) = png.next_row() else {
+                return Ok(None);
+            };
+            if src.data().len() != pitch {
+                return Ok(None);
+            }
+            data.extend_from_slice(src.data());
+        }
+        if !matches!(png.next_row(), Ok(None)) || png.finish().is_err() {
+            return Ok(None);
+        }
+        return if kind == ColorType::Grayscale {
+            Frame::from_gray(w, h, data)
+        } else {
+            Frame::from_rgb(w, h, data)
+        }
+        .map(Some);
+    }
     let pitch = w as usize * 4;
     let mut image = request.allocate_raster(w, h)?;
     let transpose = !info.interlaced && matches!(tag, 5..=8);
@@ -188,9 +221,9 @@ pub(super) fn decode(
     }
     request.check()?;
     if transpose {
-        Ok(Some(image))
+        Ok(Some(image.into()))
     } else {
-        super::orientation::apply(image, tag).map(Some)
+        super::orientation::apply(image, tag).map(|i| Some(i.into()))
     }
 }
 

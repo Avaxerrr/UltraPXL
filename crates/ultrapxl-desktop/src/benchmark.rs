@@ -182,7 +182,15 @@ fn sample(out: &mut impl Write, phase: &str, v: &Viewer, frame: &Frame) -> Resul
     if let Some(setup) = frame.startup_target_us {
         write!(out, "{setup}")?;
     }
-    writeln!(out, ",{},{},{}", p.backend, p.present_us, load.codec)?;
+    writeln!(
+        out,
+        ",{},{},{},{},{}",
+        p.backend,
+        p.present_us,
+        load.codec,
+        img.storage_len(),
+        img.bgra_len()
+    )?;
     out.flush()?;
     Ok(())
 }
@@ -233,7 +241,7 @@ fn measure(input: PathBuf, output: PathBuf, options: Options, entered: Instant) 
         concat!(
             "version,phase,position,width,height,wait_us,fit_draw_us,actual_draw_us,private_ws_bytes,private_commit_bytes,peak_total_ws_bytes,",
             "fit_target_us,fit_upload,fit_upload_us,fit_record_us,fit_end_draw_us,first_fit_us,presentation,",
-            "source,lookup_us,revision_us,decode_us,reserved_bytes,cached_bytes,startup_target_us,backend,fit_present_us,codec"
+            "source,lookup_us,revision_us,decode_us,reserved_bytes,cached_bytes,startup_target_us,backend,fit_present_us,codec,stored_frame_bytes,bgra_frame_bytes"
         )
     )?;
     let mut start = Instant::now();
@@ -449,6 +457,8 @@ mod tests {
                 let value = |key: &str| cells[header.iter().position(|name| *name == key).unwrap()];
                 let us = |key| value(key).parse::<u128>().unwrap();
                 assert_eq!(value("presentation"), mode);
+                assert_eq!(us("stored_frame_bytes"), us("bgra_frame_bytes"));
+                assert_eq!(us("bgra_frame_bytes"), us("width") * us("height") * 4);
                 assert!(matches!(value("codec"), "wic" | "jpeg" | "png" | "webp"));
                 assert!(matches!(value("backend"), "flip" | "hwnd"));
                 if mode == "immediate" {

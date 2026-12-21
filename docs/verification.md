@@ -45,9 +45,10 @@ The default benchmark keeps the original CSV columns first. All time columns end
 | `source` | `ready` for a decoded neighbor, `in_flight` for a promoted prediction, `history` for a retained previous frame, `demand` for a fresh decode including stale cache fallback. |
 | `lookup_us`, `revision_us` | Selection lookup inside the scheduler and the worker's validation of the selected file's metadata. |
 | `decode_us` | Original file decode including reading, conversion, orientation and output allocation. Can overlap earlier frames. Never add it to navigation wait. |
+| `stored_frame_bytes`, `bgra_frame_bytes` | Added in 0.1.15. Pixel bytes held in the selected CPU frame and its equivalent at four bytes per pixel. Both exclude codec scratch space, GPU resources and any outgoing photo. |
 | `cached_bytes`, `reserved_bytes` | Ready speculative pixels including history and outstanding speculative output reservations sampled when writing each row. Excludes selected pixels, retired allocations and graphics resources. |
 | `startup_target_us`, `first_fit_us` | First render target setup inside the initial wait, and benchmark entry through first Fit submission respectively. Neither is full process launch time. |
-| `fit_target_us`, `fit_upload`, `fit_upload_us` | Per-draw target check, upload path (create, reuse or none) and texture update time. |
+| `fit_target_us`, `fit_upload`, `fit_upload_us` | Per-draw target check, upload path (create, reuse, tiles or none) and texture update time. |
 | `fit_record_us`, `fit_end_draw_us` | Draw command recording including UI, and time inside Direct2D EndDraw. The latter can include presentation waits. Both are part of `fit_draw_us`. |
 | `presentation` | Default synchronized presentation or an immediate diagnostic run. |
 | `backend`, `fit_present_us` | Added in 0.1.5. For `flip`, the separate DXGI Present duration is included in `fit_draw_us`. For `hwnd`, presentation occurs inside EndDraw and the separate column is zero. |
@@ -80,6 +81,25 @@ cargo build --release --locked
 The bundled grids verify that both builds visit the same positions and dimensions. For useful timings, replace `-InputPath` with a local folder containing representative images. Include a mix of small and large files, EXIF rotations and transparent images. Record their order, dimensions and sizes. The [measurement protocol](#measurement-protocol) explains which runs are comparable.
 
 The historical 0.1.1 comparison used an instrumented build based on `62c85fd` with the 0.1.2 benchmark harness. The original 0.1.1 executable has no benchmark command. The intermediate 0.1.2 and 0.1.3 builds and that instrumented executable are unavailable in the tracked source. For a historical comparison between two tracked versions, use 0.1.5 (`34f72eb`) and 0.1.6 (`ff974d3`).
+
+### Desktop results for 0.1.15
+
+Compared Windows x64 releases 0.1.14 (`9a36c30`) and 0.1.15 on a Ryzen 7 7700 and RTX 4070. Each route ran twice per build in alternating order with a 65 ms dwell and synchronized flip presentation. The visits matched in order, dimensions and codec. The table gives the median selection wait plus Fit draw, excluding the first open except for the single-image route. Peak memory is the highest total process working set on the whole route. Dedicated GPU memory is separate. These hidden-window tests measure submission, not when the pixels reach the display.
+
+| Route and timed selection | Wait + Fit, 0.1.14 → 0.1.15 | Peak MiB, 0.1.14 → 0.1.15 |
+| --- | ---: | ---: |
+| Three 151 MP grayscale PNG, JPEG and TIFF grids, round trip | 303 → 217 ms | 1,222 → 353 |
+| 6,500 × 16,000 opaque PNG on a three-image route with transparency | 134 → 132 ms | 866 → 767 |
+| Single 16,384 × 16,384 dense RGB PNG | 1,697 → 1,593 ms | 1,092 → 832 |
+| 60 ordinary 4K JPEGs, 119 visits per run | 3.46 → 3.58 ms | 235 → 234 |
+
+**Trade-offs.** Each grayscale grid retained 144 MiB of samples instead of 576 MiB. The median Fit draw alone rose from 66 to 74 ms and the subsequent 100% draw from 4.0 to 5.4 ms. For the two opaque color PNGs the Fit draw rose from 44 to 61 ms and 117 to 145 ms. Expanding samples for upload takes time, particularly when Fit needs the entire frame. Faster decoding offset that cost in these runs. There were only two observations per build for each color image. Ordinary 4K frames kept the same layout and had 228 ready predictions out of 236 selections in each build. Their 95th percentile wait plus Fit was 9.07 and 8.98 ms.
+
+**Why keep all samples?** Reading isolated 1024 × 1024 regions near the bottom of a 151 MP grid through WIC took about 140 ms for PNG and 53 ms for JPEG in a local probe. The viewer reads sequentially once, then expands visible regions from RAM. This avoids repeated file reads while panning. Full-frame exports, overlapping selections and driver allocations can still increase memory use.
+
+**Checks.** [Full-frame comparisons](../CONTRIBUTING.md#optional-large-image-comparison) matched every expanded byte for seven files, including five compact frames, an alpha grid and a narrow panorama. A separate 222-photo corpus matched WIC. Hardware readback compared packed and BGRA tiles at actual size across rotations and pans with and without a display profile. Tests also cover thumbnails, print preparation and clipboard layout. The extracted portable build visited 225 positions across 11 galleries in order.
+
+A separate native input test mixed small files and the three 151 MP grids. Each build completed two runs of 19 ordered steps and three inspections, including held keys, reversals, panning and rotation. With the last large TIFF displayed for 5.5 seconds, private working set fell from 690–726 MiB to 247–281 MiB. Peak total working set across this route fell from 1,421–1,437 MiB to 510–556 MiB. The test checked window titles for order. It cannot establish visible pacing.
 
 ### Desktop results for 0.1.14
 

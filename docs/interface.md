@@ -2,7 +2,7 @@
 
 [Project home](../README.md) · [Product](product.md) · [Architecture](architecture.md) · [Verification](verification.md)
 
-For the controls available in 0.1.14, see [input defaults](#input-defaults). The layout, frame contract, appearance and design review describe design goals. Accessibility, high contrast, Snap and multi-monitor behavior still need validation.
+For the controls available in 0.1.15, see [input defaults](#input-defaults). The layout, frame contract, appearance and design review describe design goals. Accessibility, high contrast, Snap and multi-monitor behavior still need validation.
 
 **Agreed direction.** A modern, minimalist custom Windows frame around the photograph. Keep the classic viewer's centered controls and direct access to common actions. Preserve normal Windows behavior.
 

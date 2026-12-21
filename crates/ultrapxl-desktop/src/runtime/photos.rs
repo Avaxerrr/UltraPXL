@@ -48,7 +48,7 @@ impl Selection {
         let image = ultrapxl_image::raw_preview(&self.path, &self.cancel)?;
         (self.cancel.current() && revision(&self.path) == Some(rev)).then(|| {
             Arc::new(Photo {
-                image,
+                image: image.into(),
                 revision: rev,
                 candidate: false,
                 decode_us: 0,
@@ -223,13 +223,12 @@ impl Queue {
         }
     }
 
+    // Charge the expanded size. A compact giant still must never enter
+    // the preload or reversal cache simply because it has fewer channels.
     fn occupied(&self) -> usize {
-        let ready: usize = self.ready.iter().map(|(_, p)| p.image.pixels.len()).sum();
+        let ready: usize = self.ready.iter().map(|(_, p)| p.image.bgra_len()).sum();
         let reserved = self.reserved();
-        let back = self
-            .history
-            .as_ref()
-            .map_or(0, |(_, p)| p.image.pixels.len());
+        let back = self.history.as_ref().map_or(0, |(_, p)| p.image.bgra_len());
         ready + reserved + back
     }
 
@@ -246,7 +245,7 @@ impl Queue {
         if self
             .history
             .as_ref()
-            .is_some_and(|(_, back)| !policy.retain_history(back.image.pixels.len(), total))
+            .is_some_and(|(_, back)| !policy.retain_history(back.image.bgra_len(), total))
         {
             self.history = None;
         }
@@ -456,8 +455,7 @@ impl Photos {
                                     .and_then(|cell| cell.get())
                                     .filter(|_| {
                                         result.as_ref().is_ok_and(|p| {
-                                            p.image.pixels.len()
-                                                <= ultrapxl_image::NORMAL_FRAME_BYTES
+                                            p.image.bgra_len() <= ultrapxl_image::NORMAL_FRAME_BYTES
                                         })
                                     });
                                 notify(Event::Loaded(s.id, result));

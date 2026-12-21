@@ -4,6 +4,11 @@
 
 These are development previews. The version numbers identify builds used in testing. The repository history groups 0.1.2 through 0.1.4 in one commit.
 
+## 0.1.15
+
+- Reduced memory use for eligible large grayscale and opaque color stills. Full-resolution samples stay available for inspection, thumbnails, copying and printing.
+- Added separate benchmark columns for stored and expanded pixel bytes. See [memory and timing measurements](docs/verification.md#desktop-results-for-0115) and the [optional pixel comparison](CONTRIBUTING.md#optional-large-image-comparison).
+
 ## 0.1.14
 
 - Extended full-resolution JPEG, PNG, TIFF and BMP viewing to 32,768 pixels per side and 1 GiB of decoded pixels when memory permits. The other format limits and preload budget remain in place.

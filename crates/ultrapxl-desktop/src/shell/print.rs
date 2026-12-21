@@ -1,7 +1,7 @@
 //! Print the full, oriented image through the native printer chooser.
 use super::{HEADER, warn, write_dib};
 use std::{borrow::Cow, ptr::null_mut};
-use ultrapxl_image::Image;
+use ultrapxl_image::Frame;
 use windows_sys::{
     Win32::{
         Foundation::{ERROR_CANCELLED, GetLastError, GlobalFree, HWND},
@@ -12,7 +12,7 @@ use windows_sys::{
     core::w,
 };
 
-pub fn print(hwnd: HWND, image: &Image, turns: u8) {
+pub fn print(hwnd: HWND, image: &Frame, turns: u8) {
     let mut choice = PRINTDLGW {
         lStructSize: size_of::<PRINTDLGW>() as u32,
         hwndOwner: hwnd,
@@ -79,23 +79,28 @@ struct Page<'a> {
 }
 
 impl<'a> Page<'a> {
-    fn new(image: &'a Image, turns: u8) -> Result<Self, &'static str> {
+    fn new(image: &'a Frame, turns: u8) -> Result<Self, &'static str> {
         let (w, h) = (image.width as i32, image.height as i32);
-        if w <= 0 || h <= 0 || image.pixels.len() != w as usize * h as usize * 4 {
+        let pixels = image.as_bgra();
+        if w <= 0 || h <= 0 || pixels.is_some_and(|p| p.len() != w as usize * h as usize * 4) {
             return Err("Invalid image layout.");
         }
-        if turns.is_multiple_of(4) && image.pixels.as_chunks::<4>().0.iter().all(|c| c[3] == 255) {
+        if turns.is_multiple_of(4)
+            && let Some(pixels) = pixels
+            && pixels.as_chunks::<4>().0.iter().all(|c| c[3] == 255)
+        {
             return Ok(Self {
                 size: [w, h],
-                pixels: Cow::Borrowed(&image.pixels),
+                pixels: Cow::Borrowed(pixels),
             });
         }
         // Reuse the clipboard's rotation and white alpha background.
         let mut bytes = Vec::new();
+        let size = HEADER + image.bgra_len();
         bytes
-            .try_reserve_exact(HEADER + image.pixels.len())
+            .try_reserve_exact(size)
             .map_err(|_| "Insufficient memory to prepare this print.")?;
-        bytes.resize(HEADER + image.pixels.len(), 0);
+        bytes.resize(size, 0);
         write_dib(image, turns, &mut bytes);
         Ok(Self {
             size: if turns.is_multiple_of(2) {
@@ -149,7 +154,7 @@ impl<'a> Page<'a> {
     }
 }
 
-fn submit(dc: HDC, image: &Image, turns: u8) -> Result<(), &'static str> {
+fn submit(dc: HDC, image: &Frame, turns: u8) -> Result<(), &'static str> {
     let page = Page::new(image, turns)?;
     let doc = DOCINFOW {
         cbSize: size_of::<DOCINFOW>() as i32,
@@ -209,17 +214,27 @@ mod tests {
     }
 
     #[test]
+    fn compact_print_uses_full_oriented_page() {
+        let frame = Frame::from_rgb(2, 1, vec![10, 20, 30, 40, 50, 60]).unwrap();
+        let page = Page::new(&frame, 3).unwrap();
+        assert_eq!(page.size, [1, 2]);
+        assert_eq!(&page.pixels[HEADER..], &[60, 50, 40, 255, 30, 20, 10, 255]);
+    }
+
+    #[test]
     fn printing_draws_oriented_pixels_to_memory_without_a_printer() {
-        let mut image = Image {
-            width: 2,
-            height: 1,
-            pixels: vec![0, 0, 255, 255, 255, 0, 0, 255],
+        let pair = |second| {
+            Frame::from(ultrapxl_image::Image {
+                width: 2,
+                height: 1,
+                pixels: [[0, 0, 255, 255], second].concat(),
+            })
         };
         assert!(matches!(
-            Page::new(&image, 0).unwrap().pixels,
+            Page::new(&pair([255, 0, 0, 255]), 0).unwrap().pixels,
             Cow::Borrowed(_)
         ));
-        image.pixels[4..].fill(0);
+        let image = pair([0; 4]);
         let page = Page::new(&image, 1).unwrap();
         assert_eq!(page.size, [1, 2]);
         let info = BITMAPINFO {

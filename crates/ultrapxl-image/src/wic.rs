@@ -1,6 +1,6 @@
 //! Windows Imaging Component adapter. Its COM objects stay on the calling thread.
 
-use super::{Image, engine::Request, orientation};
+use super::{Frame, Image, engine::Request, orientation};
 use std::{fs::File, marker::PhantomData, os::windows::io::AsRawHandle, ptr, rc::Rc};
 use windows::Win32::{
     Foundation::RPC_E_CHANGED_MODE,
@@ -85,7 +85,8 @@ impl Context {
         tag: u16,
         request: &mut Request<'_, impl FnOnce(usize) -> bool>,
     ) -> Result<Image, String> {
-        self.decode_path(file, tag, request, std::path::Path::new(""))
+        self.decode_path(file, tag, request, std::path::Path::new(""), false)?
+            .into_image()
     }
 
     pub(super) fn decode_path(
@@ -94,13 +95,14 @@ impl Context {
         tag: u16,
         request: &mut Request<'_, impl FnOnce(usize) -> bool>,
         path: &std::path::Path,
-    ) -> Result<Image, String> {
+        compact: bool,
+    ) -> Result<Frame, String> {
         let raw = super::camera_raw(path);
         const RAW_HINT: &str = "Windows could not decode this camera RAW file. Check Raw Image Extension and camera support.";
         // SAFETY: The underlying read handle outlives the decoder and all frames.
         // No concurrent reads occur on this handle. Null arguments select the
         // default vendor and the whole source rectangle. CopyPixels writes to a
-        // validated contiguous BGRA slice and cannot retain it.
+        // validated contiguous pixel slice and cannot retain it.
         unsafe {
             let decoder = self
                 .factory
@@ -128,8 +130,10 @@ impl Context {
             let (width, height) = size(&frame)?;
             // Authorize the larger budget only for known raster containers,
             // never from a filename suffix or an arbitrary installed codec.
-            let large = Image::byte_len(width, height)? as u64 > super::MAX_BYTES;
-            let mut image = if (large || width.max(height) > 16_384)
+            let bytes = Image::byte_len(width, height)?;
+            let large = bytes as u64 > super::MAX_BYTES;
+            let pack = compact && bytes > super::NORMAL_FRAME_BYTES;
+            let raster = (pack || large || width.max(height) > 16_384)
                 && decoder.GetContainerFormat().is_ok_and(|kind| {
                     [
                         GUID_ContainerFormatPng,
@@ -138,7 +142,30 @@ impl Context {
                         GUID_ContainerFormatBmp,
                     ]
                     .contains(&kind)
-                }) {
+                });
+            // Native gray/BGR bands have exactly the same sample values as
+            // WIC's opaque BGRA conversion. Never discard an alpha channel.
+            if raster
+                && pack
+                && let Ok(format) = frame.GetPixelFormat()
+                && (format == GUID_WICPixelFormat8bppGray || format == GUID_WICPixelFormat24bppBGR)
+            {
+                request.reserve_raster(width, height)?;
+                let gray = format == GUID_WICPixelFormat8bppGray;
+                let stride = width as usize * if gray { 1 } else { 3 };
+                let len = stride * height as usize;
+                let mut data = Vec::new();
+                data.try_reserve_exact(len)
+                    .map_err(|_| "Insufficient memory to open this image.")?;
+                data.resize(len, 0);
+                read_bands(&frame, width, stride, &mut data, request)?;
+                return if gray {
+                    Frame::from_gray(width, height, data)
+                } else {
+                    Frame::from_bgr(width, height, data)
+                };
+            }
+            let mut image = if raster {
                 request.allocate_raster(width, height)?
             } else {
                 request.allocate(width, height)?
@@ -159,32 +186,49 @@ impl Context {
                         .CopyPixels(&rect, width * 4, pixels)
                         .map_err(|_| "The image data could not be decoded.".to_owned())
                 })?;
-                return Ok(image);
+                return Ok(image.into());
             }
             if large {
-                // Sequential bands let superseded selections stop without
-                // reading the rest of a very large file.
-                let pitch = width as usize * 4;
-                let rows = (4 << 20) / pitch;
-                for (i, band) in image.pixels.chunks_mut(rows * pitch).enumerate() {
-                    request.check()?;
-                    let rect = WICRect {
-                        X: 0,
-                        Y: (i * rows) as i32,
-                        Width: width as i32,
-                        Height: (band.len() / pitch) as i32,
-                    };
-                    source
-                        .CopyPixels(&rect, width * 4, band)
-                        .map_err(|_| "The image data could not be decoded.")?;
-                }
+                read_bands(
+                    &source,
+                    width,
+                    width as usize * 4,
+                    &mut image.pixels,
+                    request,
+                )?;
             } else {
                 source
                     .CopyPixels(ptr::null(), width * 4, &mut image.pixels)
                     .map_err(|_| "The image data could not be decoded.")?;
             }
             request.check()?;
-            orientation::apply(image, tag)
+            orientation::apply(image, tag).map(Frame::from)
         }
     }
+}
+
+// Sequential bands let superseded selections stop without random seeks or
+// retaining a platform decoder and open file handle during inspection.
+fn read_bands(
+    source: &IWICBitmapSource,
+    width: u32,
+    pitch: usize,
+    pixels: &mut [u8],
+    request: &Request<'_, impl FnOnce(usize) -> bool>,
+) -> Result<(), String> {
+    let rows = (4 << 20) / pitch;
+    for (i, band) in pixels.chunks_mut(rows * pitch).enumerate() {
+        request.check()?;
+        let rect = WICRect {
+            X: 0,
+            Y: (i * rows) as i32,
+            Width: width as i32,
+            Height: (band.len() / pitch) as i32,
+        };
+        // SAFETY: whole rows in the source's pixel format, bounded by the
+        // verified dimensions. CopyPixels completes before this slice drops.
+        unsafe { source.CopyPixels(&rect, pitch as u32, band) }
+            .map_err(|_| "The image data could not be decoded.")?;
+    }
+    request.check()
 }

@@ -14,7 +14,8 @@ fn fake() -> Arc<Photo> {
             width: 1,
             height: 1,
             pixels: vec![0; 4],
-        },
+        }
+        .into(),
     })
 }
 
@@ -128,7 +129,7 @@ fn reverse_uses_shared_pixels_and_checks_the_file_revision() {
     q.ready.push((path.clone(), fake()));
     q.select(3, &path, None, NONE, AMPLE);
     let refreshed = q.selection().unwrap().load(&mut decoder).unwrap();
-    assert_eq!(refreshed.image.pixels, actual.image.pixels);
+    assert_eq!(refreshed.image.as_bgra(), actual.image.as_bgra());
     assert_eq!(refreshed.revision, actual.revision);
     assert_eq!(q.occupied(), 0);
 }
@@ -268,7 +269,7 @@ fn superseded_foreground_stops_but_current_selection_ignores_pressure() {
     let mut decoder = Decoder::default();
     assert!(first.load(&mut decoder).is_err());
     let photo = second.load(&mut decoder).unwrap();
-    assert_eq!(photo.image.pixels.len(), 24);
+    assert_eq!(photo.image.storage_len(), 24);
     assert_eq!(photo.codec, decoder.last_backend());
     assert!(!photo.codec.is_empty());
 }
@@ -349,4 +350,16 @@ fn disabling_camera_previews_keeps_the_full_selection() {
     assert!(!job.raw_preview);
     assert_eq!(job.path, path);
     assert!(job.cancel.current());
+}
+
+#[test]
+fn packed_history_is_charged_by_expanded_size() {
+    let mut q = Queue::default();
+    let mut photo = fake();
+    Arc::get_mut(&mut photo).unwrap().image =
+        ultrapxl_image::Frame::from_gray(4, 4, vec![21; 16]).unwrap();
+    q.history = Some(("old.png".into(), photo));
+    assert_eq!(q.occupied(), 64);
+    q.trim(32);
+    assert!(q.history.is_none());
 }

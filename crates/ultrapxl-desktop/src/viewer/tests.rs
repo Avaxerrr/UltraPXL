@@ -280,7 +280,7 @@ fn mixed_format_burst_preserves_each_selection_and_releases_pixels() {
             assert_eq!(turns, 0);
             assert_eq!(photo.image.width, expected.width);
             assert_eq!(photo.image.height, expected.height);
-            assert_eq!(photo.image.pixels, expected.pixels);
+            assert_eq!(photo.image.as_bgra().unwrap(), expected.pixels);
             seen.push(Arc::downgrade(&photo));
         } else {
             assert!(v.error.is_some() && v.photo.is_none());
@@ -316,7 +316,7 @@ fn continuous_reversals_and_reopens_never_install_an_obsolete_decode() {
         }
         let (path, photo, _) = v.file().unwrap();
         assert_eq!(path, first);
-        assert_eq!(photo.image.pixels, expected.pixels);
+        assert_eq!(photo.image.as_bgra().unwrap(), expected.pixels);
     }
 }
 
@@ -382,7 +382,7 @@ fn animated_selection_pauses_copies_displayed_pixels_and_cancels_on_navigation()
             std::thread::yield_now();
         }
         let frame = v.file().unwrap().1;
-        assert_eq!(&frame.image.pixels[..4], &[0, 0, 255, 255]);
+        assert_eq!(&frame.image.pixel(0, 0), &[0, 0, 255, 255]);
         v.toggle_animation();
         let later = now + Duration::from_millis(100);
         assert_eq!(v.tick(later), (false, None));
@@ -395,7 +395,7 @@ fn animated_selection_pauses_copies_displayed_pixels_and_cancels_on_navigation()
             std::thread::yield_now();
         }
         let frame = v.file().unwrap().1;
-        assert_eq!(&frame.image.pixels[..4], &[255, 0, 0, 255]);
+        assert_eq!(&frame.image.pixel(0, 0), &[255, 0, 0, 255]);
         v.open(sample("grid.png"));
         assert!(Arc::ptr_eq(&frame, v.displayed().unwrap().1));
         assert!(v.file().is_none());

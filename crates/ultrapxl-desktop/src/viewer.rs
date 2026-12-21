@@ -440,7 +440,7 @@ impl Viewer {
             || self
                 .photo
                 .as_ref()
-                .is_some_and(|(_, p)| p.image.pixels.len() > ultrapxl_image::NORMAL_FRAME_BYTES)
+                .is_some_and(|(_, p)| p.image.bgra_len() > ultrapxl_image::NORMAL_FRAME_BYTES)
         {
             return None;
         }
