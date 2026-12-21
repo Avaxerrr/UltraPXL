@@ -30,6 +30,16 @@ pub(crate) const ACTIONS: &[Action] = &[
     action("reload", "Reload file", Click(Retry), VK_F2, false, false),
     action("reveal", "Show in folder", Reveal, VK_E, true, false),
     action("info", "Image information", Info, VK_I, false, false),
+    action("compare", "Pin for comparison", Compare, VK_C, false, false),
+    action(
+        "histogram",
+        "RGB and luma histogram",
+        Histogram,
+        VK_H,
+        false,
+        false,
+    ),
+    action("pixel", "Pixel readout", Pixel, VK_P, false, false),
     action("print", "Print", Print, VK_P, true, false),
     action("copy", "Copy image", Copy, VK_C, true, false),
     action("copy_path", "Copy file path", CopyPath, VK_C, true, true),
@@ -192,6 +202,8 @@ pub fn key(key: u16, bindings: &Shortcuts) -> Option<Command> {
     Some(match key {
         VK_ADD | VK_OEM_PLUS => Click(ZoomIn),
         VK_SUBTRACT | VK_OEM_MINUS => Click(ZoomOut),
+        VK_PRIOR if down(VK_CONTROL) => Page(-1),
+        VK_NEXT if down(VK_CONTROL) => Page(1),
         VK_LEFT | VK_PRIOR => Click(Previous),
         VK_RIGHT | VK_NEXT => Click(Next),
         VK_HOME => Home,
@@ -199,6 +211,7 @@ pub fn key(key: u16, bindings: &Shortcuts) -> Option<Command> {
         VK_ESCAPE => Escape,
         VK_DELETE => Click(Delete),
         VK_SPACE => Click(Play),
+        VK_OEM_PERIOD => FrameStep,
         VK_F1 => Help,
         VK_APPS => Click(Menu),
         VK_F10 if down(VK_SHIFT) => Click(Menu),
@@ -208,7 +221,7 @@ pub fn key(key: u16, bindings: &Shortcuts) -> Option<Command> {
 
 pub fn help(bindings: &Shortcuts) -> String {
     let mut text = String::from(
-        "Previous / next\tLeft / Right or Page Up / Down\nFirst / last\tHome / End\nZoom\tWheel or + / −\nSwap wheel action\tHold Ctrl\nPan\tDrag the image\nStop / exit fullscreen\tEsc\nSlideshow\tSpace\nProperties\tAlt+Enter\nMore options\tRight-click or Shift+F10\n\nCustomizable in Settings\n",
+        "Previous / next\tLeft / Right or Page Up / Down\nTIFF page / icon\tCtrl+Page Up / Down\nFirst / last\tHome / End\nZoom\tWheel or + / −\nSwap wheel action\tHold Ctrl\nPan\tDrag the image\nControls\tTab / Shift+Tab, Enter or Space\nLeave controls\tEsc\nStop / exit fullscreen\tEsc\nSlideshow\tSpace\nNext animation frame\t.\nProperties\tAlt+Enter\nMore options\tRight-click or Shift+F10\n\nCustomizable in Settings\n",
     );
     for (a, c) in ACTIONS.iter().zip(bindings.0) {
         let _ = writeln!(text, "{}\t{}", a.name, c.label());

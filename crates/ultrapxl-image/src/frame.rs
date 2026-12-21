@@ -21,12 +21,21 @@ impl Layout {
     }
 }
 
+/// Zero-based position within a page-addressable container.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Page {
+    pub index: u32,
+    pub count: u32,
+    pub icon: bool,
+}
+
 /// Top-down, oriented pixels. Only the premultiplied BGRA layout carries alpha.
 #[derive(Debug)]
 pub struct Frame {
     pub width: u32,
     pub height: u32,
     layout: Layout,
+    pub(crate) page: Option<Page>,
     pixels: Vec<u8>,
 }
 
@@ -36,6 +45,7 @@ impl From<Image> for Frame {
             width: image.width,
             height: image.height,
             layout: Layout::Bgra,
+            page: None,
             pixels: image.pixels,
         }
     }
@@ -50,8 +60,13 @@ impl Frame {
             width,
             height,
             layout,
+            page: None,
             pixels,
         })
+    }
+
+    pub fn page(&self) -> Option<Page> {
+        self.page
     }
 
     pub fn from_gray(width: u32, height: u32, pixels: Vec<u8>) -> Result<Self, String> {
@@ -109,6 +124,21 @@ impl Frame {
                 [b, g, r, 255]
             }
         }
+    }
+
+    /// Reconstruct straight RGBA for inspection in working space. The
+    /// original RGB of a fully transparent pixel is no longer available.
+    pub fn rgba(&self, x: u32, y: u32) -> [u8; 4] {
+        let [b, g, r, a] = self.pixel(x, y);
+        if a == 255 {
+            return [r, g, b, 255];
+        }
+        if a == 0 {
+            return [0; 4];
+        }
+        let alpha = u16::from(a);
+        let straight = |c: u8| ((u16::from(c) * 255 + alpha / 2) / alpha).min(255) as u8;
+        [straight(r), straight(g), straight(b), a]
     }
 
     /// Copy a rectangle into tightly packed BGRA rows without allocating.
@@ -261,6 +291,8 @@ mod tests {
         frame.copy_region(1, 0, 1, &mut pixel);
         assert_eq!(pixel, [40, 60, 80, 96]);
         assert_eq!(frame.pixel(1, 0), pixel);
+        assert_eq!(frame.rgba(0, 0), [0; 4]);
+        assert_eq!(frame.rgba(1, 0), [213, 159, 106, 96]);
         assert_eq!(frame.into_image().unwrap().pixels.as_ptr(), ptr);
     }
 

@@ -4,6 +4,15 @@
 
 These are development previews. The version numbers identify builds used in testing. The repository history groups 0.1.2 through 0.1.4 in one commit.
 
+## 0.1.16
+
+- Added linked comparison, zoom persistence, pixel sampling, a histogram, expanded EXIF details, a responsive filmstrip, animation stepping and slideshow looping.
+- Added multipage TIFF and ICO navigation, supported SDR AVIF sequences, Radiance HDR, OpenEXR and farbfeld. Added experimental [high precision inspection](docs/color-management.md#high-precision-inspection) on HDR displays.
+- Released large Fit textures after settling and fixed dark lines at tile boundaries during strong reductions.
+- Added local folder refresh, file identity checks and stricter recycling and preload rules. Added explicit alpha-preserving clipboard output, Open with and wallpaper commands.
+- Grouped menu actions and added keyboard toolbar focus, Windows theme tracking, high contrast and native maximize-button hit testing.
+- Added a [portable ZIP packager](CONTRIBUTING.md#package-a-portable-preview), a [per-user installer](CONTRIBUTING.md#per-user-installation-and-testing), optional Windows registration and [stress and performance checks](docs/verification.md#desktop-results-for-0116).
+
 ## 0.1.15
 
 - Reduced memory use for eligible large grayscale and opaque color stills. Full-resolution samples stay available for inspection, thumbnails, copying and printing.

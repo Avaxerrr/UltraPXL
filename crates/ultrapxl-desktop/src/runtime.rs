@@ -1,14 +1,19 @@
 //! Directory discovery and photo scheduling run independently.
 pub mod extras;
+mod files;
 mod photos;
+mod watch;
+pub(crate) use files::local_revision;
+use files::speculative_revision;
+pub use files::{Revision, revision};
 pub mod playback;
+pub mod precision;
 use crate::prefs::SortBy;
 pub use photos::LoadProfile;
 use photos::Photos;
 
 use std::{
     fs,
-    os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock,
@@ -28,15 +33,6 @@ pub const READY: u32 = WM_APP + 5;
 #[cfg(test)]
 use std::time::Duration;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Revision(u64, u64, u64);
-
-pub fn revision(path: &Path) -> Option<Revision> {
-    let m = fs::metadata(path).ok()?;
-    m.is_file()
-        .then(|| Revision(m.creation_time(), m.last_write_time(), m.file_size()))
-}
-
 pub struct Photo {
     pub image: ultrapxl_image::Frame,
     pub revision: Revision,
@@ -48,6 +44,8 @@ pub struct Photo {
 
 pub enum Event {
     Listed(u64, Vec<PathBuf>),
+    Dirty(u64),
+    Refreshed(u64, watch::Snapshot),
     Preview(u64, Arc<Photo>),
     Loaded(u64, Result<Arc<Photo>, String>),
 }
@@ -59,6 +57,7 @@ struct Completions {
     session: u64,
     generation: u64,
     listing: Option<Event>,
+    dirty: Option<Event>,
     photo: Option<Event>,
 }
 
@@ -70,9 +69,12 @@ impl Completions {
 
     // Post one wake per batch, even if both workers finish before the UI pumps.
     fn publish(&mut self, event: Event) -> bool {
-        let wake = self.listing.is_none() && self.photo.is_none();
+        let wake = self.listing.is_none() && self.photo.is_none() && self.dirty.is_none();
         match event {
-            Event::Listed(id, _) if id == self.session => self.listing = Some(event),
+            Event::Listed(id, _) | Event::Refreshed(id, _) if id == self.session => {
+                self.listing = Some(event)
+            }
+            Event::Dirty(id) if id == self.session => self.dirty = Some(event),
             // Preview and final result share a slot. A fast final decode
             // replaces a preview the UI hasn't consumed yet.
             Event::Loaded(id, _) | Event::Preview(id, _) if id == self.generation => {
@@ -85,14 +87,18 @@ impl Completions {
 
     fn take(&mut self) -> Option<Event> {
         // A pending early jump can invalidate the old photo when the list arrives.
-        self.listing.take().or_else(|| self.photo.take())
+        self.listing
+            .take()
+            .or_else(|| self.photo.take())
+            .or_else(|| self.dirty.take())
     }
 }
 
 // Reuse the directory worker, which is normally idle during browsing, to
 // release large pixel allocations off the input thread. A scan always wins.
 enum FolderJob {
-    Scan(u64, PathBuf, Option<Arc<OnceLock<PathBuf>>>, Order),
+    Scan(u64, PathBuf, Option<Arc<OnceLock<PathBuf>>>, Order, bool),
+    Refresh(u64, u64, PathBuf, Option<Revision>, Order),
     Release(Arc<Photo>),
 }
 struct Mailbox<T> {
@@ -137,11 +143,15 @@ fn decode(
     decoder: &mut Decoder,
     path: &Path,
     rev: Revision,
+    page: Option<u32>,
     admit: impl FnOnce(usize) -> bool,
     cancel: &Cancellation,
 ) -> Result<Arc<Photo>, String> {
     let start = std::time::Instant::now();
-    let image = decoder.decode_for_display(path, admit, cancel)?;
+    let image = match page {
+        Some(index) => decoder.decode_page(path, index, admit, cancel)?,
+        None => decoder.decode_for_display(path, admit, cancel)?,
+    };
     let decode_us = start.elapsed().as_micros();
     if !cancel.current() {
         return Err("Decode superseded.".into());
@@ -162,40 +172,58 @@ fn decode(
 pub struct Order(pub SortBy, pub bool);
 
 impl Order {
-    fn apply(self, files: &mut [PathBuf]) {
+    // Use the data Windows supplied during enumeration. Sorting a network
+    // folder by size or date must not open every image or hydrate placeholders.
+    fn list(
+        self,
+        path: &Path,
+        mut visit: impl FnMut(&Path, &fs::DirEntry),
+    ) -> Option<Vec<PathBuf>> {
+        use std::os::windows::fs::MetadataExt;
+        let mut keys = std::collections::HashMap::new();
+        let mut files = Vec::new();
+        for entry in fs::read_dir(path.parent()?).ok()? {
+            let entry = entry.ok()?;
+            if entry.file_type().ok()?.is_dir() {
+                continue;
+            }
+            let file = entry.path();
+            if !supported(&file) && file != path {
+                continue;
+            }
+            visit(&file, &entry);
+            if matches!(self.0, SortBy::Date | SortBy::Size) {
+                let m = entry.metadata().ok()?;
+                let key = if self.0 == SortBy::Date {
+                    m.last_write_time()
+                } else {
+                    m.file_size()
+                };
+                keys.insert(entry.file_name(), key);
+            }
+            files.push(file);
+        }
         // Always resolve ties in deterministic natural name order.
-        ultrapxl_core::sort_paths(files);
+        ultrapxl_core::sort_paths(&mut files);
         match self.0 {
             SortBy::Name => {}
-            SortBy::Date => {
-                files.sort_by_cached_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok())
+            SortBy::Date | SortBy::Size => {
+                files.sort_by_cached_key(|p| keys[p.file_name().unwrap()])
             }
-            SortBy::Size => files.sort_by_cached_key(|p| fs::metadata(p).ok().map(|m| m.len())),
             SortBy::Type => {
                 files.sort_by_cached_key(|p| p.extension().unwrap_or_default().to_ascii_lowercase())
             }
         }
         if self.1 {
-            files.reverse();
+            files.reverse()
         }
+        Some(files)
     }
-}
-fn list(path: &Path, order: Order) -> Vec<PathBuf> {
-    let Some(dir) = path.parent().and_then(|p| fs::read_dir(p).ok()) else {
-        return Vec::new();
-    };
-    let mut files: Vec<_> = dir
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|f| !f.is_dir()))
-        .map(|e| e.path())
-        .filter(|p| supported(p))
-        .collect();
-    order.apply(&mut files);
-    files
 }
 
 pub struct Workers {
     scan: Mailbox<FolderJob>,
+    live: bool,
     pub order: Order,
     photos: Photos,
     results: Arc<Mutex<Completions>>,
@@ -229,9 +257,14 @@ impl Workers {
             }
         };
         let scanned = notify.clone();
+        let mut subscription = None;
         let scan = Mailbox::spawn("folder", move |job| match job {
-            FolderJob::Scan(session, path, hint, order) => {
-                let files = list(&path, order);
+            FolderJob::Scan(session, path, hint, order, live) => {
+                drop(subscription.take());
+                if live {
+                    subscription = watch::Watch::start(&path, session, scanned.clone());
+                }
+                let files = order.list(&path, |_, _| {}).unwrap_or_default();
                 if let Some(hint) = hint
                     && let Some(next) = if order == Order::default() {
                         ultrapxl_core::next_after(&files, &path)
@@ -247,17 +280,35 @@ impl Workers {
                 }
                 scanned(Event::Listed(session, files));
             }
+            FolderJob::Refresh(session, generation, path, expected, order) => {
+                if let Some(snapshot) = watch::snapshot(generation, &path, expected, order) {
+                    scanned(Event::Refreshed(session, snapshot));
+                }
+            }
             FolderJob::Release(photo) => drop(photo),
         });
         let photos = Photos::spawn(notify);
         Self {
             scan,
+            live: false,
             order: Order::default(),
             photos,
             results,
             #[cfg(test)]
             wake_test,
         }
+    }
+    pub fn watch_folders(&mut self) {
+        self.live = true;
+    }
+    pub fn refresh(&self, session: u64, generation: u64, path: &Path, expected: Option<Revision>) {
+        self.scan.send(FolderJob::Refresh(
+            session,
+            generation,
+            path.to_owned(),
+            expected,
+            self.order,
+        ));
     }
     pub fn enable_profile(&self) {
         self.photos.enable_profile();
@@ -270,9 +321,16 @@ impl Workers {
             let mut results = self.results.lock().unwrap();
             results.session = session;
             results.listing = None;
+            results.dirty = None;
         }
         self.scan
-            .send(FolderJob::Scan(session, path, hint, self.order))
+            .send(FolderJob::Scan(session, path, hint, self.order, self.live))
+    }
+    pub fn select_page(&self, generation: u64, path: &Path, index: u32, source: Revision) {
+        self.results.lock().unwrap().select(generation);
+        if let Some(old) = self.photos.select_page(generation, path, index, source) {
+            self.release(old);
+        }
     }
     pub fn select(
         &self,
@@ -346,7 +404,7 @@ mod tests {
         let path = fixture();
         let large = || {
             Arc::new(Photo {
-                revision: Revision(0, 0, 0),
+                revision: Revision::default(),
                 image: Image {
                     width: 2048,
                     height: 1024,
@@ -378,6 +436,7 @@ mod tests {
             &mut decoder,
             &path,
             revision(&path).unwrap(),
+            None,
             |_| true,
             &Cancellation::default(),
         )

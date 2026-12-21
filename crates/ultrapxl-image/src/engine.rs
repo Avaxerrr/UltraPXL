@@ -123,7 +123,7 @@ impl Decoder {
         admit: impl FnOnce(usize) -> bool,
         cancel: &Cancellation,
     ) -> Result<Image, String> {
-        self.run(path, admit, cancel, false)?.into_image()
+        self.run(path, admit, cancel, false, None)?.into_image()
     }
 
     /// Keep large opaque stills in their native layout where possible.
@@ -134,7 +134,18 @@ impl Decoder {
         admit: impl FnOnce(usize) -> bool,
         cancel: &Cancellation,
     ) -> Result<Frame, String> {
-        self.run(path, admit, cancel, true)
+        self.run(path, admit, cancel, true, None)
+    }
+
+    /// Select a TIFF page or ICO entry by its zero-based decoder index.
+    pub fn decode_page(
+        &mut self,
+        path: &Path,
+        page: u32,
+        admit: impl FnOnce(usize) -> bool,
+        cancel: &Cancellation,
+    ) -> Result<Frame, String> {
+        self.run(path, admit, cancel, true, Some(page))
     }
 
     fn run(
@@ -143,6 +154,7 @@ impl Decoder {
         admit: impl FnOnce(usize) -> bool,
         cancel: &Cancellation,
         for_display: bool,
+        page: Option<u32>,
     ) -> Result<Frame, String> {
         self.backend = "";
         let mut request = Request {
@@ -155,9 +167,18 @@ impl Decoder {
         let mut reader = BufReader::with_capacity(64 * 1024, file);
         let head = reader.fill_buf().map_err(|e| e.to_string())?;
         self.animation_candidate = super::animation::candidate(head);
+        if page.is_some()
+            && !matches!(
+                head,
+                [b'I', b'I', 42, 0, ..] | [b'M', b'M', 0, 42, ..] | [0, 0, 1, 0, ..]
+            )
+        {
+            return Err("This file has no selectable pages.".into());
+        }
         let is_jpeg = head.starts_with(b"\xff\xd8");
         let is_png = head.starts_with(b"\x89PNG");
         let png16 = is_png && head.get(24) == Some(&16);
+        let is_ico = head.starts_with(b"\0\0\x01\0");
         let is_webp = head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP");
         let format = super::still::identify(head, path);
         let color = if is_jpeg || is_png || is_webp {
@@ -209,10 +230,15 @@ impl Decoder {
                     Some(context) => context,
                     None => self.wic.insert(wic::Context::new()?),
                 };
-                (
-                    context.decode_path(&file, tag, &mut request, path, compact)?,
-                    "wic",
-                )
+                match context.decode_path(&file, tag, &mut request, path, compact, page) {
+                    Ok(decoded) => (decoded, "wic"),
+                    // Some encoders put RGB-only PNGs into an icon. WIC
+                    // rejects the whole container before offering a frame.
+                    Err(_) if is_ico && request.admit.is_some() => {
+                        (super::ico::png_entry(file, page, &mut request)?, "ico-png")
+                    }
+                    Err(e) => return Err(e),
+                }
             }
         };
         request.check()?;

@@ -2,7 +2,7 @@
 
 **A native photo viewer for Windows, written in Rust.** Open a file from Explorer, move through a folder with the arrow keys, and zoom into detail without losing your place.
 
-**0.1.15 preview · Windows x64 · Photos and animated images**
+**0.1.16 preview · Windows x64 · Photos and animated images**
 
 [Build from source](#build-on-windows) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [License status](#license-status)
 
@@ -22,6 +22,12 @@ Launch `UltraPXL.exe`, then choose **Open image** or drop a picture onto the win
 | Fullscreen | Double-click the photo or press F11 |
 | Start / stop slideshow | F5 or Space, 3.5 seconds per picture by default |
 | Pause, resume or replay an animation | A |
+| Pause and advance one frame | Period (.) |
+| Pin the current photo on the left for comparison / unpin it | C |
+| Show a pixel’s coordinates, RGBA and hex value | P |
+| Toggle the RGB and luma histogram | H |
+| Previous / next TIFF page or ICO entry | Ctrl+Page Up / Ctrl+Page Down |
+| Focus toolbar buttons, activate, dismiss | Tab or Shift+Tab, Enter or Space, Esc |
 | Show image details and EXIF / thumbnail strip | I / T in windowed mode |
 | Transparency grid / always on top | B / Ctrl+T |
 | Print the current image | Ctrl+P |
@@ -32,7 +38,16 @@ Launch `UltraPXL.exe`, then choose **Open image** or drop a picture onto the win
 | Stop slideshow, then leave fullscreen | Esc, once for each active mode |
 | Help / more options | F1 / right-click, Shift+F10, or the title-bar menu |
 
-By default, UltraPXL browses the current folder in natural filename order (`2.jpg` before `10.jpg`). It stops at each end and leaves subfolders alone. If the folder changes, use **Reload file** (F2) to reopen the selection and refresh the list.
+By default, UltraPXL browses the current folder in natural filename order (`2.jpg` before `10.jpg`). It stops at each end and leaves subfolders alone. Local fixed-drive folders refresh automatically after additions, edits, renames and removals. Use **Reload file** (F2) on network and removable drives or if automatic refresh is unavailable.
+
+### Inspect two photos
+
+1. Press **C** to pin a snapshot of the current photo on the left. Browse or open another photo on the right.
+2. Use **Ctrl+1** and drag to compare the same relative area at actual pixels. Zoom and rotation are linked. **Ctrl+0** fits each image to its own pane.
+3. Press **P** to sample either pane. **H** shows the current photo’s histogram and pauses a playing animation. File commands act on the right-hand selection.
+4. Press **C** again to release the pinned frame. Pinning can keep a second full image in memory.
+
+For supported HDR AVIF, 16-bit PNG, Radiance and OpenEXR stills, right-click and choose **Inspect → High precision on HDR display**. This experimental fullscreen view requires Windows HDR. **Esc** restores the usual SDR view. Read the [color and format limits](docs/color-management.md#high-precision-inspection) before using it to judge exposure.
 
 ## Formats and limits
 
@@ -40,32 +55,38 @@ By default, UltraPXL browses the current folder in natural filename order (`2.jp
 | --- | --- |
 | JPEG (`.jpg`, `.jpeg`, `.jfif`, `.jpe`), PNG, BMP | Still image |
 | GIF, WebP, APNG (`.png` or `.apng`) | Still or automatic animation playback, respecting frame delays and loop counts |
-| HEIC / HEIF, AVIF | Primary still image using bundled codecs. Includes selected HEIF JPEG and uncompressed RGB variants |
+| HEIC / HEIF | Primary still image using bundled codecs. Includes selected HEIF JPEG and uncompressed RGB variants |
+| AVIF (`.avif`, `.avis`) | Primary still, plus playback of supported 8-bit SDR sequences with the `avis` brand. Some color profiles and transforms limit playback to the still. |
 | JPEG XL (`.jxl`) | First visible frame |
+| Radiance (`.hdr`), OpenEXR (`.exr`) | [SDR interpretation](docs/color-management.md#floating-point-images) of RGBE or the first non-deep RGB(A) layer. A floating-point buffer can occupy up to 512 MiB. |
+| farbfeld (`.ff`, `.farbfeld`) | 16-bit RGBA raster displayed at 8 bits per channel |
 | QOI, TGA, Netpbm (`.pbm`, `.pgm`, `.ppm`, `.pam`, `.pnm`) | Raster image |
 | SVG | Static preview at intrinsic size. Text, linked or embedded images, animations, masks, filters and patterns are unsupported. |
 | PSD | Merged 8-bit RGB or CMYK preview, including transparency, uncompressed or PackBits. Requires compatibility data. |
 | Camera RAW | Optional [LibRaw runtime](#camera-raw-setup) or compatible Windows decoder. Model support varies. |
-| TIFF (`.tif`, `.tiff`) | First page |
-| ICO | Largest readable entry by pixel area among the first 256 entries |
+| TIFF (`.tif`, `.tiff`) | First page on open. Switch between pages with **Ctrl+Page Up** and **Ctrl+Page Down**. |
+| ICO | Largest readable entry by area among the first 256 on open. Use the same page shortcuts to inspect individual icons in decoder order. A PNG fallback also accepts RGB-only icons rejected by Windows. |
+
+For a multipage TIFF or icon, the right-click menu also lists previous and next page or icon. The current position appears beside the image dimensions. Copy and Print use the selected page. File actions such as moving to the Recycle Bin apply to the entire file.
 
 The [extension list](crates/ultrapxl-image/src/lib.rs) controls folder browsing and the Open dialog. The decoder checks the file contents. JPEG, PNG, TIFF and BMP stills can reach 32,768 pixels on either side with a maximum decoded frame of 1 GiB. Other decoders keep limits of 16,384 pixels per side and 512 MiB or less. Codec-specific limits still apply. Frames above 384 MiB require memory load below 75% and at least eight times the frame size in both available physical memory and commit headroom. These checks use the full four-byte display size. Video memory and decoder workspace are separate.
 
-UltraPXL keeps every decoded pixel in RAM so you can zoom and pan without reopening the file. For eligible large, opaque images it stores one byte per grayscale pixel or three per color pixel. A 12,288 × 12,288 grayscale photo then needs 144 MiB for the pixels instead of 576 MiB. The viewer expands visible tiles as it sends them to the GPU. Fit can require the whole image. See [memory and timing measurements](docs/verification.md#desktop-results-for-0115).
+UltraPXL keeps every decoded pixel in RAM so you can zoom and pan without reopening the file. For eligible large, opaque images it stores one byte per grayscale pixel or three per color pixel. A 12,288 × 12,288 grayscale photo then needs 144 MiB for the pixels instead of 576 MiB. The viewer expands visible tiles as it sends them to the GPU. Fit can require the whole image initially. After a pause, eligible large images keep a screen-sized Fit copy on the GPU. The full-resolution CPU frame remains ready for zooming. See [memory and timing measurements](docs/verification.md#desktop-results-for-0116).
 
-Video, automatic file associations and an installer are planned for later.
+Run the portable viewer directly or use the [optional per-user installer](CONTRIBUTING.md#per-user-installation-and-testing). Registration adds UltraPXL as a choice in Windows. You choose the default app yourself. Video playback remains outside this build.
 
 Playback has a separate limit of 48 MiB per decoded canvas. Larger animations keep their still image when decodable. SVG previews are limited to 4 MiB of UTF-8 input and 16,777,216 pixels. The [camera extension list](crates/ultrapxl-image/src/still.rs) includes CR2, CR3, NEF, NRW, ARW, ORF, RW2, RAF, PEF, SRW and DNG.
 
 ## Files and settings
 
-- **Copy image** puts the full image on the Windows clipboard, including rotation, with transparency flattened over white. **Copy file path** copies text. Neither command saves an edited file.
-- **Delete** asks for confirmation and checks the file's size and timestamps again before requesting recycling through Windows. Cancel if the path is unexpected or Windows warns about permanent deletion. While a new selection loads, file actions are unavailable.
-- **Image information** shows dimensions, file size, decoder and available EXIF tags. Scroll over the panel for more rows. **Thumbnail strip** shows up to five nearby files. Click a tile to navigate. Numbered tiles remain usable when a preview is unavailable.
+- **Copy image** puts the full image on the Windows clipboard, including rotation, with transparency flattened over white. **File actions → Copy with transparency** supplies a 32-bit DIBV5 for compatible editors. **Copy file path** copies text. Neither command saves an edited file.
+- **Delete** asks for confirmation and rechecks the local file identity, size and timestamps before requesting recycling through Windows. Cancel if the path is unexpected or Windows warns about permanent deletion. While a new selection loads, file actions are unavailable.
+- **Image information** shows dimensions, file size, decoder and available EXIF tags. Scroll over the panel for more rows. **Thumbnail strip** shows three to nine slots depending on window width. Click a tile or turn the wheel over the strip to navigate. Numbered tiles remain usable when a preview is unavailable.
 - **Print** opens the Windows printer dialog and fits the whole oriented frame on one page. Transparent areas print over white. For an animation, pause on the desired frame first.
-- **Settings** lets you change the theme, wheel behavior, arrow speed, slideshow interval, sorting and 18 shortcuts. Choose name, date modified, file size or file type and optionally reverse the order. Changing sort reopens the selected file. **F1** lists your current keys.
+- **Settings** lets you change the theme, wheel behavior, arrow speed, slideshow interval, sorting and 21 shortcuts. You can follow the Windows theme, loop slideshows, keep zoom and pan between photos, and set the wheel zoom step to 10%, 20% or 40%. Choose name, date modified, file size or file type and optionally reverse the order. Changing sort reopens the selected file. **F1** lists your current keys.
 - On normal close, window placement and preferences are saved in `%LOCALAPPDATA%\UltraPXL\window.ini`. To reset them, close all viewer windows and rename that file.
-- UltraPXL keeps no photo history in its settings and runs no library service or telemetry. Opening a file reads its folder and can preload nearby photos. Windows may fetch data for network or cloud-backed paths. Use local copies for offline tests.
+- UltraPXL keeps no photo history in its settings and runs no library service or telemetry. Opening a file reads its folder and can preload nearby local photos. Prediction skips network drives and detected offline or recall-on-access files. Opening a selected network or cloud file can still fetch data.
+- **File actions → Open with** opens the Windows application chooser. **Set as desktop wallpaper** asks before applying the original file to all displays. View-only rotations and the selected page of a multipage file do not change that file.
 
 ## Photo quality and browsing
 

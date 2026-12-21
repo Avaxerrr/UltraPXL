@@ -82,6 +82,39 @@ The bundled grids verify that both builds visit the same positions and dimension
 
 The historical 0.1.1 comparison used an instrumented build based on `62c85fd` with the 0.1.2 benchmark harness. The original 0.1.1 executable has no benchmark command. The intermediate 0.1.2 and 0.1.3 builds and that instrumented executable are unavailable in the tracked source. For a historical comparison between two tracked versions, use 0.1.5 (`34f72eb`) and 0.1.6 (`ff974d3`).
 
+### Desktop results for 0.1.16
+
+Compared Windows x64 releases 0.1.15 (`748334b`) and 0.1.16 on a Ryzen 7 7700 and RTX 4070. The hidden synchronized flip benchmark alternated builds with 65 ms dwell. Large-image routes ran six times per build and the 4K route twice. Order, dimensions and codecs matched. Times are median selection wait plus Fit submission, excluding the first open except on the single-image route. Peak memory is the highest total process working set over the whole route.
+
+| Route and timed selection | Wait + Fit, 0.1.15 → 0.1.16 | Peak MiB, 0.1.15 → 0.1.16 |
+| --- | ---: | ---: |
+| 60 4K JPEGs, round trip | 3.39 → 3.40 ms | 234.5 → 235.0 |
+| 151 MP grayscale PNG, JPEG and TIFF, round trip | 228.64 → 217.44 ms | 353.2 → 353.5 |
+| 6500 × 16000 opaque PNG on a three-image route with transparency | 130.30 → 131.91 ms | 767.3 → 767.3 |
+| 16384 × 16384 dense RGB PNG, single open | 1598.44 → 1587.04 ms | 831.7 → 831.9 |
+
+The 4K 95th percentile went from 5.20 to 5.55 ms. Both builds had a ready neighbor on 229 of 236 subsequent selections. Median 100% submission on the grayscale route rose from 3.12 to 4.40 ms. Treat small differences cautiously given the sample sizes and variation between runs. These timers exclude physical scanout.
+
+#### Dedicated GPU memory and inspection
+
+In a separate native window starting at 1240 × 760, open the same 151 MP grayscale TIFF at Fit and sample `DedicatedUsage` from `Win32_PerfRawData_GPUPerformanceCounters_GPUProcessMemory` for the viewer process. After 5.5 seconds, dedicated GPU memory went from **647.3 to 20.5 MiB**. Four repeated Fit cycles with 1.55 seconds to settle and 650 ms for counters gave 647.3–647.6 versus 20.5–20.6 MiB. The CPU retains full resolution. The first jump to 100% after idle needs a fresh GPU upload. Median wall time for synchronous key down, key up and forced paint went from **1.73 to 5.31 ms** over those four cycles per build.
+
+The reduction applies to settled Fit on large stills. Initial GPU usage can increase. One active Fit sample on the 151 MP PNG went from 647.2 to 663.7 MiB. Tiles now include more neighboring pixels when zoomed far out. A uniform white test had reproduced a dark line at x = 216 in a 406 × 228 view, with a channel reading of 191 instead of 255. GPU readback now passes at five reductions. The cached Fit layer also matched the original draw and returning to 100% restored full detail.
+
+#### Coverage and open checks
+
+- 193 automated tests passed in each of debug and release, with eight additional opt-in checks run separately. Checks included seven large-frame comparisons, a 222-file WIC corpus and 17 RAW developments matching stock LibRaw byte for byte. Sixteen RAW files supplied previews.
+- Three tagged AVIFs matched the SDR reference and the expected FP16 buffer before presentation. Six linear decoder fixtures exercised precision conversion. Windows HDR was inactive during testing. Physical HDR luminance and color remain unverified.
+- A 100,001-path synthetic gallery tested ordering. An 11,000-transition worker test simulated draw completion. A separate release benchmark actually rendered Fit and 100% on 10,001 ordered visits across 5,001 numbered copies of five small fixtures at zero dwell. That round trip took 112.53 seconds. Peak total working set reached 54.3 MiB and private working set measured 18.5 and 18.6 MiB near visits 100 and 10,000.
+- Native input checks covered 96 held-key selections at three speeds, release and focus loss, mixed sizes, inspection, RAW previews, settings, filmstrip scrolling and toolbar focus. The extracted portable build visited 236 positions across 12 galleries. The ZIP included a 99-package inventory. Its extracted executable matched the tested release by SHA-256 and passed a fresh 48-step navigation run and feature checks. The installer test verified registration and removal for 41 extensions in an isolated registry tree.
+- Run the following separately with a new report filename. The hidden viewer uses temporary settings and eight small still and animated fixtures. Each selection must arrive in order. Look for the final `Settled` sample and check memory, handles and threads for sustained growth. A short run verifies the harness only.
+
+```powershell
+.\tools\Test-UltraPXL.ps1 -Executable .\target\release\UltraPXL.exe -Endurance -DurationSeconds 28800 -SampleSeconds 30 -Report .\target\endurance.csv
+```
+
+The eight-hour result is pending. Remaining checks include clean Windows 10 and 11 installs, physical low-memory and integrated GPU systems, actual 180 Hz pacing, monitor and device transitions, sleep and resume, Narrator, Snap, printing and real Recycle Bin behavior with disposable files.
+
 ### Desktop results for 0.1.15
 
 Compared Windows x64 releases 0.1.14 (`9a36c30`) and 0.1.15 on a Ryzen 7 7700 and RTX 4070. Each route ran twice per build in alternating order with a 65 ms dwell and synchronized flip presentation. The visits matched in order, dimensions and codec. The table gives the median selection wait plus Fit draw, excluding the first open except for the single-image route. Peak memory is the highest total process working set on the whole route. Dedicated GPU memory is separate. These hidden-window tests measure submission, not when the pixels reach the display.

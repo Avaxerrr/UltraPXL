@@ -2,7 +2,7 @@
 
 [Project home](../README.md) · [Interface](interface.md) · [Architecture](architecture.md) · [Verification](verification.md)
 
-**Scope of this document.** The [current preview](../README.md#try-it) supports still images, animated GIF, WebP and APNG, printing and configurable slideshow timing. This roadmap includes proposed acceptance criteria beyond the preview. See the [changelog](../CHANGELOG.md) for implemented milestones.
+**Scope of this document.** The [current preview](../README.md#try-it) supports still images, animated GIF, WebP, APNG and supported AVIF sequences, printing and configurable slideshow timing. This roadmap includes proposed acceptance criteria beyond the preview. See the [changelog](../CHANGELOG.md) for implemented milestones.
 
 ## What should feel familiar
 
@@ -24,7 +24,7 @@ The defining test is a folder of large photos. Double-click one near the middle.
 
 Only RAW uses a labeled, temporary embedded JPEG while developing the full sensor image. Other formats continue to open at full resolution.
 
-Color fidelity is a separate goal. The [SDR color pipeline](color-management.md) uses sRGB as an intermediate and supports selected embedded and monitor profiles. Higher bit depths, full wide-gamut output and HDR remain future work.
+Color fidelity is a separate goal. The [SDR color pipeline](color-management.md) uses sRGB as an intermediate and supports selected embedded and monitor profiles. Selected formats have opt-in [high-precision inspection](color-management.md#high-precision-inspection). General wide-gamut ICC output and physical display validation remain open.
 
 ## First photo release
 
@@ -54,7 +54,7 @@ The following scope is proposed. Each row describes a user-visible acceptance co
 
 | Stage | Proposed coverage | Conditions |
 | --- | --- | --- |
-| 0.1.15 preview | [Current format matrix](../README.md#formats-and-limits), including HEIC, AVIF, JPEG XL, GIF, APNG, WebP and additional raster formats | Still-image limits, a separate animation budget, limited SVG and merged PSD previews, and optional LibRaw or Windows camera decoding |
+| 0.1.16 preview | [Current format matrix](../README.md#formats-and-limits), including HEIC, AVIF, JPEG XL, GIF, APNG, WebP and additional raster formats | Still-image limits, a separate animation budget, limited SVG and merged PSD previews, and optional LibRaw or Windows camera decoding |
 | Further image work | Broader vector and layered document support, camera-specific testing and [color management](color-management.md) | Validate against reference files and profiles, document limitations and measure memory costs. |
 | Later video | Start with one local MP4 sample with H.264 video and audio. Evaluate MOV, MKV, WebM, AVI, M4V, WMV, HEVC, VP9, and AV1 | Test container, video codec, audio codec, and available acceleration together before advertising support. |
 
@@ -64,7 +64,7 @@ Validate content during decoding. A recognized extension alone does not guarante
 
 **Mixed media.** In a folder containing a JPEG, MP4, and PNG, Right should eventually open the video in the same window. Right again should stop its audio and show the PNG. Use the same frame and navigation, swapping in a scrubber, time, play/pause, volume, and fullscreen controls. Start playback services only on demand. Decide autoplay and mute defaults before that milestone.
 
-**Further candidates.** Seeking, single-frame stepping, playback speed, looping, subtitles, snapshots, hardware decoding, and HDR are separate playback milestones. For photos, consider comparison, color management and pixel sampling. Editing, catalog management, and a plugin system are outside the first release.
+**Further candidates.** Seeking, single-frame stepping, playback speed, looping, subtitles, snapshots, hardware decoding, and HDR are separate playback milestones. The image viewer already includes linked comparison, pixel sampling and a histogram. Editing, catalog management, and a plugin system are outside the first release.
 
 ## Delivery order
 
@@ -79,4 +79,4 @@ Several parts of stages 1–4 are already available. The exit conditions below d
 | 5. Public distribution | License, dependency notices, optional file association registration and packaging | Decide portable versus installer, validate a clean machine and removal, and complete name and license review before public release. |
 | 6. Video | Mixed-folder prototype, then expanded playback | Demonstrate stop/seek correctness and verify the photo-only startup path is unchanged. |
 
-The packaging decision can move independently of the video prototype. No license, publisher identity, website, or distribution channel has been selected.
+Portable builds and an optional per-user installer are available for testing. Public release still needs clean-machine and monitor validation, an endurance run, a project license, notices and a distribution decision.

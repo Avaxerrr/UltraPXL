@@ -128,6 +128,14 @@ impl Gallery {
         self.generation
     }
 
+    /// A new revision or page of the same file needs a fresh decode and
+    /// texture key. Keep the selected path, sort order and pending scan.
+    pub fn reload_current(&mut self) {
+        if !self.is_empty() {
+            self.generation += 1;
+        }
+    }
+
     /// Unlike navigation, preloading never clamps to an already visible image.
     pub fn neighbor(&self, delta: isize) -> Option<&Path> {
         let index = self.selected.checked_add_signed(delta)?;
@@ -171,6 +179,34 @@ impl Gallery {
             self.selected = selected;
             self.generation += 1;
         }
+    }
+
+    /// Replace a complete snapshot after discovery. Follow the same name or
+    /// a host-verified rename. When removed, prefer the old next neighbor.
+    pub fn refresh(&mut self, files: Vec<PathBuf>, renamed: Option<&Path>) {
+        if self.is_scanning() {
+            return;
+        }
+        let Some(current) = self.current() else {
+            return;
+        };
+        let find = |path: &Path| files.iter().position(|p| p == path);
+        let chosen = renamed
+            .and_then(find)
+            .or_else(|| find(current))
+            .or_else(|| {
+                files
+                    .iter()
+                    .position(|p| p.as_os_str().eq_ignore_ascii_case(current.as_os_str()))
+            })
+            .or_else(|| self.neighbor(1).and_then(find))
+            .or_else(|| self.neighbor(-1).and_then(find))
+            .unwrap_or_else(|| self.selected.min(files.len().saturating_sub(1)));
+        if files.get(chosen).map(PathBuf::as_path) != Some(current) {
+            self.generation += 1;
+        }
+        self.files = files;
+        self.selected = chosen;
     }
 
     /// Apply only after successful recycling and an identity check in the host.

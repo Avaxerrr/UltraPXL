@@ -38,6 +38,9 @@ pub(super) fn fullscreen(hwnd: HWND) {
         let saved = with(|a| a.restore.take());
         with(|a| {
             a.viewer.fullscreen = saved.is_none();
+            if saved.is_some() {
+                a.viewer.precision.clear();
+            }
             a.viewer.chrome = true;
             a.viewer.hover = None;
         });

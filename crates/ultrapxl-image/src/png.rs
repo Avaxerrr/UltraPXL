@@ -118,6 +118,15 @@ pub(super) fn decode(
     if !eligible(reader.fill_buf().map_err(|e| e.to_string())?, meta.len()) {
         return Ok(None);
     }
+    decode_stream(reader, request, tag, compact)
+}
+
+pub(super) fn decode_stream(
+    reader: impl BufRead + std::io::Seek,
+    request: &mut Request<'_, impl FnOnce(usize) -> bool>,
+    tag: u16,
+    compact: bool,
+) -> Result<Option<Frame>, String> {
     let mut decoder = Decoder::new_with_limits(reader, ::png::Limits { bytes: 8 << 20 });
     decoder.set_ignore_text_chunk(true);
     decoder.set_ignore_iccp_chunk(true);

@@ -4,8 +4,17 @@ use windows::Win32::Graphics::DirectWrite::*;
 use windows::core::{Result, w};
 use windows_numerics::Vector2;
 
-pub(super) fn rgb(hex: u32) -> D2D1_COLOR_F {
-    let c = |n: u32| ((hex >> n) & 255) as f32 / 255.;
+pub(super) fn color(hex: u32, linear: bool) -> D2D1_COLOR_F {
+    let c = |n: u32| {
+        let v = ((hex >> n) & 255) as f32 / 255.;
+        if !linear {
+            v
+        } else if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
     D2D1_COLOR_F {
         r: c(16),
         g: c(8),
@@ -112,6 +121,7 @@ pub(super) struct Paint<'a> {
     pub target: &'a ID2D1RenderTarget,
     pub text: &'a Text,
     pub brush: &'a ID2D1SolidColorBrush,
+    pub linear: bool,
 }
 
 impl<'a> Paint<'a> {
@@ -119,7 +129,7 @@ impl<'a> Paint<'a> {
     // pass. References point at live local values, and every brush and geometry
     // belongs to this target or its factory.
     fn ink(&self, color: u32) -> &ID2D1SolidColorBrush {
-        unsafe { self.brush.SetColor(&rgb(color)) };
+        unsafe { self.brush.SetColor(&self::color(color, self.linear)) };
         self.brush
     }
     pub fn fill(&self, r: D2D_RECT_F, radius: f32, color: u32) {

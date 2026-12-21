@@ -1,5 +1,9 @@
 //! Native custom frame, image controls, and status. All dimensions are DIPs.
+mod access;
+pub use access::{Contrast, high_contrast};
 mod draw;
+mod inspection;
+pub use inspection::{Placement, Probe, Reference};
 mod panels;
 
 mod icons;
@@ -7,7 +11,7 @@ mod layout;
 #[cfg(test)]
 mod tests;
 
-use draw::{Paint, Style, Text, rect, rgb};
+use draw::{Paint, Style, Text, rect};
 use layout::{Control, Layout};
 pub use layout::{TITLE_HEIGHT, canvas, hit};
 use windows::Win32::Graphics::Direct2D::{
@@ -36,6 +40,10 @@ pub enum Button {
 }
 
 pub struct Model<'a> {
+    pub linear: Option<&'a ultrapxl_image::Linear>,
+    pub reference: Option<&'a Reference>,
+    pub probe: Option<Probe<'a>>,
+    pub histogram: Option<&'a crate::runtime::extras::Histogram>,
     pub checkerboard: bool,
     pub info: bool,
     pub offset: usize,
@@ -61,14 +69,21 @@ pub struct Model<'a> {
     pub playing: bool,
     pub can_prev: bool,
     pub can_next: bool,
+    pub focus: Option<Button>,
+    pub contrast: Option<Contrast>,
     pub hover: Option<Button>,
     pub pressed: Option<Button>,
 }
 
-pub fn background(dark: bool) -> D2D1_COLOR_F {
-    rgb(if dark { 0x161719 } else { 0xf3f5f8 })
+pub fn background(m: &Model<'_>) -> D2D1_COLOR_F {
+    draw::color(
+        m.contrast
+            .map_or(if m.dark { 0x161719 } else { 0xf3f5f8 }, |c| c.0.panel),
+        m.linear.is_some(),
+    )
 }
 
+#[derive(Clone, Copy, PartialEq)]
 struct Palette {
     text: u32,
     muted: u32,
@@ -138,12 +153,16 @@ impl Ui {
     ) -> Result<()> {
         let p = Paint {
             target: rt,
+            linear: m.linear.is_some(),
             text: &self.text,
             brush,
         };
-        let colors = Palette::new(m.dark);
+        let colors = m.contrast.map_or_else(|| Palette::new(m.dark), |c| c.0);
         let layout = Layout::new(m);
         self.panels.draw(&p, m, &colors, monitor)?;
+        if m.linear.is_none() {
+            inspection::draw(&p, m, &colors);
+        }
         if !m.fullscreen {
             title(&p, m, &colors, &layout)?;
         }
@@ -157,7 +176,9 @@ impl Ui {
                 m.w / 2.,
                 layout.content_y,
             );
-        } else if m.loading && m.fullscreen {
+        } else if m.fullscreen
+            && (m.loading || (m.note.is_some() && (m.chrome || m.linear.is_none())))
+        {
             let content = m
                 .note
                 .map(str::to_owned)
@@ -192,12 +213,14 @@ impl Ui {
         }
         for control in &layout.controls {
             button(&p, m, &colors, control)?;
+            if control.enabled && m.focus == Some(control.id) {
+                access::outline(&p, control, &colors);
+            }
         }
         if let Some(bounds) = layout.bar
-            && let Some(active) = layout
-                .controls
-                .iter()
-                .find(|b| Some(b.id) == m.hover && b.enabled && b.bounds.top >= bounds.top)
+            && let Some(active) = layout.controls.iter().find(|b| {
+                Some(b.id) == m.focus.or(m.hover) && b.enabled && b.bounds.top >= bounds.top
+            })
             && m.pressed.is_none()
         {
             let center = (active.bounds.left + active.bounds.right) / 2.;
@@ -208,23 +231,7 @@ impl Ui {
 }
 
 fn hint(p: &Paint<'_>, m: &Model<'_>, c: &Palette, id: Button, cx: f32, y: f32) {
-    use Button::*;
-    let label = match id {
-        ZoomOut => "Zoom out",
-        ZoomIn => "Zoom in",
-        Zoom => "Fit / actual size",
-        Previous => "Previous image",
-        Next => "Next image",
-        Play if m.playing => "Stop slideshow",
-        Play => "Start slideshow",
-        Left => "Rotate left",
-        Right => "Rotate right",
-        Fullscreen if m.fullscreen => "Exit fullscreen",
-        Fullscreen => "Fullscreen",
-        Delete => "Move to Recycle Bin",
-        Menu => "More options",
-        _ => return,
-    };
+    let label = m.control_label(id);
     let half = (p.text.width(label, Style::Meta) / 2.).ceil() + 10.;
     let x = cx.max(half + 5.).min(m.w - half - 5.);
     let r = rect(x - half, y - 13., half * 2., 26.);
@@ -296,7 +303,9 @@ fn button(p: &Paint<'_>, m: &Model<'_>, c: &Palette, b: &Control) -> Result<()> 
     let over = b.enabled && m.hover == Some(id);
     let down = over && m.pressed == Some(id);
     let mut ink = if b.enabled { c.text } else { c.disabled };
-    let primary = if down {
+    let primary = if m.contrast.is_some() {
+        c.accent
+    } else if down {
         0x2655a8
     } else if over {
         0x2768de
@@ -305,7 +314,11 @@ fn button(p: &Paint<'_>, m: &Model<'_>, c: &Palette, b: &Control) -> Result<()> 
     };
     if id == Retry || (id == Open && m.empty) {
         p.fill(r, 9., primary);
-        ink = if over { 0xffffff } else { c.on_accent };
+        ink = if over && m.contrast.is_none() {
+            0xffffff
+        } else {
+            c.on_accent
+        };
         if id == Retry {
             p.center("Try again", Style::Label, ink, x, y);
         } else {
@@ -316,11 +329,15 @@ fn button(p: &Paint<'_>, m: &Model<'_>, c: &Palette, b: &Control) -> Result<()> 
     }
     if id == Play && b.enabled {
         p.dot(x, y, 16., primary);
-        ink = if over { 0xffffff } else { c.on_accent };
+        ink = if over && m.contrast.is_none() {
+            0xffffff
+        } else {
+            c.on_accent
+        };
     } else if over {
         let fill = if down { c.pressed } else { c.hover };
         match id {
-            Close => {
+            Close if m.contrast.is_none() => {
                 p.fill(r, 0., if down { 0xba2530 } else { 0xca2635 });
                 ink = 0xffffff;
             }
@@ -341,6 +358,9 @@ fn button(p: &Paint<'_>, m: &Model<'_>, c: &Palette, b: &Control) -> Result<()> 
                 }
             }
         }
+    }
+    if m.contrast.is_some() && over {
+        ink = c.on_accent;
     }
     match id {
         Zoom => p.center(m.zoom, Style::Label, ink, x, y),

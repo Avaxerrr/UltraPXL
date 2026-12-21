@@ -48,10 +48,41 @@ pub(super) fn hit_test(v: &Viewer, x: f32, y: f32) -> u32 {
             return HTRIGHT;
         }
     }
-    if dy < ui::TITLE_HEIGHT && v.hit(x, y).is_none() {
-        HTCAPTION
+    if dy < ui::TITLE_HEIGHT {
+        match v.hit(x, y) {
+            None => HTCAPTION,
+            Some(Maximize) => HTMAXBUTTON,
+            _ => HTCLIENT,
+        }
     } else {
         HTCLIENT
+    }
+}
+
+// Leave non-client clicks and the Windows 11 Snap flyout to DefWindowProc.
+pub(super) fn caption_hover(hwnd: HWND, over: bool) {
+    if over {
+        let mut track = TRACKMOUSEEVENT {
+            cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+            dwFlags: TME_LEAVE | TME_NONCLIENT,
+            hwndTrack: hwnd,
+            dwHoverTime: 0,
+        };
+        // SAFETY: window-local leave notification with no callback.
+        unsafe {
+            TrackMouseEvent(&mut track);
+        }
+    }
+    let changed = with(|a| {
+        let v = &mut a.viewer;
+        if over == (v.hover == Some(Maximize)) {
+            return false;
+        }
+        v.hover = over.then_some(Maximize);
+        true
+    });
+    if changed {
+        repaint(hwnd);
     }
 }
 
@@ -59,7 +90,7 @@ pub(super) fn pointer_move(hwnd: HWND, p: POINT) {
     let (x, y) = (p.x as f32, p.y as f32);
     let changed = with(|a| {
         let v = &mut a.viewer;
-        let mut changed = !v.chrome;
+        let mut changed = v.track_pixel(Some((x, y))) || !v.chrome;
         if v.fullscreen {
             v.chrome = true;
             unsafe {
@@ -91,4 +122,19 @@ pub(super) fn pointer_move(hwnd: HWND, p: POINT) {
     if changed {
         repaint(hwnd);
     }
+}
+
+#[test]
+fn maximize_hit_test_keeps_resize_edges_and_fullscreen_client() {
+    let mut v = Viewer::new(std::ptr::null_mut(), true);
+    for scale in [1, 2] {
+        v.resize(900 * scale, 600 * scale, 96 * scale as u32, false);
+        let hit = |x: f32, y: f32| hit_test(&v, x * scale as f32, y * scale as f32);
+        assert_eq!(hit(831., 22.), HTMAXBUTTON);
+        assert_eq!(hit(831., 2.), HTTOP);
+        assert_eq!(hit(877., 22.), HTCLIENT);
+        assert_eq!(hit(450., 22.), HTCAPTION);
+    }
+    v.fullscreen = true;
+    assert_eq!(hit_test(&v, 1662., 44.), HTCLIENT);
 }

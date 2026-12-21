@@ -396,3 +396,64 @@ fn png16_orientation_and_interlacing_keep_low_bits() {
         }
     }
 }
+
+#[test]
+fn float_stills_encode_linear_light_and_keep_alpha_linear() {
+    use image::ImageEncoder;
+    use std::io::Cursor;
+    let mut hdr = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n".to_vec();
+    hdr.extend([128, 64, 32, 129, 128, 0, 0, 130]);
+    assert!(supported(&fixture("HDR")));
+    assert_eq!(
+        decode_bytes(&hdr, "hdr").unwrap().pixels,
+        [137, 188, 255, 255, 0, 0, 255, 255]
+    );
+    assert!(decode_bytes(&hdr[..hdr.len() - 1], "hdr").is_err());
+    let mut exr = Cursor::new(Vec::new());
+    let linear = [
+        0.5f32,
+        0.25,
+        0.,
+        0.5,
+        0.,
+        1.,
+        0.,
+        0.,
+        1.5,
+        -0.2,
+        f32::NAN,
+        1.,
+    ];
+    let pixels = linear
+        .into_iter()
+        .flat_map(f32::to_ne_bytes)
+        .collect::<Vec<_>>();
+    image::codecs::openexr::OpenExrEncoder::new(&mut exr)
+        .write_image(&pixels, 3, 1, image::ExtendedColorType::Rgba32F)
+        .unwrap();
+    assert!(supported(&fixture("ExR")));
+    assert_eq!(
+        decode_bytes(exr.get_ref(), "exr").unwrap().pixels,
+        [0, 94, 128, 128, 0, 0, 0, 0, 0, 0, 255, 255]
+    );
+    assert!(decode_bytes(&exr.get_ref()[..18], "exr").is_err());
+}
+
+#[test]
+fn farbfeld_decodes_be_rgba16_and_respects_alpha() {
+    let mut bytes = b"farbfeld".to_vec();
+    bytes.extend(1u32.to_be_bytes().repeat(2));
+    bytes.extend(
+        [0xffffu16, 0, 0x8080, 0x8080]
+            .into_iter()
+            .flat_map(u16::to_be_bytes),
+    );
+    assert!(supported(&fixture("ff")));
+    assert!(supported(&fixture("farbfeld")));
+    assert_eq!(
+        decode_bytes(&bytes, "ff").unwrap().pixels,
+        [64, 0, 128, 128]
+    );
+    bytes.pop();
+    assert!(decode_bytes(&bytes, "ff").is_err());
+}

@@ -61,6 +61,43 @@ fn headers(reader: &mut Input, len: u64) -> Result<Vec<u8>, String> {
     Err(INVALID.into())
 }
 
+// SequenceReader yields coded tracks, not the primary item's profile or
+// spatial transforms. Retain a managed still instead of switching appearance.
+pub(crate) fn check_animation_poster(reader: &mut Input) -> Result<(), String> {
+    use heifer_isobmff::boxes::ColorInfo;
+    let info = heifer::read_info_reader(&mut *reader).map_err(|e| e.to_string())?;
+    if !info.has_primary_image {
+        return Ok(());
+    }
+    let unsupported =
+        "Showing the AVIF still. Animation cannot preserve this profile or orientation.";
+    let bytes = headers(
+        reader,
+        reader.get_ref().metadata().map_err(|_| INVALID)?.len(),
+    )?;
+    let file = HeifFile::parse(&bytes).map_err(|_| INVALID)?;
+    let id = file.primary_id;
+    if info.bit_depth != 8 || file.icc_profile(id).map_err(|_| INVALID)?.is_some() {
+        return Err(unsupported.into());
+    }
+    for p in file.item_properties(id).map_err(|_| INVALID)? {
+        match p {
+            Property::Color(ColorInfo::Nclx {
+                primaries: 1 | 2,
+                transfer: 1 | 2 | 13,
+                ..
+            })
+            | Property::Rotation(0) => {}
+            Property::Color(_)
+            | Property::Rotation(_)
+            | Property::Mirror(_)
+            | Property::CleanAperture { .. } => return Err(unsupported.into()),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn decode(
     mut reader: Input,
     request: &mut Request<'_, impl FnOnce(usize) -> bool>,

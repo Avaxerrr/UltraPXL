@@ -164,3 +164,23 @@ fn custom_listing_preserves_relative_navigation_and_spelling() {
     gallery.set_custom_order(vec![]);
     assert_eq!(gallery.current().unwrap(), std::path::Path::new("a.jpg"));
 }
+
+#[test]
+fn refresh_tracks_path_rename_removed_neighbor_and_empty_folder() {
+    let mut g = Gallery::default();
+    g.open("b".into());
+    g.set_files(paths(&["a", "b", "c"]));
+    let first = g.generation();
+    g.refresh(paths(&["x", "a", "b", "c"]), None);
+    assert_eq!(g.index(), Some(2));
+    assert_eq!(g.generation(), first);
+    g.refresh(paths(&["new", "x", "a", "c"]), Some(Path::new("new")));
+    assert_eq!(g.index(), Some(0));
+    assert_eq!(g.generation(), first + 1);
+    g.refresh(paths(&["a", "x", "c"]), None);
+    assert_eq!(g.current(), Some(Path::new("x")));
+    g.refresh(vec![], None);
+    assert!(g.is_empty());
+    assert!(g.current().is_none());
+    assert_eq!(g.generation(), first + 3);
+}

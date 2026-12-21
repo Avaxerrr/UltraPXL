@@ -31,6 +31,7 @@ use windows_sys::{
     core::w,
 };
 
+mod access;
 mod frame;
 use frame::{dimensions, fullscreen, monitor, placement};
 
@@ -51,6 +52,7 @@ struct App {
     held: Option<hold::HeldKey>,
     title_generation: Option<u64>,
     first_paint: bool,
+    slide_errors: usize,
 }
 thread_local! {
     static APP:RefCell<Option<App>>=const{RefCell::new(None)};
@@ -70,6 +72,8 @@ const NEXT_TAP: usize = 3;
 const REPEAT: usize = 4;
 const PROGRESS: usize = 5;
 const ANIMATE: usize = 6;
+const SETTLE_FIT: usize = 16;
+const PRECISION_FAILED: u32 = WM_APP + 13;
 fn animate(hwnd: HWND) {
     let (changed, due) = with(|a| a.viewer.tick(Instant::now()));
     // SAFETY: the window owns one one-shot timer. A worker notification
@@ -180,6 +184,17 @@ fn paint(hwnd: HWND) {
             .is_ok()
         {
             let now = Instant::now();
+            if v.precision.frame.is_some() && !a.renderer.using_precision() {
+                v.precision.clear();
+                unsafe {
+                    PostMessageW(hwnd, PRECISION_FAILED, 0, 0);
+                }
+            }
+            if a.renderer.needs_fit_timer() {
+                unsafe {
+                    SetTimer(hwnd, SETTLE_FIT, 1100, None);
+                }
+            }
             if v.did_paint(now) {
                 // Give a queued distinct press its own displayed frame.
                 unsafe {
@@ -221,6 +236,18 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 let code = with(|a| hit_test(&a.viewer, x, y));
                 return code.max(HTCLIENT) as isize;
             }
+            WM_NCMOUSEMOVE => {
+                pointer::caption_hover(hwnd, wp == HTMAXBUTTON as usize);
+                return DefWindowProcW(hwnd, msg, wp, lp);
+            }
+            WM_NCMOUSELEAVE => {
+                pointer::caption_hover(hwnd, false);
+                return DefWindowProcW(hwnd, msg, wp, lp);
+            }
+            WM_NCLBUTTONDOWN => {
+                access::clear(hwnd);
+                return DefWindowProcW(hwnd, msg, wp, lp);
+            }
             WM_GETMINMAXINFO => {
                 let d = GetDpiForWindow(hwnd).max(96) as i32;
                 (*(lp as *mut MINMAXINFO)).ptMinTrackSize = POINT {
@@ -229,7 +256,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 };
             }
             WM_ERASEBKGND => return 1,
-            WM_PAINT => paint(hwnd),
+            WM_PAINT => {
+                paint(hwnd);
+                access::validate(hwnd);
+            }
+            PRECISION_FAILED => {
+                shell::warn(hwnd, "High precision unavailable. Restored SDR.");
+                repaint(hwnd);
+            }
             WM_SIZE => {
                 with(|a| a.viewer.set_minimized(wp == SIZE_MINIMIZED as usize));
                 if wp != SIZE_MINIMIZED as usize {
@@ -238,9 +272,31 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     repaint(hwnd);
                 } else {
                     hold::cancel(hwnd);
+                    KillTimer(hwnd, SETTLE_FIT);
+                    with(|a| a.renderer.invalidate_pixels());
                 }
             }
-            WM_MOVE | WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
+            WM_MOVE | WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => {
+                if matches!(msg, WM_SETTINGCHANGE | WM_SYSCOLORCHANGE) {
+                    let contrast = ui::high_contrast();
+                    with(|a| a.viewer.contrast = contrast);
+                    repaint(hwnd);
+                }
+                if msg == WM_SETTINGCHANGE && with(|a| a.prefs.follow_theme) {
+                    let dark = crate::prefs::system_dark();
+                    with(|a| {
+                        a.prefs.dark = dark;
+                        a.viewer.dark = dark;
+                    });
+                    repaint(hwnd);
+                }
+                if with(|a| {
+                    a.viewer.precision.active()
+                        && (msg == WM_DISPLAYCHANGE || !a.renderer.hdr_output())
+                }) {
+                    with(|a| a.viewer.precision.clear());
+                    repaint(hwnd);
+                }
                 with(|a| a.renderer.display.refresh(hwnd, msg != WM_MOVE));
                 return DefWindowProcW(hwnd, msg, wp, lp);
             }
@@ -273,7 +329,20 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     open(hwnd, path);
                 }
             }
+            runtime::precision::UPDATED => {
+                let err = with(|a| a.viewer.precision.receive().err());
+                if let Some(e) = err {
+                    shell::warn(hwnd, &e);
+                }
+                repaint(hwnd);
+            }
             runtime::playback::FRAME => animate(hwnd),
+            WM_TIMER if wp == SETTLE_FIT => {
+                KillTimer(hwnd, SETTLE_FIT);
+                if with(|a| a.renderer.settle_fit()) {
+                    repaint(hwnd);
+                }
+            }
             WM_TIMER if wp == ANIMATE => animate(hwnd),
             runtime::extras::UPDATED => {
                 if with(|a| a.viewer.update_extras()) {
@@ -299,19 +368,40 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             WM_TIMER if wp == REPEAT => hold::tick(hwnd),
             WM_TIMER if wp == SLIDES => {
-                let go = with(|a| a.viewer.playing && !a.viewer.loading);
-                if go {
-                    if with(|a| a.viewer.gallery.neighbor(1).is_some()) {
-                        dispatch(hwnd, Click(Next));
-                    } else {
-                        slides(hwnd, false);
+                let action = with(|a| {
+                    let v = &a.viewer;
+                    if !v.playing || v.loading {
+                        return None;
                     }
+                    a.slide_errors = if v.can_interact() {
+                        0
+                    } else {
+                        a.slide_errors + 1
+                    };
+                    if v.gallery.len() < 2 || a.slide_errors >= v.gallery.len() {
+                        Some(None)
+                    } else if v.gallery.neighbor(1).is_some() {
+                        Some(Some(Click(Next)))
+                    } else if a.prefs.loop_slides {
+                        Some(Some(Home))
+                    } else {
+                        Some(None)
+                    }
+                });
+                match action {
+                    Some(Some(cmd)) => dispatch(hwnd, cmd),
+                    Some(None) => slides(hwnd, false),
+                    None => {}
                 }
             }
             WM_TIMER if wp == HIDE => {
                 if with(|a| {
                     let v = &mut a.viewer;
-                    if v.hover.is_none() && v.pressed.is_none() && v.drag.is_none() {
+                    if v.focus.is_none()
+                        && v.hover.is_none()
+                        && v.pressed.is_none()
+                        && v.drag.is_none()
+                    {
                         v.chrome = false;
                         true
                     } else {
@@ -322,8 +412,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     repaint(hwnd);
                 }
             }
+            WM_KEYDOWN if access::key(hwnd, wp as u16, lp & (1 << 30) != 0) => {}
             WM_KEYDOWN => {
                 if let Some(cmd) = with(|a| commands::key(wp as u16, &a.prefs.shortcuts)) {
+                    access::clear(hwnd);
                     if let Click(b @ (Next | Previous)) = cmd {
                         hold::keydown(hwnd, wp as u16, b, lp & (1 << 30) != 0);
                     } else if lp & (1 << 30) == 0 || matches!(cmd, Click(ZoomIn | ZoomOut)) {
@@ -341,11 +433,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             WM_KILLFOCUS | WM_CANCELMODE | WM_ENTERSIZEMOVE | WM_ENTERMENULOOP => {
                 hold::cancel(hwnd);
+                access::clear(hwnd);
                 return DefWindowProcW(hwnd, msg, wp, lp);
             }
             WM_SYSKEYDOWN if wp == VK_RETURN as usize => dispatch(hwnd, Properties),
             WM_CONTEXTMENU => menu(hwnd),
             WM_MOUSEWHEEL => {
+                access::clear(hwnd);
                 hold::cancel(hwnd);
                 let delta = (wp >> 16) as i16 as f32 / 120.;
                 let point = local(hwnd, lp);
@@ -354,7 +448,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     return 0;
                 }
                 let navigate = with(|a| a.prefs.wheel) != commands::down(VK_CONTROL);
-                if navigate {
+                let strip = with(|a| {
+                    let v = &a.viewer;
+                    v.model().on_strip(point.0 / v.scale, point.1 / v.scale)
+                });
+                if strip || navigate {
                     let count = with(|a| {
                         a.scroll += delta;
                         let n = a.scroll.trunc();
@@ -362,7 +460,16 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         n as isize
                     });
                     if count != 0 {
-                        with(|a| a.viewer.navigate(-count));
+                        with(|a| {
+                            if strip {
+                                // Preserve each detent while a slow photo is loading.
+                                for _ in 0..count.unsigned_abs() {
+                                    a.viewer.step(-count.signum(), false, Instant::now());
+                                }
+                            } else {
+                                a.viewer.navigate(-count);
+                            }
+                        });
                         refresh(hwnd);
                     }
                 } else {
@@ -370,7 +477,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         if !a.viewer.can_interact() || (delta <= 0. && a.viewer.view.is_fit()) {
                             return false;
                         }
-                        a.viewer.zoom(1.2f32.powf(delta), Some(point));
+                        let factor = 1. + f32::from(a.prefs.zoom_percent) * 0.01;
+                        a.viewer.zoom(factor.powf(delta), Some(point));
                         true
                     });
                     if changed {
@@ -380,10 +488,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             WM_MOUSEMOVE => pointer_move(hwnd, point(lp)),
             MOUSE_LEAVE => {
-                with(|a| a.viewer.hover = None);
+                with(|a| {
+                    a.viewer.hover = None;
+                    a.viewer.track_pixel(None);
+                });
                 repaint(hwnd);
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                access::clear(hwnd);
                 hold::cancel(hwnd);
                 let p = point(lp);
                 let (x, y) = (p.x as f32, p.y as f32);
@@ -467,6 +579,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 DestroyWindow(hwnd);
             }
             WM_DESTROY => {
+                access::clear(hwnd);
                 APP.with(|v| {
                     v.borrow_mut().take();
                 });
@@ -531,6 +644,8 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
             return Err(Error::from_thread());
         }
         let mut viewer = Viewer::new(hwnd, prefs.dark);
+        viewer.contrast = ui::high_contrast();
+        viewer.workers.watch_folders();
         viewer.configure(&prefs);
         if let Some(path) = path {
             viewer.open(path);
@@ -547,6 +662,7 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
                 held: None,
                 title_generation: None,
                 first_paint: true,
+                slide_errors: 0,
             })
         });
         DragAcceptFiles(hwnd, 1);

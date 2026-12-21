@@ -9,7 +9,33 @@ pub struct Tile {
     pub delta: isize,
     pub image: Option<Arc<Image>>,
 }
+/// Exact 8-bit working-space counts. Fully transparent samples have
+/// no recoverable color. The last channel is Rec. 709 luma.
+pub type Histogram = [[u32; 256]; 4];
+fn histogram(src: &ultrapxl_image::Frame, cancel: &Cancellation) -> Option<Box<Histogram>> {
+    let mut bins = Box::new([[0; 256]; 4]);
+    for y in 0..src.height {
+        if !cancel.current() {
+            return None;
+        }
+        for x in 0..src.width {
+            let [r, g, b, a] = src.rgba(x, y);
+            if a == 0 {
+                continue;
+            }
+            let luma =
+                (2126 * u32::from(r) + 7152 * u32::from(g) + 722 * u32::from(b) + 5000) / 10000;
+            bins[0][r as usize] += 1;
+            bins[1][g as usize] += 1;
+            bins[2][b as usize] += 1;
+            bins[3][luma as usize] += 1;
+        }
+    }
+    Some(bins)
+}
+
 enum Reply {
+    Histogram(Box<Histogram>),
     Info(Rows),
     Thumbnail(isize, Arc<Image>),
 }
@@ -20,18 +46,9 @@ struct Job {
     path: PathBuf,
     rev: Revision,
     info: bool,
+    histogram: bool,
     tiles: Vec<(isize, PathBuf)>,
     photo: Arc<Photo>,
-}
-impl Job {
-    fn send(&self, result: Reply) {
-        if self.reply.try_send(result).is_ok() && self.window != 0 {
-            // SAFETY: no pointers cross threads.
-            unsafe {
-                PostMessageW(self.window as HWND, UPDATED, 0, 0);
-            }
-        }
-    }
 }
 fn metadata(path: &Path) -> Rows {
     let mut rows = Vec::new();
@@ -42,15 +59,29 @@ fn metadata(path: &Path) -> Rows {
     {
         for (label, tag) in [
             ("Taken", Tag::DateTimeOriginal),
+            ("UTC offset", Tag::OffsetTimeOriginal),
             ("Make", Tag::Make),
             ("Camera", Tag::Model),
+            ("Lens make", Tag::LensMake),
             ("Lens", Tag::LensModel),
             ("Exposure", Tag::ExposureTime),
             ("Aperture", Tag::FNumber),
             ("ISO", Tag::PhotographicSensitivity),
             ("Focal length", Tag::FocalLength),
+            ("35mm equiv.", Tag::FocalLengthIn35mmFilm),
+            ("Exposure bias", Tag::ExposureBiasValue),
+            ("Metering", Tag::MeteringMode),
+            ("Program", Tag::ExposureProgram),
+            ("Mode", Tag::ExposureMode),
+            ("White balance", Tag::WhiteBalance),
+            ("Flash", Tag::Flash),
+            ("Focus distance", Tag::SubjectDistance),
+            ("Scene", Tag::SceneCaptureType),
             ("Orientation", Tag::Orientation),
             ("Color space", Tag::ColorSpace),
+            ("Software", Tag::Software),
+            ("Artist", Tag::Artist),
+            ("Copyright", Tag::Copyright),
         ] {
             if let Some(field) = exif.get_field(tag, In::PRIMARY) {
                 let value = field.display_value().with_unit(&exif).to_string();
@@ -96,44 +127,71 @@ fn thumbnail(src: &ultrapxl_image::Frame) -> Arc<Image> {
         pixels,
     })
 }
+// Decode one neighbor at a time. Leave most headroom for navigation
+// when the scheduler reduces its budget, and stop entirely under pressure.
+fn thumbnail_limit(policy: CachePolicy) -> usize {
+    if policy.bytes <= 64 << 20 {
+        policy.bytes / 4
+    } else {
+        (policy.bytes / 2).min(64 << 20)
+    }
+}
+
 fn spawn() -> Mailbox<Job> {
     let mut cache = std::collections::VecDeque::<(PathBuf, Revision, Arc<Image>)>::new();
     Mailbox::spawn("details", move |job: Job| {
+        let send = |result| {
+            if job.reply.try_send(result).is_ok() && job.window != 0 {
+                // SAFETY: no pointers cross threads.
+                unsafe {
+                    PostMessageW(job.window as HWND, UPDATED, 0, 0);
+                }
+            }
+        };
+        if !job.tiles.is_empty() && job.cancel.current() {
+            send(Reply::Thumbnail(0, thumbnail(&job.photo.image)));
+        }
         let mut decoder = Decoder::default();
         if job.info && job.cancel.current() && revision(&job.path) == Some(job.rev) {
             let rows = metadata(&job.path);
             if revision(&job.path) == Some(job.rev) {
-                job.send(Reply::Info(rows));
+                send(Reply::Info(rows));
             }
         }
+        if job.histogram
+            && let Some(bins) = histogram(&job.photo.image, &job.cancel)
+        {
+            send(Reply::Histogram(bins));
+        }
+        // A slow neighboring codec must not pin a full-size previous selection.
+        drop(job.photo);
         for (delta, path) in &job.tiles {
             if !job.cancel.current() {
                 break;
             }
             if *delta == 0 {
-                job.send(Reply::Thumbnail(0, thumbnail(&job.photo.image)));
                 continue;
             }
-            if path.as_os_str().as_encoded_bytes().starts_with(br"\\") {
-                continue;
+            let limit = thumbnail_limit(budget());
+            if limit == 0 {
+                break;
             }
-            let Ok(m) = fs::symlink_metadata(path) else {
+            let Some(rev) = speculative_revision(path) else {
                 continue;
             };
-            if !m.is_file() || m.file_attributes() & (0x400 | 0x1000 | 0x40000 | 0x400000) != 0 {
-                continue;
-            }
-            let rev = Revision(m.creation_time(), m.last_write_time(), m.file_size());
             let tile = if let Some((_, _, cached)) =
                 cache.iter().find(|(p, r, _)| p == path && *r == rev)
             {
                 cached.clone()
             } else {
-                let limit = budget().bytes.min(64 << 20);
-                if m.len() > limit as u64 {
+                if rev.bytes > limit as u64 {
                     continue;
                 }
                 let image = if ultrapxl_image::camera_raw(path) {
+                    // The camera preview decoder can allocate up to 32 MiB.
+                    if limit < 32 << 20 {
+                        continue;
+                    }
                     ultrapxl_image::raw_preview(path, &job.cancel)
                 } else {
                     decoder
@@ -153,7 +211,7 @@ fn spawn() -> Mailbox<Job> {
                 cache.push_back((path.clone(), rev, tile.clone()));
                 tile
             };
-            job.send(Reply::Thumbnail(*delta, tile));
+            send(Reply::Thumbnail(*delta, tile));
         }
     })
 }
@@ -163,12 +221,14 @@ pub struct Extras {
     rx: Option<mpsc::Receiver<Reply>>,
     cancel: Cancellation,
     pub rows: Rows,
+    pub histogram: Option<Box<Histogram>>,
     pub tiles: Vec<Tile>,
 }
 impl Extras {
     pub fn clear(&mut self) {
         self.cancel.cancel();
         self.rx = None;
+        self.histogram = None;
         self.rows.clear();
         self.tiles.clear();
     }
@@ -178,22 +238,29 @@ impl Extras {
         gallery: &ultrapxl_core::Gallery,
         photo: &Arc<Photo>,
         info: bool,
-        strip: bool,
+        capacity: usize,
+        histogram: bool,
     ) {
         self.clear();
-        if !info && !strip {
+        if !info && capacity == 0 && !histogram {
             return;
         }
         let Some(path) = gallery.current() else {
             return;
         };
-        let (reply, rx) = mpsc::sync_channel(6);
+        // One reply per tile plus metadata and histogram, even when the UI
+        // thread has not consumed any of the completed work yet.
+        let (reply, rx) = mpsc::sync_channel(capacity + 2);
         self.rx = Some(rx);
         self.cancel = Cancellation::default();
         let mut tiles = Vec::new();
-        if strip && let Some(i) = gallery.index() {
-            let first = i.saturating_sub(2).min(gallery.len().saturating_sub(5));
-            for index in first..(first + 5).min(gallery.len()) {
+        if capacity > 0
+            && let Some(i) = gallery.index()
+        {
+            let first = i
+                .saturating_sub(capacity / 2)
+                .min(gallery.len().saturating_sub(capacity));
+            for index in first..(first + capacity).min(gallery.len()) {
                 let delta = index as isize - i as isize;
                 if let Some(item) = gallery.neighbor(delta) {
                     tiles.push((delta, item.to_owned()));
@@ -210,7 +277,14 @@ impl Extras {
                 ),
                 (
                     "File size",
-                    format!("{:.1} KiB", photo.revision.2 as f64 / 1024.),
+                    format!("{:.1} KiB", photo.revision.bytes as f64 / 1024.),
+                ),
+                (
+                    "Megapixels",
+                    format!(
+                        "{:.2} MP",
+                        f64::from(photo.image.width) * f64::from(photo.image.height) / 1_000_000.
+                    ),
                 ),
                 ("Decoder", photo.codec.to_uppercase()),
             ];
@@ -222,6 +296,7 @@ impl Extras {
             reply,
             cancel: self.cancel.clone(),
             info,
+            histogram,
             tiles,
             photo: photo.clone(),
         });
@@ -232,6 +307,7 @@ impl Extras {
         while let Ok(reply) = rx.try_recv() {
             changed = true;
             match reply {
+                Reply::Histogram(bins) => self.histogram = Some(bins),
                 Reply::Info(rows) => self.rows.extend(rows),
                 Reply::Thumbnail(delta, image) => {
                     if let Some(tile) = self.tiles.iter_mut().find(|t| t.delta == delta) {
@@ -246,8 +322,8 @@ impl Extras {
 
 #[test]
 fn exif_selects_known_tags_and_handles_missing_metadata() {
-    // Little-endian TIFF, one inline camera make.
-    let tiff = b"II\x2a\0\x08\0\0\0\x01\0\x0f\x01\x02\0\x04\0\0\0Cam\0\0\0\0\0";
+    // Little-endian TIFF with inline make and software fields.
+    let tiff = b"II\x2a\0\x08\0\0\0\x02\0\x0f\x01\x02\0\x04\0\0\0Cam\0\x31\x01\x02\0\x04\0\0\0App\0\0\0\0\0";
     let path = std::env::temp_dir().join(format!("ultrapxl-exif-{}.tif", std::process::id()));
     use std::io::Write;
     fs::File::create_new(&path)
@@ -260,6 +336,7 @@ fn exif_selects_known_tags_and_handles_missing_metadata() {
         rows,
         [
             ("Make", "Cam".to_owned()),
+            ("Software", "App".to_owned()),
             ("ICC profile", "No supported profile".to_owned())
         ]
     );
@@ -290,5 +367,34 @@ fn packed_thumbnails_match_bgra() {
             (expected.width, expected.height)
         );
         assert_eq!(thumb.pixels, expected.pixels);
+    }
+}
+
+#[test]
+fn histogram_counts_opaque_and_unpremultiplied_samples_and_honors_cancel() {
+    let img = Image {
+        width: 4,
+        height: 1,
+        pixels: vec![0, 0, 255, 255, 0, 128, 0, 128, 255, 0, 0, 255, 0, 0, 0, 0],
+    }
+    .into();
+    let cancel = Cancellation::default();
+    let h = histogram(&img, &cancel).unwrap();
+    for band in h.iter() {
+        assert_eq!(band.iter().sum::<u32>(), 3);
+    }
+    assert_eq!((h[0][255], h[1][255], h[2][255]), (1, 1, 1));
+    assert_eq!((h[3][54], h[3][182], h[3][18]), (1, 1, 1));
+    cancel.cancel();
+    assert!(histogram(&img, &cancel).is_none());
+}
+
+#[test]
+fn thumbnail_workspace_scales_down_with_preload_headroom() {
+    for (mib, allowed) in [(224, 64), (128, 64), (64, 16), (8, 2), (0, 0)] {
+        assert_eq!(
+            thumbnail_limit(CachePolicy { bytes: mib << 20 }),
+            allowed << 20
+        );
     }
 }

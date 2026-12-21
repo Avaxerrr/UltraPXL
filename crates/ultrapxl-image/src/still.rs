@@ -6,6 +6,8 @@ use jxl::api::{self, JxlSignature};
 use std::{fs::File, io::BufReader, path::Path};
 
 mod heif;
+pub(super) use heif::check_animation_poster;
+pub(crate) use heif::hdr::linear_avif;
 pub(crate) mod psd;
 mod svg;
 
@@ -40,7 +42,8 @@ pub(super) fn identify(head: &[u8], path: &Path) -> Option<Format> {
             Some(Format::Jxl)
         }
         [_, _, _, _, b'f', b't', b'y', b'p', ..]
-            if head.get(8..12) == Some(b"jpeg")
+            if super::animation::avif_sequence(head)
+                || head.get(8..12) == Some(b"jpeg")
                 || matches!(
                     heifer::check_file_type(head),
                     heifer::FileTypeResult::Supported | heifer::FileTypeResult::MayBe
@@ -48,6 +51,9 @@ pub(super) fn identify(head: &[u8], path: &Path) -> Option<Format> {
         {
             Some(Format::Heif)
         }
+        [0x76, 0x2f, 0x31, 0x01, ..] => Some(Format::Raster(ImageFormat::OpenExr, "exr")),
+        b if b.starts_with(b"#?RADIANCE") => Some(Format::Raster(ImageFormat::Hdr, "hdr")),
+        b if b.starts_with(b"farbfeld") => Some(Format::Raster(ImageFormat::Farbfeld, "ff")),
         [b'q', b'o', b'i', b'f', ..] => Some(Format::Raster(ImageFormat::Qoi, "qoi")),
         [b'8', b'B', b'P', b'S', ..] => Some(Format::Psd),
         [b'P', b'1'..=b'7', c, ..] if c.is_ascii_whitespace() => {
@@ -99,7 +105,20 @@ fn heif(
         Err(e) => return heif::decode(reader, request, e),
     };
     if !info.has_primary_image {
-        return Err("HEIF file has no primary still image.".into());
+        // A sequence-only AVIF still needs a first frame for navigation
+        // and for requests that deliberately omit animation playback.
+        if info.major_brand.0 != *b"avis" || info.item_type.0 != *b"av01" {
+            return Err("HEIF file has no primary still image.".into());
+        }
+        request.reserve(info.width, info.height)?;
+        let first = heifer::decode_sequence_reader_frame_with_options(
+            reader,
+            0,
+            &super::animation::sequence_options(),
+        )
+        .map_err(|e| e.to_string())?;
+        request.reserve(first.width, first.height)?;
+        return super::animation::sequence_image(first).map(|img| (img, "avif"));
     }
     request.reserve(info.width, info.height)?;
     request.check()?;
@@ -141,7 +160,11 @@ fn heif(
             height: frame.height,
             pixels,
         },
-        info.kind.as_str(),
+        if info.major_brand.0 == *b"avis" {
+            "avif"
+        } else {
+            info.kind.as_str()
+        },
     ))
 }
 
@@ -210,10 +233,13 @@ fn raster(
         image::ColorType::La8 => 2,
         image::ColorType::Rgb8 => 3,
         image::ColorType::Rgba8 => 4,
+        image::ColorType::Rgb32F | image::ColorType::Rgba32F => {
+            return scene_linear(decoder, request);
+        }
         _ => {
-            // 16-bit Netpbm needs a separate source buffer for conversion.
+            // 16-bit Netpbm and farbfeld use a separate source buffer.
             if decoder.total_bytes() > MAX_BYTES {
-                return Err("Netpbm source buffer exceeds the decoder limit.".into());
+                return Err("16-bit source buffer exceeds the decoder limit.".into());
             }
             let source = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
             request.check()?;
@@ -247,4 +273,64 @@ fn raster(
     }
     premultiply_rgba(bytes);
     Ok(frame)
+}
+
+// Radiance RGBE and the first non-deep OpenEXR RGB(A) layer are scene
+// linear. Assume sRGB primaries and treat 1.0 as display white. Keep the
+// alpha linear and account for associated EXR color before sRGB encoding.
+fn scene_linear(
+    decoder: impl ImageDecoder,
+    request: &mut Request<'_, impl FnOnce(usize) -> bool>,
+) -> Result<Image, String> {
+    let (width, height) = decoder.dimensions();
+    let stride = decoder.color_type().bytes_per_pixel() as usize;
+    if decoder.total_bytes() > MAX_BYTES {
+        return Err("Floating-point source buffer exceeds 512 MiB.".into());
+    }
+    let mut data = Vec::new();
+    let size = decoder.total_bytes() as usize;
+    data.try_reserve_exact(size)
+        .map_err(|_| "Insufficient memory to open this image.")?;
+    data.resize(size, 0);
+    decoder.read_image(&mut data).map_err(|e| e.to_string())?;
+    request.check()?;
+    let mut image = request.allocate(width, height)?;
+    let encode = |v: f32| {
+        let x = v.clamp(0., 1.);
+        if x == 1. {
+            // Keep white exactly one before premultiplication.
+            1.
+        } else if x <= 0.0031308 {
+            x * 12.92
+        } else {
+            1.055 * x.powf(1. / 2.4) - 0.055
+        }
+    };
+    for (i, (src, dst)) in data
+        .chunks_exact(stride)
+        .zip(image.pixels.as_chunks_mut::<4>().0)
+        .enumerate()
+    {
+        if i % 16384 == 0 {
+            request.check()?
+        }
+        let samples = src.as_chunks::<4>().0;
+        let alpha = if stride == 16 {
+            f32::from_ne_bytes(samples[3]).clamp(0., 1.)
+        } else {
+            1.
+        };
+        if alpha > 0. {
+            let channel = |n: usize| {
+                (encode(f32::from_ne_bytes(samples[n]) / alpha) * alpha * 255.).round() as u8
+            };
+            *dst = [
+                channel(2),
+                channel(1),
+                channel(0),
+                (alpha * 255.).round() as u8,
+            ];
+        }
+    }
+    Ok(image)
 }

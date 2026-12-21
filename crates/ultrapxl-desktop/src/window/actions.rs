@@ -1,7 +1,10 @@
 use super::*;
 
 pub(super) fn slides(hwnd: HWND, start: bool) {
-    with(|a| a.viewer.playing = start);
+    with(|a| {
+        a.viewer.playing = start;
+        a.slide_errors = 0;
+    });
     unsafe {
         if start {
             SetTimer(hwnd, SLIDES, with(|a| a.prefs.slide_ms), None);
@@ -90,6 +93,11 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
             refresh(hwnd);
         }
         Click(b @ (Previous | Next)) => step(hwnd, b),
+        Page(delta) => {
+            slides(hwnd, false);
+            with(|a| a.viewer.change_page(delta));
+            refresh(hwnd);
+        }
         Home | End => {
             with(|a| {
                 a.viewer.navigate(if matches!(cmd, Home) {
@@ -100,10 +108,14 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
             });
             refresh(hwnd);
         }
-        Print | Copy | CopyPath | Reveal | Properties | Click(Delete) => {
+        Print | Copy | CopyAlpha | OpenWith | Wallpaper | CopyPath | Reveal | Properties
+        | Click(Delete) => {
             slides(hwnd, false);
             if let Some((path, photo, turns)) = with(|a| a.viewer.file()) {
                 match cmd {
+                    CopyAlpha => shell::copy_alpha(hwnd, &photo, turns),
+                    OpenWith => shell::open_with(hwnd, &path),
+                    Wallpaper => shell::wallpaper(hwnd, &path, photo.revision),
                     Print => shell::print(hwnd, &photo.image, turns),
                     Copy => shell::copy(hwnd, &path, Some((&photo, turns))),
                     CopyPath => shell::copy(hwnd, &path, None),
@@ -129,9 +141,53 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
                 MB_OK,
             );
         },
+        HighPrecision => {
+            slides(hwnd, false);
+            if with(|a| a.viewer.precision.active()) {
+                with(|a| a.viewer.precision.clear());
+            } else if !with(|a| a.renderer.hdr_output()) {
+                shell::warn(
+                    hwnd,
+                    "High precision requires an HDR display with Windows HDR enabled. The current view stays in SDR.",
+                );
+            } else {
+                if !with(|a| a.viewer.fullscreen) {
+                    fullscreen(hwnd);
+                }
+                with(|a| {
+                    let v = &mut a.viewer;
+                    if let Some((path, photo, _)) = v.file() {
+                        v.inspect();
+                        v.precision.start(hwnd, path, &photo);
+                    }
+                });
+            }
+        }
+        Compare => {
+            with(|a| a.viewer.precision.clear());
+            slides(hwnd, false);
+            with(|a| a.viewer.toggle_compare());
+            dimensions(hwnd);
+        }
+        Histogram => {
+            with(|a| {
+                a.viewer.precision.clear();
+                a.viewer.toggle_histogram()
+            });
+            animate(hwnd);
+        }
+        Pixel => with(|a| {
+            a.viewer.precision.clear();
+            a.viewer.toggle_readout()
+        }),
         Info => {
             with(|a| a.viewer.toggle_info());
             dimensions(hwnd);
+        }
+        FrameStep => {
+            slides(hwnd, false);
+            with(|a| a.viewer.next_animation_frame());
+            animate(hwnd);
         }
         Animation => {
             with(|a| a.viewer.toggle_animation());
@@ -145,14 +201,26 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
                 apply(hwnd, new);
             }
         }
-        Theme | Wheel | Speed(_) | Topmost | Checkerboard | Thumbnails => {
+        Theme | SystemTheme | LoopSlides | Wheel | Speed(_) | Topmost | Checkerboard
+        | Thumbnails | KeepZoom => {
             if let Some(mut prefs) = with(|a| Some(a.prefs)) {
                 match cmd {
-                    Theme => prefs.dark = !prefs.dark,
+                    LoopSlides => prefs.loop_slides = !prefs.loop_slides,
+                    SystemTheme => {
+                        prefs.follow_theme = !prefs.follow_theme;
+                        if prefs.follow_theme {
+                            prefs.dark = crate::prefs::system_dark();
+                        }
+                    }
+                    Theme => {
+                        prefs.dark = !prefs.dark;
+                        prefs.follow_theme = false;
+                    }
                     Wheel => prefs.wheel = !prefs.wheel,
                     Speed(speed) => prefs.speed = speed,
                     Topmost => prefs.topmost = !prefs.topmost,
                     Checkerboard => prefs.checkerboard = !prefs.checkerboard,
+                    KeepZoom => prefs.keep_zoom = !prefs.keep_zoom,
                     Thumbnails => prefs.thumbnails = !prefs.thumbnails,
                     _ => unreachable!(),
                 }

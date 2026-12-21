@@ -2,7 +2,7 @@
 
 [Project home](../README.md) · [Product](product.md) · [Architecture](architecture.md) · [Verification](verification.md)
 
-For the controls available in 0.1.15, see [input defaults](#input-defaults). The layout, frame contract, appearance and design review describe design goals. Accessibility, high contrast, Snap and multi-monitor behavior still need validation.
+For the controls available in 0.1.16, see [input defaults](#input-defaults). The layout, frame contract, appearance and design review describe design goals. Accessibility, high contrast, Snap and multi-monitor behavior still need validation.
 
 **Agreed direction.** A modern, minimalist custom Windows frame around the photograph. Keep the classic viewer's centered controls and direct access to common actions. Preserve normal Windows behavior.
 
@@ -70,11 +70,15 @@ Show a keyboard focus outline and distinguish errors with text and icons. Respec
 | Ctrl+0 / Ctrl+1 | Fit / actual pixels |
 | Ctrl+R / Ctrl+Shift+R | Rotate clockwise / counterclockwise in the viewer |
 | F11 or double-click canvas | Toggle fullscreen |
-| F5 or Space | Start or stop slideshow. The timer defaults to 3.5 seconds and waits while an image loads. Set it between 250 and 600,000 ms. Starting from the last file returns to the first. |
+| F5 or Space | Start or stop slideshow. The timer defaults to 3.5 seconds and waits while an image loads. Set it between 250 and 600,000 ms. Starting from the last file returns to the first. Optional looping stops after a full run of failed selections. |
 | Ctrl+, | Open Settings. Change the sort order, viewing preferences and shortcuts. Save to apply. |
-| A | Pause or resume the current animation. Restart after the final loop. |
+| A / . | Pause, resume or replay / advance one frame and remain paused |
+| C | Pin the displayed snapshot on the left, then browse on the right. Press again to unpin. |
+| P / H | Toggle the pixel readout on either pane / toggle the current RGB and luma histogram |
+| Ctrl+Page Up / Down | Previous / next page or embedded icon |
+| Tab / Shift+Tab | Focus the next / previous enabled control. Enter or Space activates it. Escape clears focus. |
 | I | Toggle the information panel. Scroll with the wheel over the panel and click × to close. |
-| T | Toggle the five-item thumbnail strip. Click a tile to jump. The strip and information panel appear in windowed mode. |
+| T | Toggle the responsive thumbnail strip. Click a tile or use the wheel over the strip. The strip and information panel appear in windowed mode. |
 | B / Ctrl+T | Toggle the checkerboard behind transparent pixels / toggle always on top |
 | Ctrl+P | Open the native print dialog for the current frame |
 | Ctrl+E / F2 | Show in folder / reload |
@@ -85,9 +89,9 @@ Show a keyboard focus outline and distinguish errors with text and icons. Respec
 | F1 | Show shortcut help |
 | Right-click, Menu key or Shift+F10 | Open the menu for Reload file, Show in folder, theme and input preferences |
 
-See [key mappings](../crates/ultrapxl-desktop/src/commands/shortcuts.rs) and [action handlers](../crates/ultrapxl-desktop/src/window/actions.rs). Tab traversal of the custom toolbar and full accessibility support remain design goals.
+See [key mappings](../crates/ultrapxl-desktop/src/commands/shortcuts.rs) and [action handlers](../crates/ultrapxl-desktop/src/window/actions.rs). Focused buttons have an outline and an accessible name. The frame uses Windows high-contrast colors when enabled. Check keyboard, Narrator and Snap behavior on the intended Windows configuration.
 
-The [settings dialog](../crates/ultrapxl-desktop/src/settings.rs) supports 18 editable actions with Ctrl and Shift modifiers. Duplicate assignments are rejected. Reset shortcuts restores the default bindings. The arrows, Page Up and Page Down, Home and End, + and −, Space, Escape, Delete, Alt+Enter, F1 and menu keys remain fixed.
+The [settings dialog](../crates/ultrapxl-desktop/src/settings.rs) supports 21 editable actions with Ctrl and Shift modifiers. Duplicate assignments are rejected. Reset shortcuts restores the default bindings. The arrows, Page Up and Page Down, Home and End, + and −, Space, Escape, Delete, Alt+Enter, F1 and menu keys remain fixed.
 
 ### Continuous browsing
 

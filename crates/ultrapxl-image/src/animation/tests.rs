@@ -231,3 +231,38 @@ fn apng_subrectangles_blend_dispose_and_keep_default_denominator() {
         assert!(anim.next_frame().unwrap().is_none());
     });
 }
+
+#[test]
+fn avif_streams_timed_color_and_alpha_without_probing_an_ordinary_still() {
+    // Two 8x8 constant RGBA frames encoded by Pillow/libavif, quality 100.
+    let path = slide("avif");
+    assert!(candidate(&fs::read(&path).unwrap()));
+    assert!(!candidate(include_bytes!("../../tests/still/colors.avif")));
+    let mut reader = crate::Decoder::default();
+    let poster = reader.decode_bounded(&path, 256).unwrap();
+    assert_eq!(reader.last_backend(), "avif");
+    assert_eq!((poster.width, poster.height), (8, 8));
+    let mut stream = Animation::open(&path).unwrap().unwrap();
+    for (ms, expected) in [(80u64, [0u8, 0, 255, 255]), (120, [128, 0, 0, 128])] {
+        let frame = stream.next_frame().unwrap().unwrap();
+        assert_eq!(frame.delay, Duration::from_millis(ms));
+        assert_eq!((frame.image.width, frame.image.height), (8, 8));
+        for pixel in frame.image.pixels.as_chunks::<4>().0 {
+            assert!(
+                pixel.iter().zip(expected).all(|(&a, b)| a.abs_diff(b) <= 2),
+                "{pixel:?}"
+            );
+        }
+    }
+    assert!(stream.next_frame().unwrap().is_none());
+}
+
+#[test]
+fn tagged_wide_gamut_avif_does_not_switch_to_uncorrected_frames() {
+    let mut bytes = fs::read(slide("avif")).unwrap();
+    let color = bytes.windows(4).position(|b| b == b"nclx").unwrap();
+    bytes[color + 4..color + 6].copy_from_slice(&9u16.to_be_bytes()); // BT.2020
+    with_stream(&bytes, |animation| {
+        assert!(matches!(animation, Err(e) if e.contains("still")));
+    });
+}

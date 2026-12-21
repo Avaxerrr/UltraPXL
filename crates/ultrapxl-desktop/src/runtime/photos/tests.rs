@@ -6,7 +6,7 @@ const NONE: [Option<&Path>; 2] = [None, None];
 
 fn fake() -> Arc<Photo> {
     Arc::new(Photo {
-        revision: Revision(0, 0, 0),
+        revision: Revision::default(),
         decode_us: 0,
         codec: "test",
         candidate: false,
@@ -115,6 +115,7 @@ fn reverse_uses_shared_pixels_and_checks_the_file_revision() {
         &mut decoder,
         &path,
         revision(&path).unwrap(),
+        None,
         |_| true,
         &Cancellation::default(),
     )

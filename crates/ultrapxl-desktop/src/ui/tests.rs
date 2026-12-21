@@ -2,6 +2,10 @@ use super::*;
 
 fn model() -> Model<'static> {
     Model {
+        linear: None,
+        reference: None,
+        probe: None,
+        histogram: None,
         checkerboard: false,
         info: false,
         offset: 0,
@@ -27,6 +31,8 @@ fn model() -> Model<'static> {
         playing: false,
         can_prev: true,
         can_next: true,
+        focus: None,
+        contrast: None,
         hover: None,
         pressed: None,
     }
@@ -137,4 +143,78 @@ fn directwrite_measures_actual_labels_for_the_smallest_layout() {
             "{label} measured {width} DIPs"
         );
     }
+}
+
+#[test]
+fn tab_and_backtab_visit_every_enabled_control_once() {
+    for mut m in [
+        model(),
+        Model { w: 360., ..model() },
+        Model {
+            fullscreen: true,
+            ..model()
+        },
+        Model {
+            loading: true,
+            ..model()
+        },
+        Model {
+            error: Some("Missing file"),
+            ..model()
+        },
+        Model {
+            empty: true,
+            has_image: false,
+            ..model()
+        },
+    ] {
+        let layout = Layout::new(&m);
+        let mut forward = Vec::new();
+        for _ in layout.controls.iter().filter(|c| c.enabled) {
+            let id = m.tab_target(false).unwrap();
+            assert!(!forward.contains(&id));
+            assert!(!m.control_label(id).is_empty());
+            m.focus = Some(id);
+            assert_eq!(m.enabled_focus(), Some(id));
+            forward.push(id);
+        }
+        assert_eq!(m.tab_target(false), forward.first().copied());
+        m.focus = None;
+        for &id in forward.iter().rev() {
+            m.focus = m.tab_target(true);
+            assert_eq!(m.focus, Some(id));
+        }
+        for disabled in layout.controls.iter().filter(|c| !c.enabled) {
+            m.focus = Some(disabled.id);
+            assert!(m.enabled_focus().is_none());
+        }
+    }
+}
+
+#[test]
+fn control_names_and_focus_follow_live_state() {
+    let mut m = model();
+    m.focus = Some(Button::Delete);
+    assert_eq!(m.enabled_focus(), Some(Button::Delete));
+    m.loading = true;
+    assert_eq!(m.enabled_focus(), None);
+    m.loading = false;
+    m.w = 360.;
+    assert_eq!(m.enabled_focus(), None);
+    m.maximized = true;
+    m.playing = true;
+    m.fullscreen = true;
+    assert_eq!(m.control_label(Button::Maximize), "Restore");
+    assert_eq!(m.control_label(Button::Play), "Stop slideshow");
+    assert_eq!(m.control_label(Button::Fullscreen), "Exit fullscreen");
+}
+
+#[test]
+fn system_palette_changes_the_canvas_without_changing_the_saved_theme() {
+    let mut m = model();
+    let mut contrast = Palette::new(true);
+    contrast.panel = 0x102030;
+    m.contrast = Some(Contrast(contrast));
+    assert_eq!(background(&m), draw::color(0x102030, false));
+    assert!(!m.dark);
 }

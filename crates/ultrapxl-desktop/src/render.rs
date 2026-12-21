@@ -1,5 +1,6 @@
 //! Direct2D resources never leave the window thread.
 mod display;
+mod fit;
 mod tiles;
 pub use display::UPDATED as DISPLAY_UPDATED;
 mod flip;
@@ -63,6 +64,8 @@ pub struct Renderer {
     target: Option<Target>,
     pub display: display::Display,
     tiles: tiles::Tiles,
+    reference_tiles: tiles::Tiles,
+    fit: fit::Cache,
     #[cfg(test)]
     pub force_tiles: bool,
     bitmap: Option<(u64, ID2D1Bitmap)>,
@@ -103,6 +106,8 @@ impl Renderer {
             target: None,
             display: Default::default(),
             tiles: Default::default(),
+            reference_tiles: Default::default(),
+            fit: Default::default(),
             #[cfg(test)]
             force_tiles: false,
             bitmap: None,
@@ -110,14 +115,32 @@ impl Renderer {
             legacy: false,
         })
     }
+    pub fn hdr_output(&self) -> bool {
+        matches!(self.target.as_ref().map(|t|&t.backend),Some(Backend::Flip(c)) if c.hdr_output())
+    }
+    pub fn using_precision(&self) -> bool {
+        matches!(self.target.as_ref().map(|t|&t.backend),Some(Backend::Flip(c)) if c.linear)
+    }
     pub fn reset(&mut self) {
         // A failed device must not trap the retry on the same backend.
         self.legacy = true;
         self.invalidate_pixels();
         self.target = None;
     }
+    #[cfg(test)]
+    pub fn has_fit_layer(&self) -> bool {
+        self.fit.ready()
+    }
+    pub fn needs_fit_timer(&mut self) -> bool {
+        self.fit.arm()
+    }
+    pub fn settle_fit(&mut self) -> bool {
+        self.fit.settle()
+    }
     pub fn invalidate_pixels(&mut self) {
+        self.fit = Default::default();
         self.tiles.clear();
+        self.reference_tiles.clear();
         self.ui.reset_resources();
         self.bitmap = None;
     }
@@ -154,7 +177,7 @@ impl Renderer {
         // context and brush stay with the render target that created them.
         unsafe {
             if self.target.is_none() && !immediate && !self.legacy {
-                match flip::Chain::create(hwnd, size, dpi, ui::background(m.dark)) {
+                match flip::Chain::create(hwnd, size, dpi, ui::background(m)) {
                     Ok(target) => self.target = Some(target),
                     Err(_) => self.legacy = true,
                 }
@@ -182,16 +205,21 @@ impl Renderer {
                 )?;
                 self.target = Some(Target {
                     backend: Backend::Window(rt.cast().ok()),
-                    brush: rt.CreateSolidColorBrush(&ui::background(m.dark), None)?,
+                    brush: rt.CreateSolidColorBrush(&ui::background(m), None)?,
                     rt: rt.into(),
                 });
             }
-            let target = self.target.as_ref().unwrap();
+            let linear = m.linear.is_some() && !self.legacy;
+            let switching = linear != self.using_precision();
+            if switching {
+                self.invalidate_pixels();
+            }
+            let target = self.target.as_mut().unwrap();
             let rt = &target.rt;
             rt.SetDpi(dpi, dpi);
-            if rt.GetPixelSize() != size {
-                if let Backend::Flip(chain) = &target.backend {
-                    chain.resize(size, dpi)?;
+            if switching || rt.GetPixelSize() != size {
+                if let Backend::Flip(chain) = &mut target.backend {
+                    chain.resize(size, dpi, linear)?;
                 } else {
                     rt.cast::<ID2D1HwndRenderTarget>()?.Resize(&size)?;
                 }
@@ -219,18 +247,33 @@ impl Renderer {
             if let Some(p) = &mut profile {
                 p.target_us = p.lap();
             }
-            let tiled = photo.is_some_and(|(_, p)| {
-                p.image.as_bgra().is_none()
-                    || p.image.bgra_len() > ultrapxl_image::NORMAL_FRAME_BYTES
-                    || self.display.transform.is_some()
-                    || p.image.width.max(p.image.height) > rt.GetMaximumBitmapSize()
-            });
+            let linear = m.linear.filter(|_| self.using_precision());
+            let tiled = linear.is_none()
+                && photo.is_some_and(|(_, p)| {
+                    p.image.as_bgra().is_none()
+                        || p.image.bgra_len() > ultrapxl_image::NORMAL_FRAME_BYTES
+                        || self.display.transform.is_some()
+                        || p.image.width.max(p.image.height) > rt.GetMaximumBitmapSize()
+                });
             #[cfg(test)]
             let tiled = tiled || (self.force_tiles && photo.is_some());
-            if !tiled {
+            // Keep the full upload during active browsing. After an idle
+            // interval, retain only the rendered Fit layer on the GPU.
+            let fit_key = photo.and_then(|(id, p)| {
+                (tiled
+                    && view.is_fit()
+                    && m.reference.is_none()
+                    && matches!(target.backend, Backend::Flip(_))
+                    && (p.image.bgra_len() > ultrapxl_image::NORMAL_FRAME_BYTES
+                        || p.image.as_bgra().is_none()))
+                .then(|| fit::Key::new(id, m, view, dpi))
+            });
+            let cached = self.fit.prepare(fit_key);
+            if !tiled || cached {
                 self.tiles.clear();
             }
             match photo {
+                Some(_) if cached => self.bitmap = None,
                 Some(item) if tiled => {
                     self.bitmap = None;
                     let uploaded = self.tiles.prepare(
@@ -245,12 +288,29 @@ impl Renderer {
                 }
                 Some((id, p)) if self.bitmap.as_ref().map(|b| b.0) != Some(id) => {
                     let img = &p.image;
-                    let data = img.as_bgra().expect("packed frames are always tiled");
+                    let (data, bpp, format) = if let Some(fp) = linear {
+                        if fp.size() != (img.width, img.height) {
+                            return Err(windows::core::Error::from(
+                                windows::Win32::Foundation::E_INVALIDARG,
+                            ));
+                        }
+                        (
+                            fp.bytes(),
+                            8,
+                            windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R16G16B16A16_FLOAT,
+                        )
+                    } else {
+                        (
+                            img.as_bgra().expect("packed frames are always tiled"),
+                            4,
+                            DXGI_FORMAT_B8G8R8A8_UNORM,
+                        )
+                    };
                     let pixels = D2D_SIZE_U {
                         width: img.width,
                         height: img.height,
                     };
-                    let pitch = img.width * 4;
+                    let pitch = img.width * bpp;
                     assert_eq!(data.len(), pitch as usize * img.height as usize);
                     // The previous draw has finished. Replace every pixel on
                     // a compatible bitmap before binding it to a new photo.
@@ -271,7 +331,7 @@ impl Renderer {
                             pitch,
                             &D2D1_BITMAP_PROPERTIES {
                                 pixelFormat: D2D1_PIXEL_FORMAT {
-                                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                                    format,
                                     alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
                                 },
                                 dpiX: 96.,
@@ -287,13 +347,56 @@ impl Renderer {
                 None => self.bitmap = None,
                 _ => {}
             }
+            let reference = m.reference.filter(|_| photo.is_some()).map(|left| {
+                let img = &left.photo.image;
+                (left, view.linked(img.width, img.height))
+            });
+            // Pinning the current frame shares GPU storage until one side
+            // changes. Both panes have equal extents and sampling rules.
+            let shared = reference
+                .as_ref()
+                .is_some_and(|(left, _)| photo.is_some_and(|(_, p)| Arc::ptr_eq(&left.photo, p)));
+            if let Some((left, linked)) = &reference
+                && !shared
+            {
+                self.reference_tiles.prepare(
+                    rt,
+                    (left.id, &left.photo),
+                    (linked, m, ratio),
+                    self.display.transform.as_ref(),
+                )?;
+            } else {
+                self.reference_tiles.clear();
+            }
             if let Some(p) = &mut profile {
                 p.upload_us = p.lap();
             }
             rt.BeginDraw();
-            rt.Clear(Some(&ui::background(m.dark)));
-            if let Some((_, p)) = photo {
-                let (x, y, w, h) = m.canvas();
+            rt.Clear(Some(&ui::background(m)));
+            // The pinned snapshot has a separate tile lifetime. Both panes
+            // share the same transforms, clipping, color and sampling rules.
+            if cached {
+                self.fit.draw(rt);
+            }
+            let panes = [
+                photo
+                    .filter(|_| !cached)
+                    .map(|(_, p)| (p, view, m.active_canvas(), tiled.then_some(&self.tiles))),
+                reference.as_ref().map(|(left, linked)| {
+                    (
+                        &left.photo,
+                        linked,
+                        m.reference_canvas(),
+                        if shared {
+                            tiled.then_some(&self.tiles)
+                        } else {
+                            Some(&self.reference_tiles)
+                        },
+                    )
+                }),
+            ];
+            for (p, view, canvas, tiles) in panes.into_iter().flatten() {
+                let (x, y, w, h) = canvas;
                 rt.PushAxisAlignedClip(
                     &D2D_RECT_F {
                         left: x,
@@ -303,24 +406,16 @@ impl Renderer {
                     },
                     D2D1_ANTIALIAS_MODE_ALIASED,
                 );
-                let (cx, cy) = view.center();
-                let (a, s) = match view.turns() % 4 {
-                    1 => (0., 1.),
-                    2 => (-1., 0.),
-                    3 => (0., -1.),
-                    _ => (1., 0.),
-                };
+                let placement = ui::Placement::new(&p.image, view, ratio, canvas);
+                let (a, s, dx, dy) = (placement.a, placement.s, placement.x, placement.y);
                 let width = p.image.width as f32 * view.scale();
                 let height = p.image.height as f32 * view.scale();
-                let dx = x * ratio + cx - (a * width - s * height) * 0.5;
-                let dy = y * ratio + cy - (s * width + a * height) * 0.5;
                 let actual = view.scale() == 1.;
-                let snap = |v: f32| if actual { v.round() / ratio } else { v / ratio };
                 if m.checkerboard {
-                    let left = snap(dx.min(dx + a * width - s * height)).max(x);
-                    let top = snap(dy.min(dy + s * width + a * height)).max(y);
-                    let right = snap(dx.max(dx + a * width - s * height)).min(x + w);
-                    let bottom = snap(dy.max(dy + s * width + a * height)).min(y + h);
+                    let left = (dx.min(dx + a * width - s * height) / ratio).max(x);
+                    let top = (dy.min(dy + s * width + a * height) / ratio).max(y);
+                    let right = (dx.max(dx + a * width - s * height) / ratio).min(x + w);
+                    let bottom = (dy.max(dy + s * width + a * height) / ratio).min(y + h);
                     self.ui.checker(
                         rt,
                         D2D_RECT_F {
@@ -337,8 +432,8 @@ impl Renderer {
                     M12: s,
                     M21: -s,
                     M22: a,
-                    M31: snap(dx),
-                    M32: snap(dy),
+                    M31: dx / ratio,
+                    M32: dy / ratio,
                 });
                 let dest = D2D_RECT_F {
                     left: 0.,
@@ -348,8 +443,8 @@ impl Renderer {
                 };
                 // When supported, sample multiple texels when reducing big photos.
                 // Keep exact-pixel inspection and the basic D2D fallback available.
-                if tiled {
-                    self.tiles.draw(target, &p.image, view.scale(), ratio);
+                if let Some(tiles) = tiles {
+                    tiles.draw(target, &p.image, view.scale(), ratio);
                 } else if let Some((_, b)) = &self.bitmap {
                     if view.scale() < 0.75
                         && let Some(context) = target.backend.context()
@@ -382,6 +477,9 @@ impl Renderer {
                     ..Default::default()
                 });
                 rt.PopAxisAlignedClip();
+            }
+            if self.fit.capture(rt) {
+                self.tiles.clear();
             }
             let drawn = self
                 .ui

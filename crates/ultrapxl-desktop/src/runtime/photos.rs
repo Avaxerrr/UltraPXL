@@ -1,9 +1,7 @@
 //! The foreground lane stays available even if both neighboring files have
 //! slow, non-interruptible codecs. Only metadata and scheduling use the mutex.
-use super::{Event, Photo, Revision, budget, decode, revision};
+use super::{Event, Photo, Revision, budget, decode, revision, speculative_revision};
 use std::{
-    fs,
-    os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, OnceLock},
     thread,
@@ -30,6 +28,7 @@ pub struct LoadProfile {
 }
 
 struct Selection {
+    page: Option<(u32, Revision)>,
     raw_preview: bool,
     cancel: Cancellation,
     first_neighbor: Option<Arc<OnceLock<PathBuf>>>,
@@ -64,6 +63,21 @@ impl Selection {
         if let (Some(start), Some(info)) = (started, &mut self.profile) {
             info.revision_us = start.elapsed().as_micros();
         }
+        // A file-keyed prediction can only supply the default frame. Page
+        // selections always validate the original file and decode explicitly.
+        if let Some((index, source)) = self.page {
+            if source != rev {
+                return Err("The file changed. Reload before selecting a page.".into());
+            }
+            return decode(
+                decoder,
+                &self.path,
+                rev,
+                Some(index),
+                |_| true,
+                &self.cancel,
+            );
+        }
         if let Some(photo) = self.hit.take()
             && photo.revision == rev
         {
@@ -72,7 +86,7 @@ impl Selection {
         if let Some(info) = &mut self.profile {
             info.source = "demand";
         }
-        decode(decoder, &self.path, rev, |_| true, &self.cancel)
+        decode(decoder, &self.path, rev, None, |_| true, &self.cancel)
     }
 }
 
@@ -135,6 +149,7 @@ impl Queue {
         self.foreground.cancel();
         self.foreground = Cancellation::default();
         self.pending = Some(Selection {
+            page: None,
             raw_preview: !self.skip_raw_preview,
             cancel: self.foreground.clone(),
             first_neighbor: None,
@@ -387,7 +402,7 @@ impl Shared {
         cancel: &Cancellation,
     ) -> Option<Arc<Photo>> {
         let limit = budget().bytes;
-        if !cancel.current() || limit == 0 || path.to_string_lossy().starts_with(r"\\") {
+        if !cancel.current() || limit == 0 {
             return None;
         }
         // A RAW development has a much larger working set than its result.
@@ -395,19 +410,15 @@ impl Shared {
         if ultrapxl_image::camera_raw(path) {
             return None;
         }
-        let m = fs::symlink_metadata(path).ok()?;
-        // Skip reparse points, offline/cloud placeholders and large inputs.
-        if !m.is_file()
-            || m.file_attributes() & (0x400 | 0x1000 | 0x40000 | 0x400000) != 0
-            || m.len() > limit as u64
-        {
+        let rev = speculative_revision(path)?;
+        if rev.bytes > limit as u64 {
             return None;
         }
-        let rev = Revision(m.creation_time(), m.last_write_time(), m.file_size());
         decode(
             decoder,
             path,
             rev,
+            None,
             |bytes| {
                 let admitted = self.queue.lock().unwrap().reserve(path, bytes, limit);
                 self.wake.notify_all();
@@ -495,6 +506,23 @@ impl Photos {
             reserved_bytes,
             ..q.profile.unwrap_or_default()
         }
+    }
+
+    pub(super) fn select_page(
+        &self,
+        id: u64,
+        path: &Path,
+        index: u32,
+        source: Revision,
+    ) -> Option<Arc<Photo>> {
+        let policy = budget();
+        let mut q = self.0.queue.lock().unwrap();
+        let retired = q.select(id, path, None, [None, None], policy);
+        let request = q.pending.as_mut().unwrap();
+        request.page = Some((index, source));
+        drop(q);
+        self.0.wake.notify_all();
+        retired
     }
 
     pub(super) fn select(

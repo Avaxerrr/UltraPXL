@@ -13,6 +13,8 @@ use std::{
 };
 use ultrapxl_core::{Gallery, Viewport};
 
+mod inspection;
+use inspection::Inspection;
 #[cfg(test)]
 mod tests;
 use windows_sys::Win32::Foundation::HWND;
@@ -27,6 +29,7 @@ pub struct Viewer {
     pub gallery: Gallery,
     pub view: Viewport,
     pub workers: Workers,
+    pub precision: crate::runtime::precision::Inspection,
     pub scale: f32,
     pub w: f32,
     pub h: f32,
@@ -35,6 +38,8 @@ pub struct Viewer {
     pub fullscreen: bool,
     pub maximized: bool,
     pub chrome: bool,
+    pub focus: Option<Button>,
+    pub contrast: Option<ui::Contrast>,
     pub hover: Option<Button>,
     pub pressed: Option<Button>,
     pub drag: Option<(f32, f32)>,
@@ -42,16 +47,20 @@ pub struct Viewer {
     pub error: Option<String>,
     pub loading: bool,
     pub photo: Option<(u64, Arc<Photo>)>,
+    page: Option<(ultrapxl_image::Page, crate::runtime::Revision)>,
     window: usize,
     animated: bool,
     paused: bool,
+    single_step: bool,
     player: crate::runtime::playback::Player,
     checkerboard: bool,
     thumbnails: bool,
     info: bool,
     info_scroll: usize,
+    inspection: Inspection,
     extras: crate::runtime::extras::Extras,
     session: u64,
+    folder_dirty: bool,
     direction: isize,
     minimized: bool,
     fast_browse: bool,
@@ -69,6 +78,7 @@ impl Viewer {
             gallery: Gallery::default(),
             view: Viewport::default(),
             workers: Workers::new(hwnd),
+            precision: Default::default(),
             scale: 1.,
             w: 1.,
             h: 1.,
@@ -77,6 +87,8 @@ impl Viewer {
             fullscreen: false,
             maximized: false,
             chrome: true,
+            focus: None,
+            contrast: None,
             hover: None,
             pressed: None,
             drag: None,
@@ -84,16 +96,20 @@ impl Viewer {
             error: None,
             loading: false,
             photo: None,
+            page: None,
             window: hwnd as usize,
             animated: false,
             paused: false,
+            single_step: false,
             player: Default::default(),
             checkerboard: false,
             thumbnails: false,
             info: false,
             info_scroll: 0,
+            inspection: Default::default(),
             extras: Default::default(),
             session: 0,
+            folder_dirty: false,
             direction: 1,
             minimized: false,
             fast_browse: false,
@@ -114,13 +130,27 @@ impl Viewer {
     }
     pub fn model(&self) -> Model<'_> {
         Model {
+            linear: self
+                .precision
+                .frame
+                .as_ref()
+                .filter(|_| self.fullscreen && self.can_interact()),
+            reference: self.inspection.reference.as_ref(),
+            probe: self.probe(),
+            histogram: self.extras.histogram.as_deref(),
             checkerboard: self.checkerboard,
             strip: self.thumbnails,
             tiles: &self.extras.tiles,
             info: self.info,
             rows: &self.extras.rows,
             offset: self.info_scroll,
-            note: if self.showing_preview() {
+            note: if self.precision.active() {
+                Some(if self.precision.frame.is_some() {
+                    "High precision · Esc for SDR"
+                } else {
+                    "Loading high precision…"
+                })
+            } else if self.showing_preview() {
                 Some("Camera preview · Developing RAW…")
             } else {
                 self.player.note.as_deref()
@@ -143,6 +173,8 @@ impl Viewer {
             playing: self.playing,
             can_prev: self.gallery.neighbor(-1).is_some(),
             can_next: self.gallery.neighbor(1).is_some(),
+            focus: self.focus,
+            contrast: self.contrast,
             hover: self.hover,
             pressed: self.pressed,
         }
@@ -155,10 +187,20 @@ impl Viewer {
         self.w = width as f32 / self.scale;
         self.h = height as f32 / self.scale;
         self.maximized = maximized;
-        let (_, _, w, h) = self.model().canvas();
+        let (_, _, w, h) = self.model().active_canvas();
         self.view.resize(w * self.scale, h * self.scale);
+        if let Some(remembered) = &mut self.inspection.remembered {
+            remembered.resize(w * self.scale, h * self.scale);
+        }
         if self.view.is_fit() && self.zoom != "Fit" {
             self.update_zoom_label();
+        }
+        if self.thumbnails
+            && self.can_interact()
+            && !self.minimized
+            && self.model().strip_capacity().min(self.gallery.len()) != self.extras.tiles.len()
+        {
+            self.refresh_extras();
         }
     }
     pub fn set_minimized(&mut self, minimized: bool) {
@@ -197,12 +239,30 @@ impl Viewer {
                 .unwrap_or("");
             write!(self.details, "{w} × {h}    {ext}").unwrap();
             self.details.make_ascii_uppercase();
+            if let Some((page, _)) = self.page {
+                let name = if page.icon { "Icon" } else { "Page" };
+                write!(
+                    self.details,
+                    "    {name} {} / {}",
+                    page.index + 1,
+                    page.count
+                )
+                .unwrap();
+            }
         }
     }
     pub fn zoom(&mut self, amount: f32, point: Option<(f32, f32)>) {
-        let (x, y, w, h) = self.model().canvas();
+        let model = self.model();
+        let (x, y, w, h) = model.active_canvas();
         let (cx, cy) = point
-            .map(|(a, b)| (a - x * self.scale, b - y * self.scale))
+            .map(|(a, b)| {
+                let start = if a < x * self.scale && model.reference.is_some() {
+                    model.reference_canvas().0
+                } else {
+                    x
+                };
+                (a - start * self.scale, b - y * self.scale)
+            })
             .unwrap_or((0.5 * w * self.scale, 0.5 * h * self.scale));
         let was_fit = self.view.is_fit();
         self.view.zoom_at(amount, cx, cy);
@@ -219,10 +279,14 @@ impl Viewer {
     pub fn open(&mut self, path: PathBuf) {
         let path = std::path::absolute(&path).unwrap_or(path);
         self.session += 1;
+        self.folder_dirty = false;
         self.taps.clear();
         self.direction = 1;
         self.gallery.open(path);
         self.begin(None);
+        if !self.comparing() {
+            self.inspection.remembered = None;
+        }
     }
     /// A repeat is due relative to the first successful draw of this frame.
     /// During a decode or scan, the next paint will schedule it instead.
@@ -262,6 +326,7 @@ impl Viewer {
             return false;
         }
         self.presented.get_or_insert(now);
+        self.refresh_folder();
         // An animation repaint must not keep resetting the one-shot timer.
         if self.gallery.is_scanning() || self.taps.is_empty() || self.tap_armed {
             return false;
@@ -314,14 +379,45 @@ impl Viewer {
         }
         false
     }
+    pub fn page(&self) -> Option<ultrapxl_image::Page> {
+        self.page.filter(|_| !self.loading).map(|(page, _)| page)
+    }
+    pub fn change_page(&mut self, delta: i32) {
+        let Some((mut page, revision)) = self.page else {
+            return;
+        };
+        let Some(next) = page
+            .index
+            .checked_add_signed(delta)
+            .filter(|&n| n < page.count)
+        else {
+            return;
+        };
+        if self.loading || self.gallery.is_empty() || next == page.index {
+            return;
+        }
+        // The gallery still points to the same file. Its generation also
+        // keys pending decode completions and uploaded textures.
+        self.gallery.reload_current();
+        self.taps.clear();
+        self.reset_for_load();
+        page.index = next;
+        self.page = Some((page, revision));
+        self.workers.select_page(
+            self.gallery.generation(),
+            self.gallery.current().unwrap(),
+            next,
+            revision,
+        );
+    }
     pub fn removed(&mut self) {
         self.taps.clear();
         self.gallery.remove_current();
         self.photo = None;
         self.begin(None);
     }
-    fn begin(&mut self, previous: Option<(PathBuf, Arc<Photo>)>) {
-        self.fast_browse &= previous.is_some();
+    fn reset_for_load(&mut self) {
+        self.remember_view();
         self.tap_armed = false;
         // Only the original poster is eligible for the navigation cache. Retain
         // the last composited frame for repaints until its replacement loads.
@@ -335,6 +431,10 @@ impl Viewer {
         self.error = None;
         self.drag = None;
         self.loading = self.gallery.current().is_some();
+    }
+    fn begin(&mut self, previous: Option<(PathBuf, Arc<Photo>)>) {
+        self.fast_browse &= previous.is_some();
+        self.reset_for_load();
         if let Some(path) = self.gallery.current() {
             self.workers.select(
                 self.gallery.generation(),
@@ -377,8 +477,68 @@ impl Viewer {
         }
         changed
     }
+    // Finish the in-flight selection before reconciling folder changes. A
+    // snapshot for an earlier visit must never move a newer selection.
+    fn refresh_folder(&mut self) {
+        if self.folder_dirty
+            && !self.loading
+            && !self.gallery.is_scanning()
+            && self.presented.is_some()
+            && let Some(path) = self.gallery.current()
+        {
+            self.folder_dirty = false;
+            self.workers.refresh(
+                self.session,
+                self.gallery.generation(),
+                path,
+                self.photo.as_ref().map(|(_, p)| p.revision),
+            );
+        }
+    }
     fn accept(&mut self, result: Event) {
         match result {
+            Event::Dirty(session) if session == self.session => {
+                self.folder_dirty = true;
+                self.refresh_folder();
+            }
+            Event::Refreshed(session, snapshot) if session == self.session => {
+                if snapshot.generation != self.gallery.generation() {
+                    self.folder_dirty = true;
+                    self.refresh_folder();
+                    return;
+                }
+                self.gallery
+                    .refresh(snapshot.files, snapshot.renamed.as_deref());
+                if snapshot.generation == self.gallery.generation() && snapshot.reload {
+                    self.gallery.reload_current();
+                }
+                if snapshot.generation != self.gallery.generation() {
+                    self.workers.discard();
+                    if self.gallery.is_empty() {
+                        self.taps.clear();
+                        self.photo = None;
+                    }
+                    if self
+                        .gallery
+                        .current()
+                        .is_some_and(|path| snapshot.unavailable.contains(path))
+                    {
+                        self.stop_media();
+                        self.photo = None;
+                        self.loading = false;
+                        self.error =
+                            Some("Choose Reload to open this offline or linked file.".into());
+                        self.identify();
+                    } else {
+                        self.begin(None);
+                    }
+                } else {
+                    self.identify();
+                    if self.thumbnails {
+                        self.refresh_extras();
+                    }
+                }
+            }
             Event::Listed(session, files) if session == self.session => {
                 let before = self.gallery.generation();
                 if self.workers.order == Default::default() {
@@ -409,7 +569,8 @@ impl Viewer {
                 self.loading = false;
                 match result {
                     Ok(photo) => {
-                        self.view.set_image(photo.image.width, photo.image.height);
+                        self.page = photo.image.page().map(|p| (p, photo.revision));
+                        self.restore_view(photo.image.width, photo.image.height);
                         if let Some((_, old)) = self.photo.replace((id, photo)) {
                             self.workers.release(old);
                         }
@@ -438,6 +599,11 @@ impl Viewer {
             || self.minimized
             || self.gallery.is_scanning()
             || self
+                .inspection
+                .reference
+                .as_ref()
+                .is_some_and(|r| r.photo.image.storage_len() > 64 << 20)
+            || self
                 .photo
                 .as_ref()
                 .is_some_and(|(_, p)| p.image.bgra_len() > ultrapxl_image::NORMAL_FRAME_BYTES)
@@ -460,8 +626,11 @@ impl Viewer {
         self.workers.prepare(self.neighbors());
     }
     fn stop_media(&mut self) {
+        self.page = None;
+        self.precision.clear();
         self.player.stop();
         self.animated = false;
+        self.single_step = false;
         self.paused = false;
         self.extras.clear();
     }
@@ -500,6 +669,7 @@ impl Viewer {
     }
     pub fn configure(&mut self, prefs: &crate::prefs::Settings) -> Option<PathBuf> {
         self.workers.set_raw_previews(prefs.raw_preview);
+        self.inspection.keep_zoom = prefs.keep_zoom;
         self.speed = prefs.speed;
         self.dark = prefs.dark;
         self.set_grid(prefs.checkerboard);
@@ -518,7 +688,9 @@ impl Viewer {
     fn refresh_extras(&mut self) {
         self.info_scroll = 0;
         self.extras.clear();
-        if (self.info || self.thumbnails)
+        let histogram = self.inspection.histogram && (!self.animated || self.paused);
+        let capacity = self.model().strip_capacity();
+        if (self.info || capacity > 0 || histogram)
             && self.can_interact()
             && !self.minimized
             && !self.gallery.is_scanning()
@@ -529,7 +701,8 @@ impl Viewer {
                 &self.gallery,
                 &photo,
                 self.info,
-                self.thumbnails,
+                capacity,
+                histogram,
             );
         }
     }
@@ -548,7 +721,20 @@ impl Viewer {
             self.paused = false;
         }
     }
+    // Consume exactly one worker reply even when it arrives after the key
+    // was released. No queued steps can survive a selection change.
+    pub fn next_animation_frame(&mut self) {
+        if self.animated && self.can_interact() {
+            if !self.player.active() {
+                self.start_animation();
+            }
+            self.player.advance_now();
+            self.paused = true;
+            self.single_step = true;
+        }
+    }
     pub fn toggle_animation(&mut self) {
+        self.single_step = false;
         if !self.animated || !self.can_interact() {
             return;
         }
@@ -557,9 +743,12 @@ impl Viewer {
         } else {
             self.paused = !self.paused;
         }
+        if self.inspection.histogram {
+            self.refresh_extras();
+        }
     }
     pub fn tick(&mut self, now: Instant) -> (bool, Option<Duration>) {
-        if self.paused || self.minimized || !self.animated {
+        if (self.paused && !self.single_step) || self.minimized || !self.animated {
             return (false, None);
         }
         let Some((_, source)) = &self.photo else {
@@ -579,7 +768,20 @@ impl Viewer {
             self.animated = self.player.displayed().is_some();
             self.paused = self.animated;
         }
-        (changed, self.player.remaining(now))
+        if self.inspection.histogram && (!self.player.active() || (changed && self.single_step)) {
+            self.refresh_extras();
+        }
+        if changed {
+            self.single_step = false;
+        }
+        (
+            changed,
+            if self.paused {
+                None
+            } else {
+                self.player.remaining(now)
+            },
+        )
     }
     pub fn can_interact(&self) -> bool {
         !self.loading

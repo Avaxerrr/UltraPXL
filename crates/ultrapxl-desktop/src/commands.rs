@@ -14,6 +14,7 @@ use windows_sys::Win32::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     Click(Button),
+    Page(i32),
     Fit,
     Actual,
     Home,
@@ -21,6 +22,10 @@ pub enum Command {
     Escape,
     Copy,
     CopyPath,
+    CopyAlpha,
+    HighPrecision,
+    OpenWith,
+    Wallpaper,
     Reveal,
     Properties,
     Theme,
@@ -28,9 +33,16 @@ pub enum Command {
     Speed(BrowseSpeed),
     Help,
     Info,
+    Compare,
+    Histogram,
+    Pixel,
+    KeepZoom,
     Print,
     Preferences,
     Animation,
+    FrameStep,
+    LoopSlides,
+    SystemTheme,
     Topmost,
     Checkerboard,
     Thumbnails,
@@ -44,15 +56,21 @@ pub fn down(key: u16) -> bool {
 pub struct Options {
     ready: bool,
     can_play: bool,
+    precision_available: bool,
+    precision_active: bool,
     playing: bool,
     dark: bool,
     prefs: Settings,
     animated: bool,
     paused: bool,
     info: bool,
+    compare: bool,
+    histogram: bool,
+    pixel: bool,
     speed: BrowseSpeed,
     fullscreen: bool,
     selected: bool,
+    page: Option<ultrapxl_image::Page>,
 }
 
 // Submenus share the parent's command IDs in TrackPopupMenu.
@@ -81,10 +99,33 @@ fn speed_menu(current: BrowseSpeed, commands: &mut Vec<Command>) -> HMENU {
     }
 }
 
+// The parent owns successfully attached submenus. On failure, keep
+// commands reachable in the parent instead of leaking a native handle.
+fn group(parent: HMENU, label: &str) -> HMENU {
+    // SAFETY: all menus live until the parent popup returns.
+    unsafe {
+        let child = CreatePopupMenu();
+        if child.is_null() {
+            return parent;
+        }
+        if AppendMenuW(parent, MF_POPUP, child as usize, wide(label).as_ptr()) == 0 {
+            DestroyMenu(child);
+            return parent;
+        }
+        child
+    }
+}
+
 impl Options {
     pub fn from(v: &Viewer, prefs: &Settings) -> Self {
         Self {
             ready: v.can_interact(),
+            precision_active: v.precision.active(),
+            precision_available: v.can_interact()
+                && !v.comparing()
+                && !v.animation_state().0
+                && v.displayed()
+                    .is_some_and(|(_, p)| crate::runtime::precision::Inspection::supports(p)),
             can_play: v.can_interact() && v.gallery.len() > 1,
             playing: v.playing,
             dark: v.dark,
@@ -92,9 +133,13 @@ impl Options {
             animated: v.animation_state().0,
             paused: v.animation_state().1,
             info: v.model().info,
+            compare: v.comparing(),
+            histogram: v.histogram_enabled(),
+            pixel: v.readout(),
             speed: v.speed,
             fullscreen: v.fullscreen,
             selected: v.gallery.current().is_some(),
+            page: v.page(),
         }
     }
     pub fn popup(&self, hwnd: HWND, x: i32, y: i32) -> Option<Command> {
@@ -107,47 +152,121 @@ impl Options {
             }
             let mut cmds = Vec::new();
             let speeds = speed_menu(self.speed, &mut cmds);
-            let mut item = |label: &str, cmd, enabled: bool, checked: bool| {
+            let mut item = |parent, label: &str, cmd, enabled: bool, checked: bool| {
                 cmds.push(cmd);
                 let flags = MF_STRING
                     | if enabled { 0 } else { MF_GRAYED }
                     | if checked { MF_CHECKED } else { 0 };
                 AppendMenuW(
-                    menu,
+                    parent,
                     flags,
                     cmds.len(),
                     wide(self.prefs.shortcuts.menu_label(cmd, label)).as_ptr(),
                 );
             };
-            let sep = || {
-                AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+            let sep = |parent| {
+                AppendMenuW(parent, MF_SEPARATOR, 0, std::ptr::null());
             };
-            item("&Open image…", Click(Open), true, false);
-            item("Reload file", Click(Retry), self.selected, false);
-            item("Show in &folder", Reveal, self.ready, false);
-            item("Properties\tAlt+Enter", Properties, self.ready, false);
+            let ok = self.ready;
+            item(menu, "&Open image…", Click(Open), true, false);
+            item(menu, "Reload file", Click(Retry), self.selected, false);
+            item(menu, "Show in &folder", Reveal, ok, false);
+            let file = group(menu, "&File actions");
+            item(file, "Open with…", OpenWith, ok, false);
+            item(file, "Properties\tAlt+Enter", Properties, ok, false);
+            item(file, "Set as desktop wallpaper…", Wallpaper, ok, false);
+            item(file, "Print…", Print, ok, false);
+            sep(file);
+            item(file, "Copy with transparency", CopyAlpha, ok, false);
+            item(file, "Copy file path", CopyPath, ok, false);
+            sep(file);
+            item(file, "Move to Recycle Bin…\tDel", Click(Delete), ok, false);
+            item(menu, "&Copy image", Copy, ok, false);
+            sep(menu);
+            item(menu, "Fit to window", Fit, ok, false);
+            item(menu, "Actual pixels", Actual, ok, false);
+            if let Some(page) = self.page {
+                let kind = if page.icon { "icon" } else { "page" };
+                item(
+                    menu,
+                    &format!("Previous {kind}\tCtrl+Page Up"),
+                    Page(-1),
+                    page.index > 0,
+                    false,
+                );
+                item(
+                    menu,
+                    &format!("Next {kind}\tCtrl+Page Down"),
+                    Page(1),
+                    page.index + 1 < page.count,
+                    false,
+                );
+            }
+            item(menu, "Image &information", Info, ok || self.info, self.info);
+            let inspect = group(menu, "I&nspect");
+            if self.precision_available || self.precision_active {
+                item(
+                    inspect,
+                    "High precision on HDR display",
+                    HighPrecision,
+                    true,
+                    self.precision_active,
+                );
+            }
             item(
-                "Image information",
-                Info,
-                self.ready || self.info,
-                self.info,
+                inspect,
+                if self.compare {
+                    "Close comparison"
+                } else {
+                    "Pin on left for comparison"
+                },
+                Compare,
+                ok || self.compare,
+                self.compare,
             );
-            item("Print…", Print, self.ready, false);
-            sep();
-            item("Copy image", Copy, self.ready, false);
-            item("Copy file path", CopyPath, self.ready, false);
             item(
-                "Move to Recycle Bin…\tDel",
-                Click(Delete),
-                self.ready,
-                false,
+                inspect,
+                "Pixel readout",
+                Pixel,
+                ok || self.pixel,
+                self.pixel,
             );
-            sep();
-            item("Fit to window", Fit, self.ready, false);
-            item("Actual pixels", Actual, self.ready, false);
-            item("Rotate left", Click(Left), self.ready, false);
-            item("Rotate right", Click(Right), self.ready, false);
             item(
+                inspect,
+                "RGB and luma histogram",
+                Histogram,
+                ok || self.histogram,
+                self.histogram,
+            );
+            item(
+                inspect,
+                "Keep zoom and pan while browsing",
+                KeepZoom,
+                true,
+                self.prefs.keep_zoom,
+            );
+            item(
+                inspect,
+                "Transparency grid",
+                Checkerboard,
+                true,
+                self.prefs.checkerboard,
+            );
+            sep(inspect);
+            item(inspect, "Rotate left", Click(Left), ok, false);
+            item(inspect, "Rotate right", Click(Right), ok, false);
+            item(
+                menu,
+                "Thumbnail strip",
+                Thumbnails,
+                true,
+                self.prefs.thumbnails,
+            );
+            item(menu, "Fullscreen", Click(Fullscreen), true, self.fullscreen);
+            sep(menu);
+            let play = group(menu, "&Playback");
+            item(
+                play,
                 if self.playing {
                     "Stop slideshow"
                 } else {
@@ -158,40 +277,50 @@ impl Options {
                 false,
             );
             item(
-                if self.paused {
-                    "Resume animation"
-                } else {
-                    "Pause animation"
-                },
-                Animation,
-                self.ready && self.animated,
-                false,
-            );
-            item("Fullscreen", Click(Fullscreen), true, self.fullscreen);
-            sep();
-            item("Always on top", Topmost, true, self.prefs.topmost);
-            item("Thumbnail strip", Thumbnails, true, self.prefs.thumbnails);
-            item(
-                "Transparency grid",
-                Checkerboard,
+                play,
+                "Loop slideshow",
+                LoopSlides,
                 true,
-                self.prefs.checkerboard,
+                self.prefs.loop_slides,
             );
-            item("Dark theme", Theme, true, self.dark);
-            item("Wheel changes images", Wheel, true, self.prefs.wheel);
+            if self.animated {
+                sep(play);
+                item(
+                    play,
+                    if self.paused {
+                        "Resume or replay animation"
+                    } else {
+                        "Pause animation"
+                    },
+                    Animation,
+                    ok,
+                    false,
+                );
+                item(play, "Next animation frame\t.", FrameStep, ok, false);
+            }
+            let view = group(menu, "&Window and input");
+            item(view, "Always on top", Topmost, true, self.prefs.topmost);
+            item(
+                view,
+                "Follow Windows theme",
+                SystemTheme,
+                true,
+                self.prefs.follow_theme,
+            );
+            item(view, "Dark theme", Theme, true, self.dark);
+            item(view, "Wheel changes images", Wheel, true, self.prefs.wheel);
             if !speeds.is_null()
                 && AppendMenuW(
-                    menu,
+                    view,
                     MF_POPUP,
                     speeds as usize,
                     wide("Speed when holding arrow keys").as_ptr(),
                 ) == 0
             {
-                // A successfully attached submenu is destroyed with its parent.
                 DestroyMenu(speeds);
             }
-            item("Settings…", Preferences, true, false);
-            item("Keyboard shortcuts\tF1", Help, true, false);
+            item(menu, "&Settings…", Preferences, true, false);
+            item(menu, "Keyboard shortcuts\tF1", Help, true, false);
             let chosen = TrackPopupMenu(
                 menu,
                 TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,

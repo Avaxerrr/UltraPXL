@@ -1,19 +1,20 @@
 [package]
 name = "ultrapxl-image"
-version = "0.1.15"
+version = "0.1.16"
 edition = "2024"
 publish = false
 
 [dependencies]
+half = "2.7"
 moxcms = "0.8.2"
 flate2 = "1.1"
 heifer-isobmff = "1.7.0"
 gif = { version = "0.14.2", default-features = false, features = ["std"] }
-image = { version = "0.25.9", default-features = false, features = ["qoi", "tga", "pnm"] }
+image = { version = "0.25.9", default-features = false, features = ["qoi", "tga", "pnm", "hdr", "exr", "ff"] }
 image-webp = "0.2.5"
 png = "0.18.1"
 zune-jpeg = "0.5.17"
-windows = { version = "0.62.2", features = ["Win32_Graphics_Imaging", "Win32_System_Com", "Win32_System_SystemInformation", "Win32_System_LibraryLoader"] }
+windows = { version = "0.62.2", features = ["Win32_Graphics_Imaging", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_SystemInformation", "Win32_System_LibraryLoader"] }
 heifer = { version = "1.7.0", default-features = false, features = ["heic", "avif", "unci-compression"] }
 jxl = "0.8.0"
 resvg = { version = "0.51.0", default-features = false }

@@ -1,12 +1,17 @@
 //! Expand and upload just the visible part of very large
-//! images. A two-pixel gutter lets the sampler read across internal edges.
+//! images. Cover the downsampling footprint across internal edges.
 use super::*;
 use ultrapxl_image::{Cancellation, Frame, color::Transform};
 
 fn tile_size(img: &Frame) -> u32 {
     if img.as_bgra().is_some() { 2048 } else { 1024 }
 }
-const PAD: u32 = 2;
+// A fixed two-texel border becomes a fraction of a screen pixel at
+// strong reductions. Multisampling then blends an internal edge with
+// transparent black. Cover one output pixel, with a bounded worst case.
+fn gutter(zoom: f32) -> u32 {
+    (zoom.recip().ceil() as u32).clamp(2, 128)
+}
 
 struct Tile {
     x: u32,
@@ -17,10 +22,11 @@ struct Tile {
 pub(super) struct Tiles {
     key: Option<u64>,
     tiles: Vec<Tile>,
+    gutter: u32,
 }
 
 fn visible(view: &Viewport, m: &ui::Model<'_>, ratio: f32, img: &Frame) -> D2D_RECT_F {
-    let (_, _, w, h) = m.canvas();
+    let (_, _, w, h) = m.active_canvas();
     let (cx, cy) = view.center();
     let (u, v) = (w * ratio - cx, h * ratio - cy);
     let (l, r, t, b) = match view.turns() % 4 {
@@ -42,6 +48,7 @@ fn visible(view: &Viewport, m: &ui::Model<'_>, ratio: f32, img: &Frame) -> D2D_R
 impl Tiles {
     pub(super) fn clear(&mut self) {
         self.key = None;
+        self.gutter = 0;
         self.tiles.clear();
     }
 
@@ -56,10 +63,13 @@ impl Tiles {
         let (key, p) = photo;
         let img = &p.image;
         let step = tile_size(img);
-        if self.key != Some(key) {
+        let required = gutter(view.scale());
+        if self.key != Some(key) || self.gutter < required {
             self.clear();
             self.key = Some(key);
+            self.gutter = required;
         }
+        let pad = self.gutter;
         let rect = visible(view, model, ratio, img);
         let needed = |x: u32, y: u32| {
             (x as f32) < rect.right
@@ -75,10 +85,10 @@ impl Tiles {
                 if !needed(x, y) || self.tiles.iter().any(|t| t.x == x && t.y == y) {
                     continue;
                 }
-                let left = x.saturating_sub(PAD);
-                let top = y.saturating_sub(PAD);
-                let width = (x + step + PAD).min(img.width) - left;
-                let height = (y + step + PAD).min(img.height) - top;
+                let left = x.saturating_sub(pad);
+                let top = y.saturating_sub(pad);
+                let width = (x + step + pad).min(img.width) - left;
+                let height = (y + step + pad).min(img.height) - top;
                 let (ptr, stride) = if let Some(bytes) = img.as_bgra()
                     && transform.is_none()
                 {
@@ -88,8 +98,8 @@ impl Tiles {
                     // A single bounded upload buffer covers both native packed
                     // samples and optional monitor conversion.
                     if scratch.is_empty() {
-                        let size = (img.width.min(step + 2 * PAD)
-                            * img.height.min(step + 2 * PAD)
+                        let size = (img.width.min(step + 2 * pad)
+                            * img.height.min(step + 2 * pad)
                             * 4) as usize;
                         scratch.try_reserve_exact(size).map_err(|_| {
                             windows::core::Error::from(windows::Win32::Foundation::E_OUTOFMEMORY)
@@ -131,6 +141,7 @@ impl Tiles {
 
     pub(super) fn draw(&self, target: &Target, img: &Frame, zoom: f32, ratio: f32) {
         let step = tile_size(img);
+        let pad = self.gutter;
         let scale = zoom / ratio;
         let rt = &target.rt;
         for Tile { x, y, bitmap } in &self.tiles {
@@ -142,10 +153,10 @@ impl Tiles {
             };
             let inner = rect(*x, *y, x + step, y + step);
             let dest = rect(
-                x.saturating_sub(PAD),
-                y.saturating_sub(PAD),
-                x + step + PAD,
-                y + step + PAD,
+                x.saturating_sub(pad),
+                y.saturating_sub(pad),
+                x + step + pad,
+                y + step + pad,
             );
             // SAFETY: the transform is a multiple of 90 degrees. Aliased
             // clips divide the shared pixels between adjacent tiles exactly once.

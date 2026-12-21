@@ -57,9 +57,13 @@ pub struct Settings {
     pub raw_preview: bool,
     pub speed: BrowseSpeed,
     pub checkerboard: bool,
+    pub keep_zoom: bool,
     pub topmost: bool,
     pub thumbnails: bool,
     pub slide_ms: u32,
+    pub zoom_percent: u8,
+    pub loop_slides: bool,
+    pub follow_theme: bool,
     pub sort: SortBy,
     pub descending: bool,
     pub shortcuts: Shortcuts,
@@ -73,7 +77,7 @@ fn path() -> Option<PathBuf> {
             .join("window.ini"),
     )
 }
-fn system_dark() -> bool {
+pub(crate) fn system_dark() -> bool {
     let mut n = 1u32;
     let mut size = 4;
     // SAFETY: the query accepts only a single DWORD in a four-byte buffer.
@@ -104,24 +108,42 @@ impl Settings {
             raw_preview: true,
             speed: BrowseSpeed::default(),
             checkerboard: false,
+            keep_zoom: false,
             topmost: false,
             thumbnails: false,
             slide_ms: 3500,
+            zoom_percent: 20,
+            loop_slides: false,
+            follow_theme: true,
             sort: SortBy::default(),
             descending: false,
             shortcuts: Shortcuts::default(),
             bounds: None,
             maximized: false,
         };
+        let mut follow = None;
         for line in text.lines() {
             match line.split_once('=') {
-                Some(("dark", v)) => settings.dark = v == "true",
+                Some(("follow_theme", v)) => follow = Some(v == "true"),
+                Some(("dark", v)) => {
+                    settings.dark = v == "true";
+                    settings.follow_theme = false;
+                }
+                Some(("loop_slides", v)) => settings.loop_slides = v == "true",
                 Some(("raw_preview", v)) => settings.raw_preview = v != "false",
                 Some(("wheel", v)) => settings.wheel = v == "true",
+                Some(("keep_zoom", v)) => settings.keep_zoom = v == "true",
                 Some(("checkerboard", v)) => settings.checkerboard = v == "true",
                 Some(("topmost", v)) => settings.topmost = v == "true",
                 Some(("thumbnails", v)) => settings.thumbnails = v == "true",
                 Some(("descending", v)) => settings.descending = v == "true",
+                Some(("zoom_percent", v)) => {
+                    settings.zoom_percent = v
+                        .parse()
+                        .ok()
+                        .filter(|x| matches!(x, 10 | 20 | 40))
+                        .unwrap_or(20)
+                }
                 Some(("slide_ms", v)) => {
                     if let Ok(ms) = v.parse()
                         && SLIDE_RANGE.contains(&ms)
@@ -167,6 +189,12 @@ impl Settings {
                 _ => {}
             }
         }
+        if let Some(value) = follow {
+            settings.follow_theme = value;
+        }
+        if settings.follow_theme {
+            settings.dark = dark;
+        }
         if settings.shortcuts.conflict().is_some() {
             settings.shortcuts = Shortcuts::default();
         }
@@ -186,6 +214,11 @@ impl Settings {
             r.bottom
         );
         text.push_str(&format!(
+            "follow_theme={}\nloop_slides={}\n",
+            self.follow_theme, self.loop_slides
+        ));
+        text.push_str(&format!("zoom_percent={}\n", self.zoom_percent));
+        text.push_str(&format!(
             "checkerboard={}\ntopmost={}\nthumbnails={}\nslide_ms={}\nsort={}\ndescending={}\n",
             self.checkerboard,
             self.topmost,
@@ -194,6 +227,9 @@ impl Settings {
             self.sort.label(),
             self.descending
         ));
+        if self.keep_zoom {
+            text.push_str("keep_zoom=true\n");
+        }
         self.shortcuts.write(&mut text);
         text
     }
@@ -242,8 +278,9 @@ mod tests {
                 false,
             );
             s.sort = sort;
+            s.keep_zoom = true;
             let loaded = Settings::parse(&s.serialize(RECT::default()), true);
-            assert!(!loaded.raw_preview);
+            assert!(!loaded.raw_preview && loaded.keep_zoom);
             assert_eq!(loaded.slide_ms, 6750);
             assert_eq!(loaded.sort, sort);
             assert!(
@@ -255,4 +292,14 @@ mod tests {
         let conflict = Settings::parse("key.open=Ctrl+C", false);
         assert_eq!(conflict.shortcuts, Shortcuts::default());
     }
+}
+
+#[test]
+fn looping_is_optional_and_system_theme_tracks_changes_across_restarts() {
+    let mut s = Settings::parse("", true);
+    assert!(s.follow_theme && s.dark && !s.loop_slides);
+    s.loop_slides = true;
+    let restored = Settings::parse(&s.serialize(RECT::default()), false);
+    assert!(!restored.dark && restored.follow_theme && restored.loop_slides);
+    assert!(!Settings::parse("dark=false", true).dark);
 }

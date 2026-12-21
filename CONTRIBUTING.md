@@ -19,6 +19,55 @@ cargo build --release --locked
 
 Add `-Features` to the last command to exercise the mixed animation gallery, shortcut remapping, thumbnail and information toggles, and slideshow. The last command runs the [native navigation test](tools/Test-UltraPXL.ps1) with isolated settings. Expect 16 ordered steps at each of 65, 100 and 150 ms. The test uses a hidden window. Check visible pacing, focus, DPI transitions and fullscreen on a real display separately.
 
+### Optional endurance run
+
+Run the native navigation harness in a hidden window with isolated preferences. The default endurance run browses eight still and animated fixtures forward and backward for eight hours. It checks the window title at each step and closes the test process on failure. The CSV records elapsed seconds, selection count, interval CPU usage as a percentage of total logical CPU capacity, current and peak working set, private commit, handles and threads. A final sample follows five seconds on the first still. Supply a new report filename or omit `-Report` to generate a unique name in the working directory.
+
+```powershell
+.\tools\Test-UltraPXL.ps1 -Executable .\target\release\UltraPXL.exe -Endurance -Report .\target\endurance.csv
+```
+
+For a smoke test append `-DurationSeconds 30 -SampleSeconds 5`. The default sampling interval is 60 seconds. Compare counters after startup to identify persistent growth. This checks selection order and process health. Visible frame timing, pixel fidelity and large-image memory require separate tests.
+
+## Package a portable preview
+
+Build the locked release first. If you want the optional camera runtime, [prepare LibRaw](README.md#build-on-windows) before packaging. Run the [packager](tools/Package-UltraPXL.ps1) from 64-bit PowerShell with a new ZIP filename.
+
+```powershell
+.\tools\Package-UltraPXL.ps1 -OutputPath .\target\UltraPXL-preview.zip
+Expand-Archive -LiteralPath .\target\UltraPXL-preview.zip -DestinationPath .\target\preview
+.\tools\Install-UltraPXL.ps1 -Test -Source .\target\preview
+.\tools\Test-UltraPXL.ps1 -Executable .\target\preview\UltraPXL.exe -Features -Rounds 1
+```
+
+The archive includes the viewer, installer, `THIRD-PARTY.txt` and the optional `raw` runtime and its notices. It uses an explicit list of files. The inventory includes build dependencies, Cargo license fields and top-level notice texts from the locked Windows dependency graph. Review missing texts, bundled native code, assets and nested notices separately [before publication](#before-publication). For example, `alloc-stdlib 0.2.4` has no top-level license file in its crate archive.
+
+## Per-user installation and testing
+
+The [optional installer](tools/Install-UltraPXL.ps1) accepts a Windows x64 release folder. Include the script next to `UltraPXL.exe` in the portable ZIP. From a checkout it defaults to `target\release`. In the extracted ZIP run the same commands without the `tools\` prefix. Use 64-bit PowerShell with script execution allowed by your local policy.
+
+```powershell
+# Choose one install command.
+pwsh -NoProfile -File .\tools\Install-UltraPXL.ps1
+pwsh -NoProfile -File .\tools\Install-UltraPXL.ps1 -Register
+```
+
+The installer copies the viewer and uninstaller into `%LOCALAPPDATA%\Programs\UltraPXL`, adds a Start menu shortcut and creates a per-user uninstall entry. If `raw\libraw.dll` is present, the installer requires the accompanying notices and copies the parallel DLL when available. Use `-Source` to select a different release folder. Existing installations, conflicting registrations and existing shortcuts block installation.
+
+The optional `-Register` switch lists supported extensions in [Open with](https://learn.microsoft.com/en-us/windows/win32/shell/fa-file-types) and advertises the viewer in [Default apps](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-default-apps-settings). Choose any desired defaults in Windows Settings. Registration leaves existing default choices untouched.
+
+Close the viewer before removing or upgrading. Use Installed apps or run the installed script. Uninstallation preserves preferences, unrelated files, modified payloads and unrelated registry values. Inspect any leftovers before reinstalling.
+
+```powershell
+pwsh -NoProfile -File "$env:LOCALAPPDATA\Programs\UltraPXL\Install-UltraPXL.ps1" -Uninstall
+```
+
+Run the following check **from a checkout** after building. It compares the installer list with the viewer's regular and camera extension tables. It exercises plain installation, registration conflicts, quoted paths, existing file associations, shortcuts and removal in a temporary folder and a private, randomly named registry test branch. It does not register a viewer with Explorer. Validate actual shell menus and removal on a clean Windows account before publishing.
+
+```powershell
+pwsh -NoProfile -File .\tools\Install-UltraPXL.ps1 -Test -Source .\target\release
+```
+
 ## Choose a focused check
 
 | Change | Where to start | What to verify |
@@ -29,6 +78,14 @@ Add `-Features` to the last command to exercise the mixed animation gallery, sho
 | Startup or browsing speed | [Benchmark example](README.md#measuring-performance) and [comparison procedure](docs/verification.md#benchmark-mode) | Compare the same files and build profile, with matching dwell and navigation order |
 
 The [five basic test images](crates/ultrapxl-image/tests/fixtures) are tiny grids. They make the basic checks reproducible without downloading photographs. They cannot establish performance on large files. Separate [still fixtures](crates/ultrapxl-image/tests/still) and [animation fixtures](crates/ultrapxl-image/src/animation/fixtures) exercise the extended decoders. The regular suite compares the grids with WIC. The ignored [corpus test](docs/verification.md#reference-pixel-check) accepts your own local reference images.
+
+### Optional navigation stress tests
+
+```powershell
+cargo test --release --locked -p ultrapxl-desktop stress_ -- --ignored --nocapture --test-threads=1
+```
+
+These checks exercise 11,000 worker transitions with simulated presentation and a 100,001-entry synthetic gallery. Use the native endurance harness for timed window testing. The synthetic gallery does not include filesystem enumeration time.
 
 ### Optional large image comparison
 
@@ -46,6 +103,13 @@ Use a folder with opaque 10-bit AVIFs tagged BT.709 PQ, BT.2020 PQ or BT.2020 HL
 ```powershell
 $env:ULTRAPXL_HDR_DIR = 'D:\Photos\PQ AVIF samples'
 cargo test --release --locked -p ultrapxl-image --lib hdr_pixels_match_reference -- --ignored --nocapture
+```
+
+For high precision, include a tagged test ramp with highlights above SDR white. The first test reads the linear samples. The second draws to a hidden floating-point swap chain, compares pixels before presentation, then switches back to SDR. It runs even if Windows HDR is disabled and reports that state. It cannot measure the actual panel.
+
+```powershell
+cargo test --release --locked -p ultrapxl-image --lib linear_hdr_keeps_highlights -- --ignored --nocapture
+cargo test --release --locked -p ultrapxl-desktop precision_swap_chain -- --ignored --nocapture
 ```
 
 ### Optional camera corpus

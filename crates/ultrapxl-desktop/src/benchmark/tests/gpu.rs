@@ -383,3 +383,195 @@ fn packed_tiles_match_bgra_at_seams_with_and_without_display_conversion() -> Res
     }
     Ok(())
 }
+
+#[test]
+fn idle_fit_layer_is_exact_and_never_used_for_inspection() -> Result<()> {
+    let surface = Surface::new(false)?;
+    let mut r = Renderer::new()?;
+    let mut v = Viewer::new(surface.hwnd, true);
+    v.fullscreen = true;
+    v.chrome = false;
+    v.resize(731, 433, 120, false);
+    v.open(fixtures().join("grid.bmp"));
+    wait_for_frame(&mut v)?;
+    let (w, h) = (2050, 1538);
+    let samples = (0..w * h).map(|i| ((i / w) ^ (i % w)) as u8).collect();
+    std::sync::Arc::get_mut(&mut v.photo.as_mut().unwrap().1)
+        .unwrap()
+        .image = ultrapxl_image::Frame::from_gray(w, h, samples).unwrap();
+    v.view.set_image(w, h);
+    for dpi in [120, 144, 192] {
+        v.resize(731, 433, dpi, false);
+        v.view.rotate(true);
+        v.view.fit();
+        let initial = capture(&surface, &mut r, &v)?;
+        if initial.backend != "flip" {
+            return Ok(());
+        }
+        assert!(r.needs_fit_timer());
+        assert!(!r.needs_fit_timer());
+        assert!(r.settle_fit());
+        let settled = capture(&surface, &mut r, &v)?;
+        assert!(initial.capture == settled.capture);
+        assert!(r.has_fit_layer());
+        let cached = capture(&surface, &mut r, &v)?;
+        assert_eq!(cached.upload, "none");
+        assert!(initial.capture == cached.capture);
+        v.view.actual();
+        let actual = capture(&surface, &mut r, &v)?;
+        assert_eq!(actual.upload, "tiles");
+        assert!(!r.has_fit_layer());
+        assert!(initial.capture != actual.capture);
+        r.invalidate_pixels();
+        assert!(actual.capture == capture(&surface, &mut r, &v)?.capture);
+    }
+    Ok(())
+}
+
+#[test]
+fn comparison_reuses_the_reference_and_displays_the_current_image_on_the_right() -> Result<()> {
+    let surface = Surface::new(false)?;
+    let mut r = Renderer::new()?;
+    let mut v = Viewer::new(surface.hwnd, true);
+    v.fullscreen = true;
+    v.chrome = false;
+    v.resize(402, 240, 96, false);
+    v.open(fixtures().join("grid.bmp"));
+    wait_for_frame(&mut v)?;
+    v.toggle_compare();
+    v.resize(402, 240, 96, false);
+    v.view.actual();
+    let first = capture(&surface, &mut r, &v)?;
+    if first.backend != "flip" {
+        return Ok(());
+    }
+    let first = first.capture.unwrap();
+    let at = |x: usize| (119 * 402 + x) * 4;
+    let expected = &first[at(99)..at(99) + 12];
+    assert_eq!(expected, &first[at(301)..at(301) + 12]);
+    assert_eq!(
+        expected,
+        &v.displayed().unwrap().1.image.as_bgra().unwrap()[..12]
+    );
+    v.open(fixtures().join("grid.png"));
+    wait_for_frame(&mut v)?;
+    let second = capture(&surface, &mut r, &v)?.capture.unwrap();
+    assert_eq!(expected, &second[at(99)..at(99) + 12]);
+    assert_ne!(expected, &second[at(301)..at(301) + 12]);
+    v.toggle_compare();
+    v.resize(402, 240, 96, false);
+    let single = capture(&surface, &mut r, &v)?.capture.unwrap();
+    assert_eq!(
+        &single[at(200)..at(200) + 12],
+        &second[at(301)..at(301) + 12]
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires ULTRAPXL_HDR_DIR tagged HDR AVIF and a hardware flip chain"]
+fn precision_swap_chain_preserves_linear_pixels_and_restores_sdr() -> Result<()> {
+    let surface = Surface::new(false)?;
+    let mut r = Renderer::new()?;
+    let mut v = Viewer::new(surface.hwnd, true);
+    v.fullscreen = true;
+    v.chrome = false;
+    let dir = std::env::var_os("ULTRAPXL_HDR_DIR").unwrap();
+    let mut count = 0;
+    for file in std::fs::read_dir(dir).unwrap() {
+        let path = file.unwrap().path();
+        if !path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("avif"))
+        {
+            continue;
+        }
+        v.resize(256, 180, 96, false);
+        v.open(path.clone());
+        wait_for_frame(&mut v)?;
+        v.view.actual();
+        let before = capture(&surface, &mut r, &v)?;
+        assert_eq!(before.backend, "flip");
+        let (_, photo, _) = v.file().unwrap();
+        if !crate::runtime::precision::Inspection::supports(&photo) {
+            continue;
+        }
+        v.precision.start(surface.hwnd, path, &photo);
+        let end = Instant::now() + std::time::Duration::from_secs(60);
+        while v.precision.frame.is_none() {
+            v.precision.receive().unwrap();
+            assert!(Instant::now() < end);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        eprintln!("Physical HDR active: {}", r.hdr_output());
+        let pixels = capture(&surface, &mut r, &v)?.capture.unwrap();
+        assert!(r.using_precision());
+        let reference = v.precision.frame.as_ref().unwrap();
+        let (w, h) = reference.size();
+        let (ox, oy) = (
+            (128. - w as f32 / 2.).round() as i32,
+            (90. - h as f32 / 2.).round() as i32,
+        );
+        let mut checks = 0;
+        for y in 0..180i32 {
+            for x in 0..256i32 {
+                let (i, j) = (x - ox, y - oy);
+                if i < 0 || j < 0 || i >= w as i32 || j >= h as i32 {
+                    continue;
+                }
+                let n = (j as usize * w as usize + i as usize) * 8;
+                let off = (y * 256 + x) as usize * 8;
+                assert_eq!(
+                    &pixels[off..off + 6],
+                    &reference.bytes()[n..n + 6],
+                    "x={x},y={y}"
+                );
+                checks += 1;
+            }
+        }
+        assert!(checks > 0);
+        v.precision.clear();
+        assert!(before.capture == capture(&surface, &mut r, &v)?.capture);
+        assert!(!r.using_precision());
+        count += 1;
+    }
+    assert!(count > 0);
+    Ok(())
+}
+
+#[test]
+fn reduced_fit_has_no_internal_dark_lines() -> Result<()> {
+    let surface = Surface::new(false)?;
+    let mut r = Renderer::new()?;
+    let mut v = Viewer::new(surface.hwnd, true);
+    v.fullscreen = true;
+    v.chrome = false;
+    v.open(fixtures().join("grid.bmp"));
+    wait_for_frame(&mut v)?;
+    let (width, height) = (3840, 2160);
+    std::sync::Arc::get_mut(&mut v.photo.as_mut().unwrap().1)
+        .unwrap()
+        .image = ultrapxl_image::Image {
+        width,
+        height,
+        pixels: vec![255; width as usize * height as usize * 4],
+    }
+    .into();
+    v.view.set_image(width, height);
+    r.force_tiles = true;
+    for (w, h) in [(406, 228), (407, 230), (192, 108), (101, 57), (831, 469)] {
+        v.resize(w, h, 96, false);
+        let p = capture(&surface, &mut r, &v)?;
+        if p.backend != "flip" {
+            return Ok(());
+        }
+        let bytes = p.capture.unwrap();
+        for y in 2..h - 2 {
+            for x in 2..w - 2 {
+                let b = bytes[((y * w + x) * 4) as usize];
+                assert_eq!(b, 255, "{w}x{h} at {x},{y}");
+            }
+        }
+    }
+    Ok(())
+}

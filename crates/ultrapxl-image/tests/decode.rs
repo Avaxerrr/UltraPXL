@@ -16,6 +16,10 @@ fn grid(extension: &str) -> Image {
 }
 
 fn from_bytes(data: &[u8]) -> Result<Image, String> {
+    with_bytes(data, decode)
+}
+
+fn with_bytes<T>(data: &[u8], f: impl FnOnce(&Path) -> T) -> T {
     static ID: AtomicUsize = AtomicUsize::new(0);
     let path = std::env::temp_dir().join(format!(
         "UltraPXL-圖-{}-{}.bin",
@@ -23,7 +27,7 @@ fn from_bytes(data: &[u8]) -> Result<Image, String> {
         ID.fetch_add(1, Ordering::Relaxed),
     ));
     File::create_new(&path).unwrap().write_all(data).unwrap();
-    let result = decode(&path);
+    let result = f(&path);
     assert_eq!(fs::read(&path).unwrap(), data);
     fs::remove_file(path).unwrap();
     result
@@ -62,6 +66,24 @@ fn selects_the_largest_icon_entry() {
         body.extend(vec![0; side as usize * 4]);
     }
     header.extend(body);
+    with_bytes(&header, |path| {
+        let mut d = Decoder::default();
+        let cancel = Cancellation::default();
+        let default = d.decode_for_display(path, |_| true, &cancel).unwrap();
+        let page = default.page().unwrap();
+        assert!(page.icon);
+        // WIC may present the largest entry first regardless of file order.
+        assert_eq!((default.width, default.height, page.count), (2, 2, 2));
+        let other = 1 - page.index;
+        let small = d.decode_page(path, other, |n| n == 4, &cancel).unwrap();
+        assert_eq!((small.width, small.height), (1, 1));
+        assert_eq!(small.page().unwrap().index, other);
+        assert!(d.decode_page(path, 2, |_| true, &cancel).is_err());
+        assert!(
+            d.decode_page(path, page.index, |n| n <= 4, &cancel)
+                .is_err()
+        );
+    });
     let result = from_bytes(&header).unwrap();
     assert_eq!((result.width, result.height), (2, 2));
     assert_eq!(&result.pixels[..4], &[0, 0, 255, 255]);
@@ -292,4 +314,64 @@ fn speculative_admission_uses_full_bgra_size_across_codecs() {
         assert_eq!(admitted.pixels, decode(input).unwrap().pixels);
     }
     fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn each_tiff_page_uses_its_own_orientation_and_budget() {
+    // Two 3x2 gray pages [0..5] and [10..15] with orientation 1 and 6.
+    let path = Path::new("tests/still/pages.tiff");
+    let mut d = Decoder::default();
+    let cancel = Cancellation::default();
+    let first = d.decode_for_display(path, |_| true, &cancel).unwrap();
+    assert_eq!((first.width, first.height), (3, 2));
+    let page = first.page().unwrap();
+    assert!(!page.icon);
+    assert_eq!((page.index, page.count), (0, 2));
+    assert!(d.decode_page(path, 1, |n| n < 24, &cancel).is_err());
+    let second = d.decode_page(path, 1, |n| n == 24, &cancel).unwrap();
+    assert_eq!((second.width, second.height), (2, 3));
+    assert_eq!(second.pixel(0, 0), [13, 13, 13, 255]);
+    assert_eq!(second.pixel(1, 2), [12, 12, 12, 255]);
+    assert!(d.decode_page(path, 2, |_| true, &cancel).is_err());
+    let ordinary = Path::new("tests/fixtures/grid.png");
+    assert!(d.decode_page(ordinary, 0, |_| true, &cancel).is_err());
+    assert!(
+        d.decode_for_display(ordinary, |_| true, &cancel)
+            .unwrap()
+            .page()
+            .is_none()
+    );
+}
+
+#[test]
+fn icon_with_rgb_png_entries_and_no_alpha_opens_instead_of_failing_wic() {
+    let mut header = b"\0\0\x01\0\x02\0".to_vec();
+    let mut body = Vec::new();
+    for side in [16u32, 32] {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, side, side);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&[255, 0, 0].repeat((side * side) as usize))
+            .unwrap();
+        header.extend([side as u8, side as u8, 0, 0, 0, 0, 32, 0]);
+        header.extend((bytes.len() as u32).to_le_bytes());
+        header.extend((38 + body.len() as u32).to_le_bytes());
+        body.extend(bytes);
+    }
+    header.extend(body);
+    with_bytes(&header, |path| {
+        let mut d = Decoder::default();
+        let cancel = Cancellation::default();
+        let first = d.decode_for_display(path, |_| true, &cancel).unwrap();
+        assert_eq!(first.pixel(31, 31), [0, 0, 255, 255]);
+        let other = 1 - first.page().unwrap().index;
+        assert!(d.decode_page(path, other, |_| false, &cancel).is_err());
+        assert_eq!(
+            d.decode_page(path, other, |_| true, &cancel).unwrap().width,
+            16
+        );
+    });
 }

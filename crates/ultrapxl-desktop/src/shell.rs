@@ -1,5 +1,6 @@
 //! Windows file dialogs, Explorer, Recycle Bin, printing and clipboard.
 mod print;
+mod recycle;
 use crate::runtime::{Photo, Revision, revision};
 pub use print::print;
 use std::{
@@ -107,15 +108,14 @@ pub fn recycle(hwnd: HWND, path: &Path, expected: Revision) -> bool {
             IFileOperation, IShellItem, SHCreateItemFromParsingName,
         },
     };
-    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
-    let data = wide(path);
-    // Limit this operation to local fixed drives, and never request a permanent delete.
-    if data.get(1) != Some(&(b':' as u16))
-        || unsafe { GetDriveTypeW([data[0], 58, 92, 0].as_ptr()) } != 3
-    {
-        warn(hwnd, "Recycling is only available on local fixed drives.");
+    if !recycle::matches(path, expected) {
+        warn(
+            hwnd,
+            "Recycling requires an unchanged local file on a fixed drive. Reload to check the current file.",
+        );
         return false;
     }
+    let data = wide(path);
     let msg = format!("Move this image to the Recycle Bin?\n\n{}", path.display());
     // SAFETY: STA is initialized on the window thread and all COM interfaces
     // remain local. Leave shell warnings enabled if the item cannot be recycled.
@@ -129,7 +129,7 @@ pub fn recycle(hwnd: HWND, path: &Path, expected: Revision) -> bool {
         {
             return false;
         }
-        if revision(path) != Some(expected) || !fs_regular(path) {
+        if !recycle::matches(path, expected) {
             warn(hwnd, "The file changed or is unavailable. Reopen it first.");
             return false;
         }
@@ -139,7 +139,8 @@ pub fn recycle(hwnd: HWND, path: &Path, expected: Revision) -> bool {
             let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER)?;
             op.SetOwnerWindow(windows::Win32::Foundation::HWND(hwnd))?;
             op.SetOperationFlags(FOFX_RECYCLEONDELETE | FOF_WANTNUKEWARNING | FOF_ALLOWUNDO)?;
-            op.DeleteItem(&item, None)?;
+            let guard = recycle::guard(path, expected);
+            op.DeleteItem(&item, &guard)?;
             op.PerformOperations()?;
             Ok(!op.GetAnyOperationsAborted()?.as_bool() && !path.try_exists().unwrap_or(true))
         };
@@ -152,11 +153,106 @@ pub fn recycle(hwnd: HWND, path: &Path, expected: Revision) -> bool {
         }
     }
 }
-fn fs_regular(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+
+pub fn open_with(hwnd: HWND, path: &Path) {
+    let data = wide(path);
+    let info = OPENASINFO {
+        pcszFile: data.as_ptr(),
+        pcszClass: null(),
+        oaifInFlags: OAIF_EXEC | OAIF_HIDE_REGISTRATION,
+    };
+    // SAFETY: let the system select the app. No shell command string or
+    // default association change. The path outlives the modal dialog.
+    unsafe {
+        SHOpenWithDialog(hwnd, &info);
+    }
+}
+
+pub fn wallpaper(hwnd: HWND, path: &Path, expected: Revision) {
+    use windows::{
+        Win32::{
+            System::Com::{CLSCTX_ALL, CoCreateInstance},
+            UI::Shell::{DesktopWallpaper, IDesktopWallpaper},
+        },
+        core::PCWSTR,
+    };
+    let prompt = wide(format!(
+        "Set the original file as wallpaper on all displays?\n\n{}",
+        path.display()
+    ));
+    // SAFETY: the UI thread owns the modal confirmation and COM apartment.
+    // A null monitor selects all displays. The filename lives through the call.
+    unsafe {
+        if MessageBoxW(
+            hwnd,
+            prompt.as_ptr(),
+            w!("UltraPXL"),
+            MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
+        ) != IDYES
+        {
+            return;
+        }
+        if revision(path) != Some(expected) {
+            warn(hwnd, "This file changed. Reload it first.");
+            return;
+        }
+        let file = wide(path);
+        let result: windows::core::Result<IDesktopWallpaper> =
+            CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL);
+        if result
+            .and_then(|wall| wall.SetWallpaper(PCWSTR::null(), PCWSTR(file.as_ptr())))
+            .is_err()
+        {
+            warn(hwnd, "Windows couldn't apply this file as wallpaper.");
+        }
+    }
 }
 
 const HEADER: usize = 40;
+const V5_HEADER: usize = 124;
+
+pub fn copy_alpha(hwnd: HWND, photo: &Photo, turns: u8) {
+    // CF_DIBV5 is a separate explicit operation. Avoid keeping a second
+    // full-resolution bitmap alongside the regular white-background copy.
+    clipboard(hwnd, 17, V5_HEADER + photo.image.bgra_len(), |dst| {
+        write_alpha_dib(&photo.image, turns, dst)
+    });
+}
+
+fn write_alpha_dib(image: &ultrapxl_image::Frame, turns: u8, out: &mut [u8]) {
+    let (w, h) = if turns.is_multiple_of(2) {
+        (image.width, image.height)
+    } else {
+        (image.height, image.width)
+    };
+    out[..V5_HEADER].fill(0);
+    // BITMAPV5HEADER, top-down BI_BITFIELDS with explicit BGRA masks,
+    // sRGB and LCS_GM_IMAGES. Editors expect straight channel values.
+    for (i, v) in [
+        (0, 124u32),
+        (1, w),
+        (2, (-(h as i32)) as u32),
+        (3, 0x00200001),
+        (4, 3),
+        (5, image.bgra_len() as u32),
+        (10, 0xff0000),
+        (11, 0xff00),
+        (12, 0xff),
+        (13, 0xff000000),
+        (14, 0x73524742),
+        (27, 4),
+    ] {
+        out[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    write_pixels(image, turns, &mut out[V5_HEADER..], |[b, g, r, a]| {
+        if a == 0 || a == 255 {
+            return [b, g, r, a];
+        }
+        let expand =
+            |v: u8| ((u32::from(v) * 255 + u32::from(a) / 2) / u32::from(a)).min(255) as u8;
+        [expand(b), expand(g), expand(r), a]
+    });
+}
 
 fn write_dib(image: &ultrapxl_image::Frame, turns: u8, out: &mut [u8]) {
     let (w, h) = (image.width as usize, image.height as usize);
@@ -169,8 +265,7 @@ fn write_dib(image: &ultrapxl_image::Frame, turns: u8, out: &mut [u8]) {
     {
         out[i * 4..][..4].copy_from_slice(&n.to_le_bytes());
     }
-    let bits = &mut out[HEADER..];
-    let flatten = |[b, g, r, a]: [u8; 4]| {
+    write_pixels(image, turns, &mut out[HEADER..], |[b, g, r, a]: [u8; 4]| {
         let white = 255 - a;
         [
             b.saturating_add(white),
@@ -178,18 +273,26 @@ fn write_dib(image: &ultrapxl_image::Frame, turns: u8, out: &mut [u8]) {
             r.saturating_add(white),
             255,
         ]
-    };
+    });
+}
+fn write_pixels(
+    image: &ultrapxl_image::Frame,
+    turns: u8,
+    bits: &mut [u8],
+    convert: impl Fn([u8; 4]) -> [u8; 4],
+) {
+    let (w, h) = (image.width as usize, image.height as usize);
     if turns.is_multiple_of(2) {
         if let Some(src) = image.as_bgra() {
             let dst = bits.as_chunks_mut::<4>().0;
             let src = src.as_chunks::<4>().0;
             if turns.is_multiple_of(4) {
                 for (to, from) in dst.iter_mut().zip(src) {
-                    *to = flatten(*from);
+                    *to = convert(*from);
                 }
             } else {
                 for (to, from) in dst.iter_mut().rev().zip(src) {
-                    *to = flatten(*from);
+                    *to = convert(*from);
                 }
             }
         } else {
@@ -222,7 +325,7 @@ fn write_dib(image: &ultrapxl_image::Frame, turns: u8, out: &mut [u8]) {
                 };
                 for (j, pixel) in dst[start..start + rows].iter_mut().enumerate() {
                     let row = if clockwise { rows - 1 - j } else { j };
-                    *pixel = flatten(src[row * cols + i]);
+                    *pixel = convert(src[row * cols + i]);
                 }
             }
         }
@@ -334,5 +437,24 @@ fn compact_clipboard_rotates_partial_blocks_without_losing_pixels() {
                 assert_eq!(pixels[i[turn as usize]], [v, v, v, 255]);
             }
         }
+    }
+}
+
+#[test]
+fn v5_clipboard_keeps_alpha_in_all_rotations() {
+    let image = ultrapxl_image::Image {
+        width: 2,
+        height: 1,
+        pixels: vec![0, 0, 0, 0, 32, 64, 128, 128],
+    }
+    .into();
+    let mut dib = [0u8; V5_HEADER + 8];
+    for turn in 0..4 {
+        write_alpha_dib(&image, turn, &mut dib);
+        assert_eq!(&dib[52..56], &0xff000000u32.to_le_bytes());
+        assert_eq!(dib[4], if turn % 2 == 0 { 2 } else { 1 });
+        let colors = dib[V5_HEADER..].as_chunks::<4>().0;
+        assert_eq!(colors[usize::from(turn < 2)], [64, 128, 255, 128]);
+        assert_eq!(colors[usize::from(turn >= 2)], [0; 4]);
     }
 }

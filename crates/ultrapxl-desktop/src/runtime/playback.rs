@@ -102,6 +102,11 @@ impl Player {
     pub fn displayed(&self) -> Option<(u64, &Arc<Photo>)> {
         self.frame.as_ref().map(|p| (self.serial, p))
     }
+    pub fn advance_now(&mut self) {
+        if let Some(stream) = &mut self.stream {
+            stream.due = Instant::now();
+        }
+    }
     pub fn remaining(&self, now: Instant) -> Option<Duration> {
         self.stream
             .as_ref()?

@@ -3,8 +3,11 @@
 pub mod animation;
 pub mod color;
 mod engine;
+mod precision;
+pub use precision::Linear;
 mod frame;
-pub use frame::Frame;
+pub use frame::{Frame, Page};
+mod ico;
 mod jpeg;
 mod orientation;
 mod png;
@@ -63,7 +66,8 @@ fn large_images_require_headroom_for_decode_and_display() {
 
 pub const EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "jfif", "jpe", "png", "bmp", "gif", "webp", "tif", "tiff", "ico", "apng",
-    "heic", "heif", "avif", "jxl", "qoi", "tga", "pbm", "pgm", "ppm", "pam", "pnm", "svg", "psd",
+    "heic", "heif", "avif", "avis", "jxl", "qoi", "tga", "pbm", "pgm", "ppm", "pam", "pnm", "svg",
+    "psd", "hdr", "exr", "ff", "farbfeld",
 ];
 
 pub fn supported(path: &Path) -> bool {

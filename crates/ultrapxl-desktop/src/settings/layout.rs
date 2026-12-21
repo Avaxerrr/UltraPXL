@@ -67,7 +67,7 @@ pub(super) fn dialog() -> Vec<u32> {
         0,
         0,
         288,
-        258,
+        294,
         0,
         0,
     ]);
@@ -75,7 +75,7 @@ pub(super) fn dialog() -> Vec<u32> {
     t.0.push(9);
     t.0.extend(wide("Segoe UI"));
 
-    t.group([8, 6, 272, 61], "Viewing");
+    t.group([8, 6, 272, 77], "Viewing");
     t.check(DARK, [18, 18, 108, 12], "&Dark theme");
     t.check(TOP, [148, 18, 116, 12], "Always on &top");
     t.check(GRID, [18, 34, 116, 12], "Transparency &grid");
@@ -83,35 +83,40 @@ pub(super) fn dialog() -> Vec<u32> {
     t.check(WHEEL, [18, 50, 127, 12], "&Wheel changes images");
     t.check(RAW_PREVIEW, [148, 50, 116, 12], "RAW camera previews");
 
-    t.group([8, 72, 272, 71], "Browsing");
-    t.label(18, 86, 78, "S&ort by");
-    t.list(SORT, 100, 84, 93);
-    t.check(DESC, [203, 85, 74, 12], "D&escending");
-    t.label(18, 105, 78, "&Held arrow keys");
-    t.list(SPEED, 100, 103, 93);
-    t.label(18, 124, 78, "Slideshow &interval");
+    t.check(SYSTEM, [18, 66, 128, 12], "Follow Windows theme");
+    t.check(KEEP, [148, 66, 122, 12], "Keep zoom and pan");
+    t.group([8, 88, 272, 91], "Browsing");
+    t.label(18, 102, 78, "S&ort by");
+    t.list(SORT, 100, 100, 93);
+    t.check(DESC, [203, 101, 74, 12], "D&escending");
+    t.label(18, 121, 78, "&Held arrow keys");
+    t.list(SPEED, 100, 119, 93);
+    t.label(18, 140, 78, "Slideshow &interval");
     t.item(
         INTERVAL,
         EDIT,
         WS_BORDER | WS_TABSTOP | ES_NUMBER as u32,
-        [100, 122, 54, 14],
+        [100, 138, 54, 14],
         "",
     );
-    t.label(160, 124, 113, "ms (250 to 600000)");
+    t.label(160, 140, 113, "ms (250 to 600000)");
 
-    t.group([8, 148, 272, 77], "Keyboard shortcuts");
-    t.label(18, 162, 76, "&Action");
-    t.list(ACTION, 18, 175, 122);
-    t.label(148, 162, 55, "&Key");
-    t.list(KEY, 148, 175, 48);
-    t.check(CTRL, [202, 176, 32, 12], "Ctr&l");
-    t.check(SHIFT, [236, 176, 38, 12], "Shi&ft");
-    t.item(NOTE, STATIC, 0, [18, 196, 172, 26], "");
+    t.label(18, 159, 80, "Wheel zoom step");
+    t.list(ZOOM, 100, 157, 72);
+    t.check(LOOP, [180, 158, 98, 12], "Loop slideshow");
+    t.group([8, 184, 272, 77], "Keyboard shortcuts");
+    t.label(18, 198, 76, "&Action");
+    t.list(ACTION, 18, 211, 122);
+    t.label(148, 198, 55, "&Key");
+    t.list(KEY, 148, 211, 48);
+    t.check(CTRL, [202, 212, 32, 12], "Ctr&l");
+    t.check(SHIFT, [236, 212, 38, 12], "Shi&ft");
+    t.item(NOTE, STATIC, 0, [18, 232, 172, 26], "");
     t.item(
         RESET,
         BUTTON,
         WS_TABSTOP,
-        [195, 198, 76, 16],
+        [195, 234, 76, 16],
         "&Reset shortcuts",
     );
 
@@ -119,9 +124,9 @@ pub(super) fn dialog() -> Vec<u32> {
         IDOK,
         BUTTON,
         WS_TABSTOP | BS_DEFPUSHBUTTON as u32,
-        [163, 233, 56, 17],
+        [163, 269, 56, 17],
         "&Save",
     );
-    t.item(IDCANCEL, BUTTON, WS_TABSTOP, [224, 233, 56, 17], "Cancel");
+    t.item(IDCANCEL, BUTTON, WS_TABSTOP, [224, 269, 56, 17], "Cancel");
     t.finish()
 }

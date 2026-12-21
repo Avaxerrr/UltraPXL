@@ -21,6 +21,19 @@ impl Model<'_> {
         }
         (x, y, w, h)
     }
+    pub fn active_canvas(&self) -> (f32, f32, f32, f32) {
+        let (x, y, w, h) = self.canvas();
+        if self.reference.is_some() {
+            let half = ((w - 2.) * 0.5).max(0.);
+            (x + w - half, y, half, h)
+        } else {
+            (x, y, w, h)
+        }
+    }
+    pub fn reference_canvas(&self) -> (f32, f32, f32, f32) {
+        let (_, y, w, h) = self.active_canvas();
+        (self.canvas().0, y, w, h)
+    }
     pub fn on_info(&self, x: f32, y: f32) -> bool {
         let (_, top, w, h) = self.canvas();
         self.info
@@ -34,6 +47,27 @@ impl Model<'_> {
     pub fn info_limit(&self) -> usize {
         let lines = ((self.canvas().3 - 40.) / 27.).floor().max(1.) as usize;
         self.rows.len().saturating_sub(lines)
+    }
+    /// Keep an odd number of slots so the selection can stay centered.
+    pub fn strip_capacity(&self) -> usize {
+        if self.fullscreen || !self.strip {
+            0
+        } else if self.w >= 760. {
+            9
+        } else if self.w >= 560. {
+            7
+        } else if self.w >= 360. {
+            5
+        } else {
+            3
+        }
+    }
+    pub fn on_strip(&self, x: f32, y: f32) -> bool {
+        let (_, top, _, height) = self.canvas();
+        self.strip_capacity() > 0
+            && !self.empty
+            && (0. ..self.w).contains(&x)
+            && (top + height..top + height + STRIP).contains(&y)
     }
     fn tile(&self, n: usize) -> D2D_RECT_F {
         let (_, top, _, h) = self.canvas();

@@ -1,3 +1,4 @@
+mod stress;
 use super::*;
 use std::{ptr::null_mut, time::Duration};
 
@@ -236,6 +237,10 @@ fn a_failed_decode_can_be_painted_then_advanced() {
 
 #[test]
 fn mixed_format_burst_preserves_each_selection_and_releases_pixels() {
+    mixed_format_route(50);
+}
+
+fn mixed_format_route(roundtrips: usize) -> usize {
     // Opening a missing path keeps it in the sorted listing. Every pass
     // crosses an error in both directions without modifying the fixtures.
     let missing = sample("grid.jpg");
@@ -257,7 +262,7 @@ fn mixed_format_burst_preserves_each_selection_and_releases_pixels() {
     v.navigate(isize::MIN);
     let mut now = Instant::now();
     let n = files.len();
-    let route: Vec<_> = (0..50)
+    let route: Vec<_> = (0..roundtrips)
         .flat_map(|_| (0..n - 1).chain((1..n).rev()))
         .chain([0])
         .collect();
@@ -293,6 +298,7 @@ fn mixed_format_burst_preserves_each_selection_and_releases_pixels() {
     let current = seen.pop().unwrap();
     assert!(current.upgrade().is_some());
     assert!(seen.iter().all(|photo| photo.upgrade().is_none()));
+    route.len() - 1
 }
 
 #[test]
@@ -530,4 +536,265 @@ fn only_a_drawn_camera_preview_can_advance_queued_browsing() {
     assert!(v.file().is_none());
     settle(&mut v);
     assert_eq!(v.file().unwrap().0, sample("grid.jpeg"));
+}
+
+#[test]
+fn frame_step_does_not_resume_or_consume_a_second_frame() {
+    for ext in ["gif", "webp", "apng"] {
+        let mut v = Viewer::new(null_mut(), false);
+        v.open(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../ultrapxl-image/src/animation/fixtures/slide.{ext}"
+        )));
+        settle(&mut v);
+        v.start_animation();
+        let until = Instant::now() + Duration::from_secs(5);
+        for expected in [[0, 0, 255, 255], [255, 0, 0, 255], [0, 0, 255, 255]] {
+            v.next_animation_frame();
+            while !v.tick(Instant::now()).0 {
+                assert!(Instant::now() < until);
+                std::thread::yield_now();
+            }
+            assert_eq!(v.animation_state(), (true, true));
+            assert_eq!(v.tick(until), (false, None));
+            assert_eq!(v.file().unwrap().1.image.pixel(0, 0), expected);
+        }
+        v.open(sample("grid.png"));
+        assert!(!v.single_step);
+    }
+}
+
+#[test]
+fn page_change_replaces_the_texture_and_preserves_file_selection() {
+    let mut v = Viewer::new(null_mut(), false);
+    v.resize(960, 540, 96, false);
+    let tiff = sample("../still/pages.tiff");
+    v.open(tiff.clone());
+    settle(&mut v);
+    let selection = v.gallery.index();
+    let first = v.gallery.generation();
+    assert_eq!(v.page().unwrap().count, 2);
+    assert_eq!(
+        (
+            v.file().unwrap().1.image.width,
+            v.file().unwrap().1.image.height
+        ),
+        (3, 2)
+    );
+    v.change_page(-1);
+    assert_eq!(first, v.gallery.generation());
+    v.change_page(1);
+    assert!(v.file().is_none());
+    v.accept(Event::Loaded(first, Err("stale".into())));
+    settle(&mut v);
+    assert_eq!(selection, v.gallery.index());
+    assert_ne!(first, v.gallery.generation());
+    let (_, photo, _) = v.file().unwrap();
+    assert_eq!((photo.image.width, photo.image.height), (2, 3));
+    assert_eq!(photo.image.pixel(0, 0), [13, 13, 13, 255]);
+    assert!(v.model().details.contains("Page 2 / 2"));
+    v.change_page(-1);
+    v.open(sample("grid.bmp"));
+    settle(&mut v);
+    assert!(v.page().is_none());
+    assert_eq!(v.file().unwrap().0, sample("grid.bmp"));
+}
+
+#[test]
+fn live_folder_refreshes_in_place_and_tracks_renames_and_removal() {
+    use std::fs;
+
+    fn update(v: &mut Viewer) {
+        for _ in 0..10 {
+            let msg = v.workers.wait_event();
+            let refreshed = matches!(msg, Event::Refreshed(_, _));
+            v.accept(msg);
+            if refreshed {
+                settle(v);
+                v.did_paint(Instant::now());
+                return;
+            }
+        }
+        panic!("missing live folder update");
+    }
+    let dir = std::env::temp_dir().join(format!(
+        "UltraPXL-live-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("choice.png");
+    let next = dir.join("next.png");
+    let renamed = dir.join("zzz.png");
+    fs::copy(sample("grid.png"), &path).unwrap();
+    let mut v = Viewer::new(null_mut(), false);
+    v.workers.watch_folders();
+    v.open(path.clone());
+    settle(&mut v);
+    v.did_paint(Instant::now());
+    let old = v.file().unwrap().1;
+    fs::copy(sample("grid.png"), &next).unwrap();
+    update(&mut v);
+    assert_eq!(v.gallery.len(), 2);
+    assert!(Arc::ptr_eq(&old, &v.file().unwrap().1));
+
+    fs::copy(sample("grid.bmp"), &path).unwrap();
+    update(&mut v);
+    let updated = v.file().unwrap().1;
+    assert_ne!(old.revision, updated.revision);
+    assert_eq!(
+        updated.image.as_bgra().unwrap(),
+        ultrapxl_image::decode(&sample("grid.bmp")).unwrap().pixels
+    );
+
+    fs::rename(&path, &renamed).unwrap();
+    update(&mut v);
+    assert_eq!(v.file().unwrap().0, renamed);
+    fs::remove_file(&renamed).unwrap();
+    update(&mut v);
+    assert_eq!(v.file().unwrap().0, next);
+    fs::remove_file(&next).unwrap();
+    update(&mut v);
+    assert!(v.gallery.is_empty());
+    assert!(v.file().is_none());
+    assert!(!v.loading);
+    drop(v);
+    fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn comparison_pins_only_the_snapshot_and_releases_on_exit() {
+    let mut v = Viewer::new(null_mut(), false);
+    v.resize(1002, 600, 96, false);
+    v.open(sample("grid.bmp"));
+    settle(&mut v);
+    let pinned = Arc::downgrade(&v.file().unwrap().1);
+    v.toggle_compare();
+    v.resize(1002, 600, 96, false);
+    assert_eq!(v.model().active_canvas().2, 500.);
+    assert_eq!(v.model().reference_canvas().2, 500.);
+    v.zoom(4., None);
+    v.view.rotate(true);
+    v.open(sample("grid.png"));
+    assert!(!v.can_interact());
+    settle(&mut v);
+    let current = v.file().unwrap();
+    assert_eq!(current.0, sample("grid.png"));
+    assert_eq!(v.view.scale(), 4.);
+    assert_eq!(current.2, 1);
+    let m = v.model();
+    let left = m.reference.unwrap();
+    assert_eq!(left.title, "grid.bmp");
+    assert!(Arc::ptr_eq(&left.photo, &pinned.upgrade().unwrap()));
+    assert!(!Arc::ptr_eq(&left.photo, &current.1));
+    v.toggle_compare();
+    assert!(v.model().reference.is_none());
+    assert_eq!(v.model().active_canvas().2, 1002.);
+}
+
+#[test]
+fn keep_zoom_is_opt_in_and_fresh_opens_reset_it() {
+    let mut v = Viewer::new(null_mut(), false);
+    v.resize(800, 600, 96, false);
+    let prefs = crate::prefs::Settings::parse("keep_zoom=true", false);
+    v.configure(&prefs);
+    v.open(sample("grid.bmp"));
+    settle(&mut v);
+    v.zoom(5., None);
+    v.view.rotate(true);
+    v.navigate(1);
+    settle(&mut v);
+    assert_eq!(v.view.scale(), 5.);
+    assert_eq!(v.view.turns(), 0);
+    v.open(sample("grid.png"));
+    settle(&mut v);
+    assert!(v.view.is_fit());
+    v.configure(&crate::prefs::Settings::parse("", false));
+    v.zoom(4., None);
+    v.navigate(-1);
+    settle(&mut v);
+    assert!(v.view.is_fit());
+}
+
+#[test]
+fn inspection_overlays_reject_stale_data_and_resample_current_photo() {
+    let mut v = Viewer::new(null_mut(), false);
+    v.resize(800, 600, 96, false);
+    v.open(sample("grid.bmp"));
+    settle(&mut v);
+    assert!(!v.track_pixel(Some((400., 300.))));
+    assert!(v.model().probe.is_none() && v.model().histogram.is_none());
+    v.toggle_readout();
+    assert!(v.model().probe.is_some());
+    v.toggle_histogram();
+    v.open(sample("grid.png"));
+    assert!(v.model().probe.is_none() && v.model().histogram.is_none());
+    settle(&mut v);
+    let until = Instant::now() + Duration::from_secs(5);
+    while v.model().histogram.is_none() {
+        v.update_extras();
+        assert!(Instant::now() < until);
+        std::thread::yield_now();
+    }
+    let src = &v.displayed().unwrap().1.image;
+    let mut expected = [0; 256];
+    for y in 0..src.height {
+        for x in 0..src.width {
+            let [r, _, _, a] = src.rgba(x, y);
+            if a != 0 {
+                expected[r as usize] += 1;
+            }
+        }
+    }
+    assert_eq!(v.model().histogram.unwrap()[0], expected);
+    v.toggle_histogram();
+    assert!(v.model().histogram.is_none());
+}
+
+#[test]
+fn strip_refits_visible_slots_and_receives_every_worker_reply() {
+    let mut v = Viewer::new(null_mut(), false);
+    v.info = true;
+    v.thumbnails = true;
+    v.inspection.histogram = true;
+    v.resize(1200, 800, 96, false);
+    v.open(sample("grid.png"));
+    settle(&mut v);
+    // Synthetic order of repeated fixtures exercises a strip longer than
+    // the bundled five-file directory, without writing to the fixtures.
+    let files = (0..11)
+        .map(|i| sample(if i == 5 { "grid.png" } else { "grid.bmp" }))
+        .collect();
+    v.gallery.set_custom_order(files);
+    v.refresh_extras();
+    let limit = Instant::now() + Duration::from_secs(5);
+    loop {
+        v.extras.drain();
+        if v.extras.histogram.is_some()
+            && v.extras.rows.len() > 4
+            && v.extras.tiles.iter().all(|t| t.image.is_some())
+        {
+            break;
+        }
+        assert!(Instant::now() < limit);
+        std::thread::yield_now();
+    }
+    assert_eq!(v.extras.tiles.len(), 9);
+    assert_eq!(v.extras.tiles.first().unwrap().delta, -4);
+    assert_eq!(v.extras.tiles.last().unwrap().delta, 4);
+    for (width, dpi, slots) in [(1200, 96, 9), (1200, 192, 7), (900, 192, 5), (640, 192, 3)] {
+        v.resize(width, 800, dpi, false);
+        let m = v.model();
+        assert_eq!(m.tiles.len(), slots);
+        let (_, top, _, h) = m.canvas();
+        assert!(m.on_strip(10., top + h + 10.));
+        assert!(!m.on_strip(10., top + h - 1.));
+        assert_eq!(m.tile_at(m.w * 0.5, top + h + 34.), Some(0));
+    }
+    v.fullscreen = true;
+    v.resize(1200, 800, 96, false);
+    assert!(v.extras.tiles.is_empty());
+    assert!(!v.model().on_strip(600., 750.));
 }

@@ -28,6 +28,10 @@ const SHIFT: i32 = 113;
 const NOTE: i32 = 114;
 const RESET: i32 = 115;
 const RAW_PREVIEW: i32 = 116;
+const KEEP: i32 = 117;
+const LOOP: i32 = 118;
+const ZOOM: i32 = 119;
+const SYSTEM: i32 = 120;
 
 pub fn show(owner: HWND, mut edit: Settings) -> Option<Settings> {
     let template = layout::dialog();
@@ -84,6 +88,15 @@ fn load(hwnd: HWND, s: Settings) {
     check(hwnd, WHEEL, s.wheel);
     check(hwnd, RAW_PREVIEW, s.raw_preview);
     check(hwnd, DESC, s.descending);
+    check(hwnd, KEEP, s.keep_zoom);
+    check(hwnd, LOOP, s.loop_slides);
+    check(hwnd, SYSTEM, s.follow_theme);
+    for (i, value) in [10, 20, 40].into_iter().enumerate() {
+        add(hwnd, ZOOM, &format!("{value}%"));
+        if value == s.zoom_percent {
+            choose(hwnd, ZOOM, i);
+        }
+    }
     for (i, mode) in SortBy::ALL.into_iter().enumerate() {
         add(hwnd, SORT, mode.label());
         if mode == s.sort {
@@ -167,7 +180,15 @@ fn collect(hwnd: HWND, s: Settings) -> Result<Settings, String> {
         .filter(|n| SLIDE_RANGE.contains(n))
         .ok_or("Enter a slideshow interval between 250 and 600000 milliseconds.")?;
     Ok(Settings {
-        dark: checked(hwnd, DARK),
+        dark: if checked(hwnd, SYSTEM) {
+            crate::prefs::system_dark()
+        } else {
+            checked(hwnd, DARK)
+        },
+        follow_theme: checked(hwnd, SYSTEM),
+        keep_zoom: checked(hwnd, KEEP),
+        loop_slides: checked(hwnd, LOOP),
+        zoom_percent: [10, 20, 40].get(index(hwnd, ZOOM)).copied().unwrap_or(20),
         topmost: checked(hwnd, TOP),
         checkerboard: checked(hwnd, GRID),
         thumbnails: checked(hwnd, STRIP),
@@ -214,6 +235,8 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
             (IDCANCEL, 0) => {
                 EndDialog(hwnd, IDCANCEL as isize);
             }
+            (DARK, 0) => check(hwnd, SYSTEM, false),
+            (SYSTEM, 0) if checked(hwnd, SYSTEM) => check(hwnd, DARK, crate::prefs::system_dark()),
             (ACTION, CBN_SELCHANGE) => show_chord(hwnd, s.shortcuts),
             (KEY, CBN_SELCHANGE) | (CTRL | SHIFT, 0) => {
                 update_chord(hwnd, &mut s.shortcuts);
@@ -259,10 +282,14 @@ mod tests {
                 STRIP,
                 WHEEL,
                 RAW_PREVIEW,
+                SYSTEM,
+                KEEP,
                 SORT,
                 DESC,
                 SPEED,
                 INTERVAL,
+                ZOOM,
+                LOOP,
                 ACTION,
                 KEY,
                 CTRL,
@@ -288,6 +315,9 @@ mod tests {
             check(hwnd, DESC, true);
             choose(hwnd, SORT, 3);
             choose(hwnd, SPEED, 2);
+            choose(hwnd, ZOOM, 2);
+            check(hwnd, KEEP, true);
+            check(hwnd, LOOP, true);
             SetDlgItemInt(hwnd, INTERVAL, 2, 0);
             assert!(collect(hwnd, edit).is_err());
             SetDlgItemInt(hwnd, INTERVAL, 750, 0);
@@ -305,6 +335,8 @@ mod tests {
             select(b'Z' as u16);
             let s = collect(hwnd, edit).unwrap();
             assert_eq!(s.slide_ms, 750);
+            assert_eq!(s.zoom_percent, 40);
+            assert!(s.keep_zoom && s.loop_slides);
             assert_eq!(s.speed, BrowseSpeed::Slow);
             assert_eq!(s.sort, SortBy::Type);
             assert!(s.descending && s.thumbnails && s.checkerboard && !s.raw_preview);

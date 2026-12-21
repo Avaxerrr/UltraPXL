@@ -37,7 +37,8 @@ pub fn candidate(head: &[u8]) -> bool {
         }
         return true;
     }
-    head.starts_with(b"GIF89a")
+    avif_sequence(head)
+        || head.starts_with(b"GIF89a")
         || head.starts_with(b"GIF87a")
         || (head.starts_with(b"RIFF")
             && head.get(8..16) == Some(b"WEBPVP8X")
@@ -62,7 +63,9 @@ impl Animation {
         if !candidate(head) {
             return Ok(None);
         }
-        if head.starts_with(PNG) {
+        if avif_sequence(head) {
+            animated_avif(input)
+        } else if head.starts_with(PNG) {
             apng(input)
         } else if head.starts_with(b"RIFF") {
             animated_webp(input)
@@ -92,6 +95,78 @@ fn check_size(width: u32, height: u32) -> Result<(), String> {
         return Err("Animation canvas exceeds 48 MiB.".into());
     }
     Ok(())
+}
+
+// Only the AVIF sequence brand in the file type box can opt into
+// playback. Ordinary AVIF stills must never pay for a second probe.
+pub(crate) fn avif_sequence(head: &[u8]) -> bool {
+    if head.len() < 16 || &head[4..8] != b"ftyp" {
+        return false;
+    }
+    let end = (u32::from_be_bytes(head[..4].try_into().unwrap()) as usize).min(head.len());
+    end >= 16 && (&head[8..12] == b"avis" || head[16..end].as_chunks::<4>().0.contains(b"avis"))
+}
+
+pub(crate) fn sequence_image(decoded: heifer::Image) -> Result<Image, String> {
+    if decoded.bit_depth != 8 {
+        return Err("High-bit-depth AVIF animation is unavailable.".into());
+    }
+    let (width, height) = (decoded.width, decoded.height);
+    check_size(width, height)?;
+    let mut pixels = decoded.to_rgba8();
+    if pixels.len() != Image::byte_len(width, height)? {
+        return Err("Unexpected AVIF sequence pixel layout.".into());
+    }
+    crate::premultiply_rgba(&mut pixels);
+    Ok(Image {
+        width,
+        height,
+        pixels,
+    })
+}
+
+pub(crate) fn sequence_options() -> heifer::Options {
+    heifer::Options::new()
+        .with_max_threads(2)
+        .with_max_pixels(MAX_CANVAS as u64 / 4)
+}
+
+fn animated_avif(mut input: Input) -> Result<Option<Animation>, String> {
+    let Some(info) = heifer::read_sequence_reader(&mut input).map_err(error)? else {
+        return Ok(None);
+    };
+    if info.frames.len() < 2 {
+        return Ok(None);
+    }
+    check_size(info.width, info.height)?;
+    super::still::check_animation_poster(&mut input)?;
+    // SequenceReader streams samples, reorders frames and applies edit
+    // lists. Finite repeats are already represented in the frame timings.
+    let mut decoder =
+        heifer::decode_sequence_reader_with_options(input, &sequence_options()).map_err(error)?;
+    if decoder.len() != info.frames.len() {
+        return Err("Invalid AVIF animation timing.".into());
+    }
+    let plays = if info.repeats_forever { 0 } else { 1 };
+    let mut frames = info.frames.into_iter();
+    let mut initial = info.start_delay;
+    let next = move || {
+        let Some(frame) = frames.next() else {
+            return Ok(None);
+        };
+        let delay = Duration::try_from_secs_f64(frame.duration + std::mem::take(&mut initial))
+            .map_err(error)?;
+        let decoded = decoder
+            .next()
+            .ok_or("Missing AVIF frame.")?
+            .map_err(error)?;
+        let image = sequence_image(decoded)?;
+        Ok(Some(Frame { image, delay }))
+    };
+    Ok(Some(Animation {
+        plays,
+        next: Box::new(next),
+    }))
 }
 
 fn animated_webp(mut input: Input) -> Result<Option<Animation>, String> {

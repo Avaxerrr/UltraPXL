@@ -31,6 +31,28 @@ impl Viewport {
         self.fit();
     }
 
+    /// Keep the same physical zoom and relative center in another image.
+    /// Fit remains independent per pane. As with resizing, clamp to the
+    /// destination edges so a smaller image cannot pan into blank space.
+    pub fn linked(&self, width: u32, height: u32) -> Self {
+        let size = (width.max(1) as f32, height.max(1) as f32);
+        let image = if self.turns % 2 == 1 {
+            (size.1, size.0)
+        } else {
+            size
+        };
+        let mut next = Self {
+            image,
+            offset: (
+                self.offset.0 * (image.0 / self.image.0),
+                self.offset.1 * (image.1 / self.image.1),
+            ),
+            ..self.clone()
+        };
+        next.constrain();
+        next
+    }
+
     pub fn resize(&mut self, width: f32, height: f32) {
         self.canvas = (width.max(1.0), height.max(1.0));
         self.constrain();
@@ -124,5 +146,28 @@ impl Viewport {
         let y_limit = (self.image.1 * scale - self.canvas.1).max(0.0) * 0.5;
         self.offset.0 = self.offset.0.clamp(-x_limit, x_limit);
         self.offset.1 = self.offset.1.clamp(-y_limit, y_limit);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn linked_views_follow_relative_center_and_physical_zoom() {
+        let mut v = Viewport::default();
+        v.resize(400., 300.);
+        v.set_image(800, 600);
+        assert_eq!(v.linked(1600, 1200).scale(), 0.25);
+        v.actual();
+        v.pan(-100., 60.);
+        let twin = v.linked(1600, 1200);
+        assert_eq!(twin.scale(), 1.);
+        assert_eq!(twin.center(), (0., 270.));
+        v.rotate(true);
+        let twin = v.linked(1600, 1200);
+        assert_eq!(twin.turns(), 1);
+        assert_eq!(twin.center(), (80., -50.));
+        assert_eq!(v.linked(16, 24).center(), (200., 150.));
     }
 }

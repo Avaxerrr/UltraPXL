@@ -59,3 +59,27 @@ fn ordinary_browsing_does_not_keep_three_extra_4k_frames() {
     assert!(ample.retain_history(198 << 20, 208 << 20));
     assert!(!ample.retain_history(198 << 20, 230 << 20));
 }
+
+#[test]
+fn simulated_four_eight_and_sixteen_gib_systems_bound_predictions() {
+    for gib in [4u64, 8, 16] {
+        let ram = gib << 30;
+        let mut prev = usize::MAX;
+        for load in 0..=100u32 {
+            let free = ram * u64::from(100 - load) / 100;
+            let policy = CachePolicy::for_memory(Some((free, load)));
+            assert!(policy.bytes <= prev);
+            assert!(policy.bytes as u64 <= free / 64);
+            if load >= 85 {
+                assert_eq!(policy.bytes, 0);
+            }
+            if load >= 75 {
+                assert!(policy.bytes <= 64 << 20);
+            }
+            if policy.bytes < 64 << 20 {
+                assert!(!policy.second_neighbor());
+            }
+            prev = policy.bytes;
+        }
+    }
+}

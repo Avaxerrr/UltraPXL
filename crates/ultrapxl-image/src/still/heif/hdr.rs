@@ -91,6 +91,55 @@ fn profile(reader: &mut Input) -> Option<Profile> {
     })
 }
 
+// This explicit inspection path retains absolute luminance and
+// extended primaries. It never goes through the SDR highlight curve.
+pub(crate) fn linear_avif(
+    mut reader: Input,
+    out: &mut crate::Linear,
+    cancel: &crate::Cancellation,
+) -> Result<(), String> {
+    let mapping = profile(&mut reader)
+        .ok_or("Unsupported HDR metadata.")?
+        .mapping;
+    reader.rewind().map_err(|e| e.to_string())?;
+    let options = heifer::Options::new()
+        .with_fallback_to_coded_color(true)
+        .with_max_threads(2)
+        .with_max_pixels(out.count() as u64);
+    let control = heifer::DecodeControl::new();
+    let stop = control.clone();
+    let token = cancel.clone();
+    let control = control.with_progress(move |_| {
+        if !token.current() {
+            stop.cancel()
+        }
+    });
+    let src = heifer::decode_reader_with_control(reader, &options, &control)
+        .map_err(|e| e.to_string())?;
+    if (src.width, src.height) != out.size()
+        || src.bit_depth != 10
+        || src.has_alpha
+        || src.data.len() != out.count() * 4
+    {
+        return Err("Unexpected AVIF layout.".into());
+    }
+    let table: [f32; LEVELS] = std::array::from_fn(|v| mapping.inverse(v as f32 / MAX));
+    for block in src.data.chunks(65536) {
+        if !cancel.current() {
+            return Err("Cancelled".into());
+        }
+        for &[r, g, b, _] in block.as_chunks::<4>().0 {
+            let mut light =
+                mapping.display_light([r, g, b].map(|v| table[usize::from(v).min(LEVELS - 1)]));
+            if mapping != Mapping::Pq709 {
+                light = rec2020_to_srgb(light);
+            }
+            out.push(light.map(|v| v * (WHITE / 80.)), 1.);
+        }
+    }
+    Ok(())
+}
+
 pub(in crate::still) fn decode(
     reader: &mut Input,
     request: &mut Request<'_, impl FnOnce(usize) -> bool>,

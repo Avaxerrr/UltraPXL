@@ -5,7 +5,11 @@
 param(
     [string]$Executable = (Join-Path $PSScriptRoot '..\UltraPXL.exe'),
     [ValidateRange(1,100)][int]$Rounds = 2,
-    [switch]$Features
+    [switch]$Features,
+    [switch]$Endurance,
+    [ValidateRange(1,604800)][int]$DurationSeconds = 28800,
+    [ValidateRange(1,86400)][int]$SampleSeconds = 60,
+    [string]$Report
 )
 $ErrorActionPreference = 'Stop'
 $exe = (Get-Item -LiteralPath $Executable).FullName
@@ -199,11 +203,92 @@ function Test-UltraPxlFeatures {
     [pscustomobject]@{ Features = 'Passed'; Selections = 7; SlideshowMs = 350; Settings = 'Verified' }
 }
 
+function Write-UltraPxlSample([string]$Stage) {
+    $child.Refresh()
+    $cpu = $child.TotalProcessorTime.TotalSeconds
+    $now = $clock.Elapsed.TotalSeconds
+    $load = if ($null -ne $previous.Time -and $now -gt $previous.Time) {
+        [math]::Round(100 * ($cpu - $previous.Cpu) / ($now - $previous.Time) / [Environment]::ProcessorCount, 3)
+    }
+    $previous.Time = $now
+    $previous.Cpu = $cpu
+    $row = [pscustomobject]@{
+        Stage = $Stage
+        ElapsedSec = [math]::Round($now, 2)
+        Selections = $steps
+        CpuPercent = $load
+        WorkingSetMiB = [math]::Round($child.WorkingSet64 / 1MB, 2)
+        PeakWorkingSetMiB = [math]::Round($child.PeakWorkingSet64 / 1MB, 2)
+        PrivateCommitMiB = [math]::Round($child.PrivateMemorySize64 / 1MB, 2)
+        Handles = $child.HandleCount
+        Threads = $child.Threads.Count
+    }
+    $options = @{}
+    if ($PSVersionTable.PSVersion.Major -lt 6) { $options.NoTypeInformation = $true }
+    $row | Export-Csv -LiteralPath $Report -Encoding ASCII -Append @options
+    $row
+}
+
+function Test-UltraPxlEndurance {
+    if (!$Report) {
+        $Report = Join-Path (Get-Location).Path ("UltraPXL-endurance-" + [guid]::NewGuid().ToString('N') + ".csv")
+    }
+    $Report = (New-Item -ItemType File -Path $Report).FullName
+    Write-Host "Writing $Report"
+    $folder = New-Item -ItemType Directory -Path (Join-Path $temp.FullName 'endurance')
+    $clips = Join-Path $PSScriptRoot '..\crates\ultrapxl-image\src\animation\fixtures'
+    $stills = Split-Path -Parent $fixture
+    $names = @()
+    foreach ($source in 'grid.png','grid.jpeg','slide.webp','grid.bmp','slide.gif','grid.tiff','slide.apng','grid.gif') {
+        $root = if ($source.StartsWith('slide')) { $clips } else { $stills }
+        $name = "$($names.Count + 1)-$source"
+        Copy-Item -LiteralPath (Join-Path $root $source) -Destination (Join-Path $folder.FullName $name)
+        $names += $name
+    }
+    Set-Content -LiteralPath $ini -Encoding ASCII -Value @('browse_ms=65','bounds=100,100,800,620')
+    Invoke-UltraPxlSession (Join-Path $folder.FullName $names[0]) {
+        Wait-UltraPxlImage '' $names[0]
+        $steps = 0
+        $previous = @{}
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        Write-UltraPxlSample 'Start'
+        $next = $SampleSeconds
+        $index = 0
+        $direction = 1
+        while ($clock.Elapsed.TotalSeconds -lt $DurationSeconds) {
+            if ($index -eq $names.Count - 1) { $direction = -1 }
+            if ($index -eq 0) { $direction = 1 }
+            $key = if ($direction -gt 0) { 0x27 } else { 0x25 }
+            Send-UltraPxlTap $key
+            Wait-UltraPxlImage $names[$index] $names[$index + $direction]
+            $index += $direction
+            $steps++
+            [UltraPxlInputTest]::Send($window, $child.Id, 0x0f)
+            Start-Sleep -Milliseconds 65
+            if ($clock.Elapsed.TotalSeconds -ge $next) {
+                Write-UltraPxlSample 'Active'
+                $next += $SampleSeconds
+            }
+        }
+        # Return to the original still before comparing settled counters.
+        Send-UltraPxlTap 0x24 # Home
+        Wait-UltraPxlImage $names[$index] $names[0]
+        [UltraPxlInputTest]::Send($window, $child.Id, 0x0f)
+        Write-UltraPxlSample 'Finish'
+        Start-Sleep -Seconds 5
+        Write-UltraPxlSample 'Settled'
+    }
+}
+
 $tempName = 'ultrapxl-check-' + [guid]::NewGuid().ToString('N')
 $temp = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) $tempName)
 try {
     $settings = New-Item -ItemType Directory -Path (Join-Path $temp.FullName 'UltraPXL')
     $ini = Join-Path $settings.FullName 'window.ini'
+    if ($Endurance) {
+        Test-UltraPxlEndurance
+        return
+    }
     foreach ($i in 1..10) {
         Copy-Item -LiteralPath $fixture -Destination (Join-Path $temp.FullName "$i.png")
     }

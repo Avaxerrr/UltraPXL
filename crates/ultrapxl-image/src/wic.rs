@@ -1,6 +1,6 @@
 //! Windows Imaging Component adapter. Its COM objects stay on the calling thread.
 
-use super::{Frame, Image, engine::Request, orientation};
+use super::{Frame, Image, Page, engine::Request, orientation};
 use std::{fs::File, marker::PhantomData, os::windows::io::AsRawHandle, ptr, rc::Rc};
 use windows::Win32::{
     Foundation::RPC_E_CHANGED_MODE,
@@ -35,26 +35,73 @@ fn size(source: &IWICBitmapFrameDecode) -> Result<(u32, u32), String> {
     Ok((width, height))
 }
 
-fn frame(decoder: &IWICBitmapDecoder) -> windows::core::Result<IWICBitmapFrameDecode> {
+fn frame(
+    decoder: &IWICBitmapDecoder,
+    index: Option<u32>,
+) -> Result<(IWICBitmapFrameDecode, Option<Page>), String> {
     // SAFETY: Live decoder and frame interfaces on their creating thread.
     unsafe {
-        let mut selected = decoder.GetFrame(0)?;
-        if decoder.GetContainerFormat()? == GUID_ContainerFormatIco {
-            let area = |frame: &IWICBitmapFrameDecode| {
-                size(frame).map_or(0, |(w, h)| u64::from(w) * u64::from(h))
-            };
-            let mut largest = area(&selected);
-            for i in 1..decoder.GetFrameCount()?.min(256) {
-                if let Ok(candidate) = decoder.GetFrame(i) {
-                    let pixels = area(&candidate);
+        let kind = decoder
+            .GetContainerFormat()
+            .map_err(|_| "Unknown image container.")?;
+        let icon = kind == GUID_ContainerFormatIco;
+        let tiff = kind == GUID_ContainerFormatTiff;
+        let count = if icon || tiff {
+            decoder
+                .GetFrameCount()
+                .map_err(|_| "Could not read the page count.")?
+        } else {
+            1
+        };
+        let mut selected = index.unwrap_or(0);
+        if selected >= count || (index.is_some() && !(icon || tiff)) {
+            return Err("This page is unavailable. Reload the file.".into());
+        }
+        if icon && index.is_none() {
+            let mut largest = 0;
+            for i in 0..count.min(256) {
+                if let Ok(candidate) = decoder.GetFrame(i)
+                    && let Ok((w, h)) = size(&candidate)
+                {
+                    let pixels = u64::from(w) * u64::from(h);
                     if pixels > largest {
                         largest = pixels;
-                        selected = candidate;
+                        selected = i;
                     }
                 }
             }
         }
-        Ok(selected)
+        let decoded = decoder
+            .GetFrame(selected)
+            .map_err(|_| "Could not read the image frame.")?;
+        Ok((
+            decoded,
+            (count > 1).then_some(Page {
+                icon,
+                index: selected,
+                count,
+            }),
+        ))
+    }
+}
+
+// Later TIFF pages own separate orientation tags. Never reuse the first
+// directory's orientation for an untagged subsequent page.
+fn page_orientation(frame: &IWICBitmapFrameDecode) -> Option<u16> {
+    use windows::Win32::System::Com::StructuredStorage::{
+        PROPVARIANT, PropVariantClear, PropVariantToUInt16,
+    };
+    // SAFETY: query a live frame on its COM thread. Clear the variant once,
+    // including when a malformed tag can't be converted to a short.
+    unsafe {
+        let reader = frame.GetMetadataQueryReader().ok()?;
+        let mut value = PROPVARIANT::default();
+        let tag = reader
+            .GetMetadataByName(windows::core::w!("/ifd/{ushort=274}"), &mut value)
+            .and_then(|()| PropVariantToUInt16(&value))
+            .ok();
+        let _ = PropVariantClear(&mut value);
+        tag
     }
 }
 
@@ -85,7 +132,7 @@ impl Context {
         tag: u16,
         request: &mut Request<'_, impl FnOnce(usize) -> bool>,
     ) -> Result<Image, String> {
-        self.decode_path(file, tag, request, std::path::Path::new(""), false)?
+        self.decode_path(file, tag, request, std::path::Path::new(""), false, None)?
             .into_image()
     }
 
@@ -96,6 +143,7 @@ impl Context {
         request: &mut Request<'_, impl FnOnce(usize) -> bool>,
         path: &std::path::Path,
         compact: bool,
+        index: Option<u32>,
     ) -> Result<Frame, String> {
         let raw = super::camera_raw(path);
         const RAW_HINT: &str = "Windows could not decode this camera RAW file. Check Raw Image Extension and camera support.";
@@ -126,7 +174,17 @@ impl Context {
                     return Err(RAW_HINT.into());
                 }
             }
-            let frame = frame(&decoder).map_err(|_| "Could not read the image frame.")?;
+            let (frame, page) = frame(&decoder, index)?;
+            let tag = if page.is_some_and(|p| !p.icon && p.index != 0) {
+                page_orientation(&frame).unwrap_or(1)
+            } else {
+                tag
+            };
+            let compact = compact && tag == 1;
+            let attach = |mut decoded: Frame| {
+                decoded.page = page;
+                decoded
+            };
             let (width, height) = size(&frame)?;
             // Authorize the larger budget only for known raster containers,
             // never from a filename suffix or an arbitrary installed codec.
@@ -163,7 +221,8 @@ impl Context {
                     Frame::from_gray(width, height, data)
                 } else {
                     Frame::from_bgr(width, height, data)
-                };
+                }
+                .map(attach);
             }
             let mut image = if raster {
                 request.allocate_raster(width, height)?
@@ -186,7 +245,7 @@ impl Context {
                         .CopyPixels(&rect, width * 4, pixels)
                         .map_err(|_| "The image data could not be decoded.".to_owned())
                 })?;
-                return Ok(image.into());
+                return Ok(attach(image.into()));
             }
             if large {
                 read_bands(
@@ -202,7 +261,7 @@ impl Context {
                     .map_err(|_| "The image data could not be decoded.")?;
             }
             request.check()?;
-            orientation::apply(image, tag).map(Frame::from)
+            orientation::apply(image, tag).map(Frame::from).map(attach)
         }
     }
 }
