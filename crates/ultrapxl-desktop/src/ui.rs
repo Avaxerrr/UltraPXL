@@ -10,6 +10,7 @@ mod icons;
 mod layout;
 #[cfg(test)]
 mod tests;
+mod video;
 
 use draw::{Paint, Style, Text, rect};
 use layout::{Control, Layout};
@@ -39,9 +40,20 @@ pub enum Button {
     Fullscreen,
     Delete,
     Retry,
+    Transport,
+    Seek,
+    Mute,
+    Volume,
+    Rewind,
+    Forward,
+    Rate,
+    Loop,
+    Captions,
+    Tracks,
 }
 
 pub struct Model<'a> {
+    pub video: Option<&'a crate::viewer::VideoStatus>,
     pub linear: Option<&'a ultrapxl_image::Linear>,
     pub reference: Option<&'a Reference>,
     pub probe: Option<Probe<'a>>,
@@ -174,6 +186,15 @@ impl Ui {
         }
         if m.empty || m.error.is_some() {
             empty(&p, m, &colors, &layout)?;
+        } else if m.video.is_some_and(|s| !s.ready) {
+            let (x, y, w, h) = m.active_canvas();
+            p.center(
+                "Opening video…",
+                Style::Body,
+                colors.muted,
+                x + w / 2.,
+                y + h / 2.,
+            );
         } else if m.loading && !m.has_image {
             p.center(
                 "Opening image…",
@@ -199,7 +220,9 @@ impl Ui {
             };
             p.center(&visible, Style::Caption, ink, m.w / 2., 34.);
         }
-        if let Some(status) = layout.status {
+        if m.video.is_some() && (!m.fullscreen || m.chrome) {
+            video::footer(&p, m, &colors);
+        } else if let Some(status) = layout.status {
             footer(&p, m, &colors, status, &layout.controls);
         }
         for control in layout.controls.iter().filter(|b| b.visible(m)) {
@@ -223,6 +246,7 @@ impl Ui {
                     | Button::Next
             )
             && !m.empty
+            && m.video.is_none()
         {
             let bounds = active.bounds;
             let center = (bounds.left + bounds.right) / 2.;
@@ -378,7 +402,17 @@ fn empty(p: &Paint<'_>, m: &Model<'_>, c: &Palette, l: &Layout) -> Result<()> {
     let y = l.content_y;
     if let Some(reason) = m.error {
         let reason = shorten(reason, m.w - 40., |s| p.text.width(s, Style::Body));
-        p.center("Can’t open image", Style::Heading, c.text, x, y - 32.);
+        p.center(
+            if m.video.is_some() {
+                "Can’t play video"
+            } else {
+                "Can’t open image"
+            },
+            Style::Heading,
+            c.text,
+            x,
+            y - 32.,
+        );
         p.center(&reason, Style::Body, c.muted, x, y + 3.);
     } else {
         if l.show_art {
@@ -394,7 +428,7 @@ fn empty(p: &Paint<'_>, m: &Model<'_>, c: &Palette, l: &Layout) -> Result<()> {
             heading,
         );
         p.center(
-            "Drop an image anywhere in this window",
+            "Drop a photo or video anywhere in this window",
             Style::Body,
             c.muted,
             x,
@@ -423,12 +457,15 @@ fn button(p: &Paint<'_>, m: &Model<'_>, c: &Palette, b: &Control) -> Result<()> 
             p.center("Try again", Style::Label, ink, x, y);
         } else {
             icons::folder(p, x - 44., y, ink);
-            p.center("Open image", Style::Label, ink, x + 12., y);
+            p.center("Open file", Style::Label, ink, x + 12., y);
         }
         return Ok(());
     }
+    if video::button(p, m, c, b)? {
+        return Ok(());
+    }
     let active = (id == Details && m.info) || (id == Strip && m.strip) || (id == Play && m.playing);
-    if matches!(id, Previous | Next) {
+    if matches!(id, Previous | Next) && m.video.is_none() {
         let fill = if down {
             c.pressed
         } else if over {

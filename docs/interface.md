@@ -111,6 +111,24 @@ See [key mappings](../crates/ultrapxl-desktop/src/commands/shortcuts.rs) and [ac
 
 The [settings dialog](../crates/ultrapxl-desktop/src/settings.rs) supports 21 editable actions with Ctrl and Shift modifiers. Duplicate assignments are rejected. Alternative keys for fullscreen, image information and clockwise rotation follow the default bindings. Custom assignments take priority. Reset shortcuts restores the default bindings. The arrows, Page Up and Page Down, Home and End, + and −, Space, Escape, Delete, Alt+Enter, F1 and menu keys remain fixed.
 
+### Video playback
+
+Install the [optional video runtime](../CONTRIBUTING.md#video-setup) for this development build. Open a movie from the file picker, drop it on the window or pass its path on the command line. Left and Right still change files. The first movie starts muted. Sound and volume carry over to the next movie until you close UltraPXL. Minimizing pauses playback and restoring resumes it if it was playing.
+
+| Action | Video controls |
+| --- | --- |
+| Play, pause or replay | Click the picture or blue button, **Space** or **K**. Playback normally stops on the last frame. |
+| Seek | Click or drag the timeline. Hover to preview the time. While you drag, audio pauses and the main picture follows the pointer in either direction. Release to land at the selected time. Playback resumes only if it was playing before the drag. |
+| Skip | **J / L** move by ten seconds. **Ctrl+Left / Right** move by five. **0–9** jump to 0–90% when duration is known. |
+| Volume and mute | Speaker, volume slider, **M**, **Up / Down** or wheel. **Shift+wheel**, the thumbnail strip and the wheel browsing preference still navigate. |
+| Speed and repeat | Click the speed label to cycle presets or use **[ / ]** in 0.25× steps from 0.25× to 4×. **R** repeats this video. |
+| Step while paused | **, / .** step backward or forward and leave playback paused. Reverse stepping may require decoding from an earlier keyframe. |
+| Audio and subtitles | **D** cycles audio and **S** or **CC** cycles subtitles. Use the footer **⋯** for track lists, Off or Load subtitles. A matching sidecar such as `clip.srt` can load beside `clip.mp4`. Drop a subtitle file onto a playing video to select it. |
+| Fullscreen | Double-click the picture or press **F11**, **F** or **Enter**. The footer hides after inactivity. Move the mouse or press **Tab** to restore controls. |
+| Details and thumbnails | **I** and **T** in windowed mode. A corner play badge identifies video previews. If Windows has no thumbnail, the player can generate one for eligible local files. Dots indicate a pending preview. A centered play badge means no preview is available. |
+
+Custom key assignments take priority over optional letter shortcuts. A focused slider accepts Left and Right. Press Escape to leave control focus. The footer **⋯** opens playback options directly, also available under **Video** on the context menu. The slideshow waits for a movie to end. Playback commands stop the slideshow. Video supports Copy file path, Show in folder, Properties and Open with. Photo editing, printing, pixel inspection, copying pixels and recycling remain photo actions.
+
 ### Continuous browsing
 
 **Implemented in 0.1.3.** Use Left / Right at Fit or Page Up / Page Down at any zoom for a single step. When Windows starts repeating a held key, UltraPXL advances in order on its own timer. Right-click or open the title-bar menu and choose **Speed when holding arrow keys**. Fast (65 ms) is the default. Medium (100 ms) and Slow (150 ms) give each image more time. The setting persists on normal close and has no effect on individual taps, clicks or slideshow timing.
@@ -155,7 +173,7 @@ By default, UltraPXL browses the current folder in natural filename order (`2.jp
 - **Camera preview.** With **RAW camera previews** enabled (the default), a RAW with an embedded JPEG can show a labeled temporary view. Clear this setting to wait for the full image on the next selection. This also turns off camera preview preloading. The thumbnail strip can still use camera JPEGs. The previous picture may stay visible until the preview or developed frame arrives. A drawn preview lets you move to the next file. Image operations and slideshow advancement wait for the developed frame.
 - **Error.** Show the attempted filename, reason, and available recovery actions inline. Do not show a modal dialog for every damaged image during navigation.
 - **Fullscreen.** Remove window chrome and use the entire display. Overlay controls appear on input and hide after inactivity. Keep them visible during keyboard focus, active dragging, or an open menu. Restore the preceding placement and view mode on exit.
-- **Video, later.** Keep folder position and navigation. Replace photo-specific controls with a seek bar, elapsed time, duration, play/pause, volume, and fullscreen. Keep file navigation distinct from seeking.
+- **Video.** Keep folder position and navigation. Replace photo-specific controls with a seek bar, elapsed time, duration, play/pause, volume, and fullscreen. Keep file navigation distinct from seeking.
 
 ## Design review
 

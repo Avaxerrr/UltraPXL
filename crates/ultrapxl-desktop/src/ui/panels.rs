@@ -19,6 +19,9 @@ impl Model<'_> {
                 h = (h - STRIP).max(0.);
             }
         }
+        if self.video.is_some() && (!self.fullscreen || self.chrome) {
+            h = (h - video::HEIGHT + if self.fullscreen { 0. } else { layout::FOOTER }).max(0.);
+        }
         (x, y, w, h)
     }
     pub fn active_canvas(&self) -> (f32, f32, f32, f32) {
@@ -191,7 +194,17 @@ impl Resources {
                 icons::glyph(p, Button::Details, w + 22., y + 21., c.accent, c.title, m)?;
                 title_x += 26.;
             }
-            p.label("Image information", Style::Label, c.text, title_x, y + 21.);
+            p.label(
+                if m.video.is_some() {
+                    "Video information"
+                } else {
+                    "Image information"
+                },
+                Style::Label,
+                c.text,
+                title_x,
+                y + 21.,
+            );
             icons::glyph(p, Button::Close, m.w - 19., y + 21., c.muted, c.title, m)?;
             p.fill(rect(w + 14., y + 40., width - 28., 1.), 0., c.edge);
             let skip = m.offset.min(m.info_limit());
@@ -282,11 +295,23 @@ impl Resources {
                 for dx in [-6., 0., 6.] {
                     p.dot(cx + dx, cy, 1.5, c.muted);
                 }
-            } else {
+            } else if !t.video {
                 p.border(rect(cx - 9., cy - 7., 18., 14.), 2., c.muted, 1.);
                 p.dot(cx + 4., cy - 3., 1.5, c.muted);
                 p.segment((cx - 9., cy + 4.), (cx - 3., cy - 2.), c.muted, 1.);
                 p.segment((cx - 3., cy - 2.), (cx + 6., cy + 7.), c.muted, 1.);
+            }
+            if t.video && !t.pending {
+                let (cx, cy) = if t.image.is_some() {
+                    (r.right - 12., r.bottom - 12.)
+                } else {
+                    (cx, cy)
+                };
+                p.overlay(rect(cx - 8., cy - 8., 16., 16.), 8., 0, 0.74);
+                p.polygon(
+                    &[(cx - 2., cy - 3.5), (cx + 4., cy), (cx - 2., cy + 3.5)],
+                    0xffffff,
+                )?;
             }
             if t.delta == 0 {
                 p.border(r, 6., c.accent, 2.);

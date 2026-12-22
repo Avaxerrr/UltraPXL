@@ -64,7 +64,7 @@ impl GitHubPage {
     }
 }
 
-pub fn open(hwnd: HWND) -> Option<PathBuf> {
+pub fn open(hwnd: HWND, subtitles: bool) -> Option<PathBuf> {
     let mut name = vec![0u16; 32768];
     let patterns = ultrapxl_image::EXTENSIONS
         .iter()
@@ -72,14 +72,29 @@ pub fn open(hwnd: HWND) -> Option<PathBuf> {
         .map(|x| format!("*.{x}"))
         .collect::<Vec<_>>()
         .join(";");
-    let filter = wide(format!("Images\0{patterns}\0All files\0*.*\0"));
+    let video = crate::runtime::video::EXTENSIONS
+        .iter()
+        .map(|x| format!("*.{x}"))
+        .collect::<Vec<_>>()
+        .join(";");
+    let filter = if subtitles {
+        wide("Subtitles\0*.srt;*.ass;*.ssa;*.vtt;*.sub;*.idx;*.sup\0")
+    } else {
+        wide(format!(
+            "Photos and videos\0{patterns};{video}\0Images\0{patterns}\0Videos\0{video}\0All files\0*.*\0"
+        ))
+    };
     let mut spec = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: hwnd,
         lpstrFilter: filter.as_ptr(),
         lpstrFile: name.as_mut_ptr(),
         nMaxFile: name.len() as u32,
-        lpstrTitle: w!("Open image"),
+        lpstrTitle: if subtitles {
+            w!("Load subtitles")
+        } else {
+            w!("Open photo or video")
+        },
         Flags: OFN_FILEMUSTEXIST
             | OFN_PATHMUSTEXIST
             | OFN_NOCHANGEDIR

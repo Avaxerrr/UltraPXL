@@ -28,9 +28,11 @@ Download the Windows ZIP from [Releases](https://github.com/Avaxerrr/UltraPXL/re
 
 Run `UltraPXL.exe` and drop in a photo. Double-click to fit the image, press **F1** for shortcuts, or open [⋯ → About UltraPXL](docs/interface.md#about-and-updates) to check for updates.
 
-## Roadmap
+## Video playback in the development build
 
-Next up is [video playback](docs/product.md#later-experiences) alongside photos in the same folder.
+Build from this checkout and run `.\tools\Install-Video.ps1` once to add the [optional mpv player](CONTRIBUTING.md#video-setup). Keep the `video` folder beside `UltraPXL.exe`. This feature is newer than the 0.1.26 download.
+
+Open or drop a [local video](docs/formats.md#local-video). Playback starts muted. Press **M** for sound, **Space** to pause or replay, **J / L** to seek and **Left / Right** to browse the folder. See [all playback controls](docs/interface.md#video-playback).
 
 ## Documentation
 

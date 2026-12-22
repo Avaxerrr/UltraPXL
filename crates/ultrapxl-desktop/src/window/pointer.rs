@@ -100,7 +100,10 @@ fn finish_press(v: &mut Viewer, (x, y): (f32, f32)) -> Option<ui::Button> {
 /// Capture normally sends a client release even when the press began on
 /// the caption. Both message paths consume the same press exactly once.
 pub(super) fn release(hwnd: HWND, point: (f32, f32)) {
-    let clicked = with(|a| finish_press(&mut a.viewer, point));
+    let clicked = with(|a| {
+        video::slider(&mut a.viewer, point.0, true);
+        finish_press(&mut a.viewer, point)
+    });
     // SAFETY: release only our capture, outside the borrow. This can
     // synchronously deliver WM_CAPTURECHANGED before dispatch.
     unsafe {
@@ -118,10 +121,18 @@ pub(super) fn pointer_move(hwnd: HWND, p: POINT) {
     let (x, y) = (p.x as f32, p.y as f32);
     let changed = with(|a| {
         let v = &mut a.viewer;
-        let mut changed = v.track_pixel(Some((x, y)));
+        let mut changed = video::slider(v, x, false) || v.track_pixel(Some((x, y)));
         let tile = v.model().tile_at(x / v.scale, y / v.scale);
         changed |= v.hover_tile(tile);
-        if v.fullscreen {
+        // Moving an embedded child under a stationary mouse also emits
+        // WM_MOUSEMOVE. It must not immediately undo fullscreen auto-hide.
+        let moved = a.last_pointer.replace((p.x, p.y)) != Some((p.x, p.y));
+        if v.fullscreen && (moved || v.video().is_none()) {
+            if !v.chrome {
+                unsafe {
+                    SetCursor(LoadCursorW(null_mut(), IDC_ARROW));
+                }
+            }
             changed |= !v.chrome;
             v.chrome = true;
             unsafe {
@@ -135,6 +146,14 @@ pub(super) fn pointer_move(hwnd: HWND, p: POINT) {
             changed |= v.view.center() != before;
         }
         let hover = if v.drag.is_some() { None } else { v.hit(x, y) };
+        if v.video().is_some() {
+            let preview = if hover == Some(Seek) && v.pressed.is_none() {
+                v.model().slider(Seek, x / v.scale)
+            } else {
+                None
+            };
+            changed |= v.preview_seek(preview);
+        }
         if hover != v.hover {
             changed = true;
             v.hover = hover;

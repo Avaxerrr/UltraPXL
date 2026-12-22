@@ -2,7 +2,7 @@
 
 [Project home](../README.md) · [Product](product.md) · [Interface](interface.md) · [Verification](verification.md)
 
-**Architecture — a modular monolith with a functional core and a Windows host.** Ship one executable, with an optional local camera decoder library. Keep viewer decisions in plain Rust. The host performs I/O and owns native resources. Small typed messages connect them.
+**Architecture — a modular monolith with a functional core and a Windows host.** Ship one executable, with optional camera and video runtimes. Keep viewer decisions in plain Rust. The host performs I/O and owns native resources. Small typed messages connect them.
 
 ## Current implementation
 
@@ -62,6 +62,14 @@ The current TIFF page or ICO entry travels with [the frame](../crates/ultrapxl-i
 - The viewer uses the encoded delays with a 10 ms floor. Windows timers and decoding can extend them. The worker reopens the stream at loop boundaries and checks file revision. A finite animation stops on its last frame.
 - Pausing and minimizing stop automatic advancement. A period keypress permits one worker reply and leaves the player paused. The selected still, displayed frame, one pending frame, composition buffers and codec memory can coexist. The 48 MiB limit is per canvas. Playback errors leave the available image visible. An APNG may have a separate static poster.
 - A repaint can arm the timer for a queued arrow tap only once. Animation frames or metadata updates must never indefinitely postpone a discrete step.
+
+### Local video
+
+The desktop [runtime](../crates/ultrapxl-desktop/src/runtime/video.rs) recognizes movie paths during the normal scan. The photo benchmark remains image-only. Predictions exclude movies. The details worker asks Windows for a thumbnail first. When the provider has no image and the memory budget allows, it runs mpv without audio or a window to return one uncompressed 32-bit BMP through a pipe. The image reader checks the final dimensions (up to 128 pixels per side) and uses the rotated row width before converting to top-down BGRA. Only one preview runs at a time. The worker stops the helper on cancellation or after three seconds and checks the file revision before caching the result. A [movie selection](../crates/ultrapxl-desktop/src/viewer/video.rs) clears photo pixels and exposes a transport immediately. A painted movie selection permits another ordered step while the player starts. Holding an arrow can therefore pass through a movie without starting its decoder.
+
+The [host](../crates/ultrapxl-desktop/src/window/video.rs) creates a disabled child HWND for one gallery generation. The [footer](../crates/ultrapxl-desktop/src/ui/video.rs), keyboard and pointer use the same commands and DIP layout. The child occupies the available canvas. Hiding the fullscreen footer expands it. The worker starts a separate mpv executable paused and muted, passes a preconnected duplex pipe as stdin and observes JSON playback events. The viewer applies sound and playback state after the first restart. Input and pipe I/O stay separate. Dropping the session disconnects delivery and terminates the child. The worker reaps it off the window thread.
+
+mpv manages synchronization, decoding, subtitles and presentation. The demuxer has 32 MiB forward and 8 MiB backward cache settings. These do not cap codec, GPU, audio or process memory. Include the child when measuring a movie. See [verification](verification.md#local-video-playback).
 
 ### Optional photo tools
 

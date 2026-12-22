@@ -8,6 +8,64 @@ For a fresh checkout, start with the [contributor commands](../CONTRIBUTING.md#s
 
 Manual checks on the development machine covered a 3840 × 2400 JPEG, a four-photo folder, keyboard navigation, rotation, actual pixels, fullscreen, slideshow advancement, and exit. Launch latency, frame pacing at 180 Hz, and empty-window memory targets remain unmeasured.
 
+## Local video playback
+
+The Windows x64 development build passed 229 standard tests in each profile, formatting and Clippy. The packaged viewer passed the native 48-step held-key check at 65, 100 and 150 ms, photo input and feature checks. Isolated installation and removal passed with and without the video folder. The ZIP includes the setup script, with the third-party executable downloaded separately.
+
+Run [Test-Video.ps1](../tools/Test-Video.ps1) after [video setup](../CONTRIBUTING.md#video-setup). It generates a silent gallery under `target`, opens each movie with the real embedded player, requests an exact seek to 1.75 seconds, checks for resumed decoding and expects a broken MP4 to fail. A sampled playback position after restart can be later than the target. The samples covered these combinations with mpv af4a2cd749 and FFmpeg 065ec55e1 on an RTX 4070.
+
+| Container | Stream | Observed path |
+| --- | --- | --- |
+| MP4, M4V, MKV | H.264 | D3D11VA |
+| MKV | HEVC | D3D11VA, also checked a separate 3840 × 2160 30 fps clip with a Unicode filename |
+| WebM, MP4 | VP9 in WebM, AV1 in MP4 | D3D11VA |
+| AVI, WMV, MOV, FLV | MPEG-4 Part 2, WMV2, ProRes, FLV1 respectively | Software |
+| TS, MPG | MPEG-2 | Software |
+
+The 720p MP4 carried 48 kHz AAC and a matching SRT sidecar. A second MKV switched from AAC to 48 kHz Opus and selected embedded SubRip. Both reported WASAPI output. Sampled absolute mpv audio/video clock offsets after seek and track selection ranged from under 1 ms to 4.1 ms across two release runs. The test uses digitally silent audio and starts muted. This checks stream selection, decoder output and internal timing. It cannot verify audible quality, speaker routing, physical sync, drift over long recordings or display pacing. Other extensions, profiles, damaged indexes and hardware combinations remain conditional.
+
+### Video thumbnails
+
+Nine copies of an HEVC MKV showed only play badges when Windows supplied no thumbnails. With the mpv fallback, all nine showed frames in the same release window. A static SVG in that folder rendered in both the strip and the main view. A separate run followed 24 rapid forward and reverse steps in order. Two seconds after switching to the SVG, no player or preview process remained.
+
+The original fallback assumed a 128 × 80 frame. A 90° display rotation produced 80 × 128 pixels after scaling, so the byte count still matched while rows appeared as repeated bands. A release window reproduced this on 10-bit H.265 MP4. After using the encoded dimensions, the portrait preview matched playback in the same nine-file gallery. This run also showed previews for H.264 MP4 and a raw `.h265` stream.
+
+The silent test checks whole rows of red and blue on 90° and 270° H.264 and H.265 MP4 previews, away from the color boundary. It also checks 128 × 72 output, opacity and red and blue regions for the twelve landscape clips. The broken MP4 returned no preview. Each uncached fallback costs a short-lived process, one at a time. Low memory, cancellation or the three-second decode timeout can leave a play badge.
+
+### Live timeline scrubbing
+
+A native release comparison used silent 12-second, 30 fps clips with a white center fading in from black. During a forward and reverse drag, the test sent pointer moves every 16 ms and sampled the center of the video window 25 times over about 1.2 seconds. The table counts distinct brightness values rounded to hundredths. It measures visible changes during this drag, not playback frame rate.
+
+| Video | Keyframes | Before | Live scrubbing |
+| --- | --- | ---: | ---: |
+| 720p H.264 | Only at the start | 1 | 12 |
+| 1080p HEVC | Only at the start | 1 | 17 |
+| 4K HEVC | Every two seconds | 6 | 21 |
+
+All three pictures reached the last pointer position (16%) when checked after holding still for 350 ms with the button down. Releasing at 61% kept the paused clips there and the playing clip resumed. Long stretches between keyframes can cause visible lag during fast drags. The viewer uses the playback decoder for exact seeks, retaining only the latest pending target until mpv reports playback restart. Release can supersede a pending preview immediately.
+
+### Native window and resources
+
+A separate native run traversed 16 mixed entries in both directions with held keys. It also opened movies individually, switched tracks, stepped, scrubbed, changed speed, looped, replayed and navigated away from a failed selection. At 125% scaling the footer fit a narrow 460-pixel window. The fullscreen surface expanded to 2560 × 1440 after inactivity. A stationary mouse initially retriggered the controls when the child resized. Rechecking pointer coordinates fixed that issue. The audio details now refresh after a decoder reconfiguration even if the property observer only reports the temporary loss of the sample rate.
+
+- Twelve separate movie selections in a warm, hidden window took 422–522 ms each across two runs from requesting the next item to observing a visible-style embedded surface, including the launch delay and message pumping. This measures host readiness, not scanout. Passing through movies rapidly can avoid starting mpv altogether.
+- At 720p30 the hidden viewer used about 59–68 MiB of working set plus 164–166 MiB for mpv. A two-second sample used about 3% of one CPU core for the player and rounded to zero while paused. A visible 4K30 HEVC sample used about 63 MiB plus 260 MiB. These are snapshots, excluding dedicated video memory. The viewer’s own RAM readout does not include mpv.
+- After twelve open, seek and return cycles the viewer went from 69.6 MiB and 563 handles at cycle three to 69.8 MiB and 564 handles at cycle twelve. After another 120 rapid navigation steps, error recovery and five seconds on a still, it used 70 MiB and 566 handles with no player child. A separate five-process test opened, sought and closed each window with no player left running. These short runs cannot establish long-term memory behavior.
+
+### Photo regression comparison
+
+Compared against a saved release of `b38e4cd` with the synchronized flip benchmark, 65 ms dwell and six generated JPEGs from 600 × 900 to 4096 × 3072. Two batches of six alternating trials per build each visited 11 positions forward and back. The first batch briefly overlapped other viewer checks. In the second batch alone, subsequent medians were 1.47 and 1.53 ms respectively. All positions and dimensions matched. Values below are medians across trials. Subsequent frame times include worker wait and Fit submission.
+
+| Metric | Saved release | Video build |
+| --- | ---: | ---: |
+| First Fit | 179.5 ms | 176.4 ms |
+| Subsequent median | 1.47 ms | 1.37 ms |
+| Subsequent p95 | 5.91 ms | 5.97 ms |
+| Peak total working set | 159.6 MiB | 160.0 MiB |
+| Last private working set | 75.9 MiB | 74.9 MiB |
+
+A separate visible 4096 × 3072 JPEG check matched every captured byte in the same 1090 × 695 canvas region at Fit and again at actual size. No player process launched. After 4.5 seconds idle the viewer used 119–127 MiB total working set in two baseline runs and 120–132 MiB with video support. The timings vary between runs and do not establish a speedup. These checks supplement the decoder pixel tests and do not measure physical monitor output.
+
 ## 0.1.26 Windows releases
 
 Debug and release each passed 220 standard tests. Verified the profile button’s label, target and tab order, captured About in both themes and ran the live Settings repaint test. The packaged viewer passed 48 ordered navigation steps, feature checks and isolated install and uninstall for 41 extensions.

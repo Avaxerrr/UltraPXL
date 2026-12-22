@@ -640,6 +640,13 @@ impl Photos {
         self.0.queue.lock().unwrap().thin();
     }
 
+    pub(super) fn stop(&self) {
+        let mut q = self.0.queue.lock().unwrap();
+        q.foreground.cancel();
+        q.pending = None;
+        q.discard();
+        self.0.wake.notify_all();
+    }
     pub(super) fn discard(&self) {
         self.0.queue.lock().unwrap().discard();
         self.0.wake.notify_all();

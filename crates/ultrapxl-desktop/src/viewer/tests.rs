@@ -891,3 +891,49 @@ fn footer_uses_cached_file_size_and_only_updates_changed_ram_labels() {
     assert!(v.model().memory.is_empty());
     assert_eq!(v.model().canvas(), before);
 }
+
+#[test]
+fn mixed_folder_preserves_taps_across_a_failed_movie_and_a_reversal() {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("UltraPXL-mixed-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let first = dir.join("1.png");
+    let movie = dir.join("2.MKV");
+    let last = dir.join("10.bmp");
+    fs::copy(sample("grid.png"), &first).unwrap();
+    fs::copy(sample("grid.bmp"), &last).unwrap();
+    fs::write(&movie, b"invalid").unwrap();
+    let mut v = Viewer::new(null_mut(), false);
+    v.workers.watch_folders();
+    v.open(first.clone());
+    settle(&mut v);
+    assert_eq!(v.gallery.len(), 3);
+    let now = Instant::now();
+    v.did_paint(now);
+    assert_eq!(v.neighbors(), [None, None]);
+    assert!(v.step(1, false, now));
+    assert!(v.video().is_some());
+    assert!(!v.loading && v.displayed().is_none() && v.file().is_none());
+    assert!(!v.step(1, false, now));
+    v.fail_video("No track");
+    assert!(v.did_paint(now));
+    assert!(v.advance_pending());
+    assert!(v.video().is_none());
+    settle(&mut v);
+    assert_eq!(v.file().unwrap().0, last);
+    v.did_paint(now);
+    assert!(v.step(-1, false, now));
+    assert!(v.video().is_some());
+    assert!(v.error.is_none());
+    v.did_paint(now);
+    assert!(v.step(-1, true, now + Duration::from_secs(1)));
+    settle(&mut v);
+    assert_eq!(v.file().unwrap().0, first);
+    assert!(v.video().is_none());
+    assert_eq!(fs::read(&movie).unwrap(), b"invalid");
+    drop(v);
+    for path in [first, movie, last] {
+        fs::remove_file(path).unwrap();
+    }
+    fs::remove_dir(dir).unwrap();
+}

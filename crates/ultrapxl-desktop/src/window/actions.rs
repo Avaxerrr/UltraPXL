@@ -21,6 +21,9 @@ pub(super) fn open(hwnd: HWND, path: PathBuf) {
     refresh(hwnd);
 }
 pub(super) fn menu(hwnd: HWND) {
+    popup(hwnd, false)
+}
+fn popup(hwnd: HWND, transport: bool) {
     hold::cancel(hwnd);
     let Some(options) = with(|a| Some(commands::Options::from(&a.viewer, &a.prefs))) else {
         return;
@@ -30,7 +33,7 @@ pub(super) fn menu(hwnd: HWND) {
         GetCursorPos(&mut p);
         KillTimer(hwnd, SLIDES);
     }
-    let cmd = options.popup(hwnd, p.x, p.y);
+    let cmd = options.popup(hwnd, p.x, p.y, transport);
     if with(|a| a.viewer.playing) {
         slides(hwnd, true);
     }
@@ -42,9 +45,46 @@ pub(super) fn menu(hwnd: HWND) {
 pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
     hold::cancel(hwnd);
     match cmd {
+        Video(action) => {
+            slides(hwnd, false);
+            with(|a| a.viewer.transport(action));
+        }
+        Click(Transport) => dispatch(hwnd, Video(commands::Transport::Toggle)),
+        Click(Mute) => dispatch(hwnd, Video(commands::Transport::Mute)),
+        Click(Loop) => dispatch(hwnd, Video(commands::Transport::Loop)),
+        Click(Rewind | Forward) => dispatch(
+            hwnd,
+            Video(commands::Transport::Skip(if cmd == Click(Rewind) {
+                -10
+            } else {
+                10
+            })),
+        ),
+        Click(Captions) => dispatch(hwnd, Video(commands::Transport::Cycle(true))),
+        Click(Rate) => {
+            let speed = with(|a| a.viewer.video().map(|s| s.speed)).unwrap_or(100);
+            dispatch(
+                hwnd,
+                Video(commands::Transport::Rate(match speed {
+                    100 => 125,
+                    125 => 150,
+                    150 => 175,
+                    175 => 200,
+                    200 => 50,
+                    50 => 75,
+                    _ => 100,
+                })),
+            );
+        }
+        Click(Tracks) => popup(hwnd, true),
+        LoadSub => {
+            if let Some(path) = shell::open(hwnd, true) {
+                with(|a| a.viewer.subtitles(&path));
+            }
+        }
         Click(Open) => {
             slides(hwnd, false);
-            if let Some(path) = shell::open(hwnd) {
+            if let Some(path) = shell::open(hwnd, false) {
                 open(hwnd, path);
             }
         }
@@ -111,7 +151,18 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
         Print | Copy | CopyAlpha | OpenWith | Wallpaper | CopyPath | Reveal | Properties
         | Click(Delete) => {
             slides(hwnd, false);
-            if let Some((path, photo, turns)) = with(|a| a.viewer.file()) {
+            if let Some(path) = with(|a| {
+                a.viewer
+                    .video()
+                    .and_then(|_| a.viewer.gallery.current().map(PathBuf::from))
+            }) {
+                match cmd {
+                    OpenWith => shell::open_with(hwnd, &path),
+                    CopyPath => shell::copy(hwnd, &path, None),
+                    Reveal | Properties => shell::reveal(hwnd, &path, matches!(cmd, Properties)),
+                    _ => {}
+                }
+            } else if let Some((path, photo, turns)) = with(|a| a.viewer.file()) {
                 match cmd {
                     CopyAlpha => shell::copy_alpha(hwnd, &photo, turns),
                     OpenWith => shell::open_with(hwnd, &path),

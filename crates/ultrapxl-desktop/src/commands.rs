@@ -17,7 +17,21 @@ use windows_sys::Win32::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transport {
+    Toggle,
+    Skip(i32),
+    Jump(u8),
+    Volume(i8),
+    Mute,
+    Rate(u16),
+    Loop,
+    Track(bool, u64),
+    Cycle(bool),
+    Frame(bool),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
+    Video(Transport),
     Click(Button),
     Page(i32),
     Pan(i8, i8),
@@ -54,6 +68,7 @@ pub enum Command {
     Checkerboard,
     Thumbnails,
     Memory,
+    LoadSub,
 }
 
 pub fn down(key: u16) -> bool {
@@ -62,6 +77,7 @@ pub fn down(key: u16) -> bool {
 }
 
 pub struct Options {
+    movie: Option<crate::viewer::VideoStatus>,
     ready: bool,
     can_play: bool,
     precision_available: bool,
@@ -128,6 +144,7 @@ fn group(parent: HMENU, label: &str) -> HMENU {
 impl Options {
     pub fn from(v: &Viewer, prefs: &Settings) -> Self {
         Self {
+            movie: v.video().cloned(),
             ready: v.can_interact(),
             precision_active: v.precision.active(),
             precision_available: v.can_interact()
@@ -152,7 +169,7 @@ impl Options {
             page: v.page(),
         }
     }
-    pub fn popup(&self, hwnd: HWND, x: i32, y: i32) -> Option<Command> {
+    pub fn popup(&self, hwnd: HWND, x: i32, y: i32, transport: bool) -> Option<Command> {
         use Command::*;
         // SAFETY: the menu is owned locally until TrackPopupMenu returns.
         unsafe {
@@ -161,7 +178,11 @@ impl Options {
                 return None;
             }
             let mut cmds = Vec::new();
-            let speeds = speed_menu(self.speed, &mut cmds);
+            let speeds = if transport {
+                std::ptr::null_mut()
+            } else {
+                speed_menu(self.speed, &mut cmds)
+            };
             let mut item = |parent, label: &str, cmd, enabled: bool, checked: bool| {
                 cmds.push(cmd);
                 let flags = MF_STRING
@@ -178,17 +199,128 @@ impl Options {
                 AppendMenuW(parent, MF_SEPARATOR, 0, std::ptr::null());
             };
             let ok = self.ready;
-            item(menu, "&Open image…", Click(Open), true, false);
+            let file_ok = ok || self.movie.is_some();
+            if let Some(s) = &self.movie {
+                let player = if transport {
+                    menu
+                } else {
+                    group(menu, "&Video")
+                };
+                item(
+                    player,
+                    if s.paused || s.ended {
+                        "Play\tSpace"
+                    } else {
+                        "Pause\tSpace"
+                    },
+                    Video(Transport::Toggle),
+                    s.ready,
+                    false,
+                );
+                item(
+                    player,
+                    "Back 10 seconds\tJ",
+                    Video(Transport::Skip(-10)),
+                    s.ready,
+                    false,
+                );
+                item(
+                    player,
+                    "Forward 10 seconds\tL",
+                    Video(Transport::Skip(10)),
+                    s.ready,
+                    false,
+                );
+                item(
+                    player,
+                    "Previous frame\t,",
+                    Video(Transport::Frame(true)),
+                    s.ready,
+                    false,
+                );
+                item(
+                    player,
+                    "Next frame\t.",
+                    Video(Transport::Frame(false)),
+                    s.ready,
+                    false,
+                );
+                item(
+                    player,
+                    "Loop video\tR",
+                    Video(Transport::Loop),
+                    true,
+                    s.looping,
+                );
+                let rate = group(player, "Playback speed");
+                for n in [25, 50, 75, 100, 125, 150, 175, 200, 250, 300, 400] {
+                    item(
+                        rate,
+                        &format!("{}×", n as f32 / 100.),
+                        Video(Transport::Rate(n)),
+                        true,
+                        s.speed == n,
+                    );
+                }
+                item(
+                    player,
+                    "Mute\tM",
+                    Video(Transport::Mute),
+                    s.audio(),
+                    s.sound.muted,
+                );
+                item(
+                    player,
+                    "Volume up\tUp",
+                    Video(Transport::Volume(5)),
+                    s.audio(),
+                    false,
+                );
+                item(
+                    player,
+                    "Volume down\tDown",
+                    Video(Transport::Volume(-5)),
+                    s.audio(),
+                    false,
+                );
+                for sub in [false, true] {
+                    let tracks = group(player, if sub { "Subtitles" } else { "Audio track" });
+                    item(
+                        tracks,
+                        "Off",
+                        Video(Transport::Track(sub, 0)),
+                        true,
+                        !s.tracks.iter().any(|t| t.subtitles == sub && t.selected),
+                    );
+                    for t in s.tracks.iter().filter(|t| t.subtitles == sub) {
+                        item(
+                            tracks,
+                            &t.name.replace('&', "&&"),
+                            Video(Transport::Track(sub, t.id)),
+                            true,
+                            t.selected,
+                        );
+                    }
+                }
+                item(player, "Load subtitles…", LoadSub, s.ready, false);
+                if transport {
+                    let chosen =
+                        popup::track(hwnd, menu, x, y, (!self.high_contrast).then_some(self.dark));
+                    return cmds.get((chosen as usize).wrapping_sub(1)).copied();
+                }
+                sep(menu);
+            }
+            item(menu, "&Open file…", Click(Open), true, false);
             item(menu, "Reload file", Click(Retry), self.selected, false);
-            item(menu, "Show in &folder", Reveal, ok, false);
+            item(menu, "Show in &folder", Reveal, file_ok, false);
             let file = group(menu, "&File actions");
-            item(file, "Open with…", OpenWith, ok, false);
-            item(file, "Properties\tAlt+Enter", Properties, ok, false);
+            item(file, "Open with…", OpenWith, file_ok, false);
+            item(file, "Properties\tAlt+Enter", Properties, file_ok, false);
             item(file, "Set as desktop wallpaper…", Wallpaper, ok, false);
             item(file, "Print…", Print, ok, false);
             sep(file);
             item(file, "Copy with transparency", CopyAlpha, ok, false);
-            item(file, "Copy file path", CopyPath, ok, false);
+            item(file, "Copy file path", CopyPath, file_ok, false);
             sep(file);
             item(file, "Move to Recycle Bin…\tDel", Click(Delete), ok, false);
             item(menu, "&Copy image", Copy, ok, false);
@@ -212,7 +344,17 @@ impl Options {
                     false,
                 );
             }
-            item(menu, "Image &information", Info, ok || self.info, self.info);
+            item(
+                menu,
+                if self.movie.is_some() {
+                    "Video &information"
+                } else {
+                    "Image &information"
+                },
+                Info,
+                file_ok || self.info,
+                self.info,
+            );
             let inspect = group(menu, "I&nspect");
             if self.precision_available || self.precision_active {
                 item(

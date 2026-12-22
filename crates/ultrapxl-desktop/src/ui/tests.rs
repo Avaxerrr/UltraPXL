@@ -2,6 +2,7 @@ use super::*;
 
 fn model() -> Model<'static> {
     Model {
+        video: None,
         linear: None,
         reference: None,
         probe: None,
@@ -157,8 +158,12 @@ fn directwrite_measures_actual_labels_for_the_smallest_layout() {
     let text = Text::new().unwrap();
     for (label, style, available) in [
         ("UltraPXL", Style::Label, 84.),
-        ("Drop an image anywhere in this window", Style::Body, 320.),
-        ("Open image", Style::Label, 110.),
+        (
+            "Drop a photo or video anywhere in this window",
+            Style::Body,
+            320.,
+        ),
+        ("Open file", Style::Label, 110.),
         ("1600%", Style::Label, 58.),
     ] {
         let width = text.width(label, style);
@@ -393,5 +398,51 @@ fn both_builtin_themes_have_a_neutral_surround() {
             assert!(p.title > 0x202020 && p.title < p.panel);
             assert!(canvas.r > draw::color(p.panel, false).r && canvas.r < 0.2);
         }
+    }
+}
+
+#[test]
+fn movie_transport_fits_each_width_and_leaves_fullscreen_clear() {
+    use Button::*;
+    let status = crate::viewer::VideoStatus {
+        duration: 30.,
+        ready: true,
+        ..Default::default()
+    };
+    for width in 360..=1000 {
+        let mut m = Model {
+            video: Some(&status),
+            has_image: false,
+            w: width as f32,
+            h: 300.,
+            ..model()
+        };
+        for fullscreen in [false, true] {
+            m.fullscreen = fullscreen;
+            let controls = Layout::new(&m).controls;
+            for (i, c) in controls.iter().enumerate() {
+                let a = c.bounds;
+                assert!(a.left >= 0. && a.right <= m.w && a.top >= 0. && a.bottom <= m.h);
+                for other in &controls[..i] {
+                    let b = other.bounds;
+                    assert!(
+                        a.left >= b.right
+                            || a.right <= b.left
+                            || a.bottom <= b.top
+                            || a.top >= b.bottom,
+                        "{width} {:?} {:?}",
+                        c.id,
+                        other.id
+                    );
+                }
+            }
+            assert_eq!(hit(&m, m.w / 2., m.h - 28.), Some(Transport));
+            assert_eq!(m.slider(Seek, m.w / 2.), Some(0.5));
+            assert_eq!(m.slider(Seek, m.w), Some(1.));
+            assert_eq!(m.slider(Seek, 0.), Some(0.));
+        }
+        m.chrome = false;
+        assert_eq!(m.canvas(), (0., 0., m.w, m.h));
+        assert!(Layout::new(&m).controls.is_empty());
     }
 }

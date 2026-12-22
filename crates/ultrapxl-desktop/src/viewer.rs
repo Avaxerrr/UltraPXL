@@ -14,7 +14,9 @@ use std::{
 use ultrapxl_core::{Gallery, Viewport};
 
 mod inspection;
+mod video;
 use inspection::Inspection;
+pub use video::Status as VideoStatus;
 #[cfg(test)]
 mod tests;
 use windows_sys::Win32::Foundation::HWND;
@@ -48,6 +50,8 @@ pub struct Viewer {
     pub loading: bool,
     pub photo: Option<(u64, Arc<Photo>)>,
     page: Option<(ultrapxl_image::Page, crate::runtime::Revision)>,
+    movie: Option<video::Movie>,
+    sound: video::Sound,
     window: usize,
     animated: bool,
     paused: bool,
@@ -100,6 +104,8 @@ impl Viewer {
             loading: false,
             photo: None,
             page: None,
+            movie: None,
+            sound: Default::default(),
             window: hwnd as usize,
             animated: false,
             paused: false,
@@ -148,6 +154,7 @@ impl Viewer {
             (self.player.note.as_deref(), self.player.note.is_some())
         };
         Model {
+            video: self.video(),
             linear: self
                 .precision
                 .frame
@@ -160,7 +167,7 @@ impl Viewer {
             strip: self.thumbnails,
             tiles: &self.extras.tiles,
             info: self.info,
-            rows: &self.extras.rows,
+            rows: self.movie.as_ref().map_or(&self.extras.rows, |m| &m.rows),
             offset: self.info_scroll,
             note,
             note_is_error,
@@ -218,7 +225,7 @@ impl Viewer {
             self.update_zoom_label();
         }
         if self.thumbnails
-            && self.can_interact()
+            && (self.can_interact() || self.movie.is_some())
             && !self.minimized
             && self.model().strip_capacity().min(self.gallery.len()) != self.extras.tiles.len()
         {
@@ -228,6 +235,9 @@ impl Viewer {
     pub fn set_minimized(&mut self, minimized: bool) -> bool {
         if minimized != self.minimized {
             self.minimized = minimized;
+            if let Some(m) = &mut self.movie {
+                m.minimize(minimized);
+            }
             if minimized {
                 self.workers.discard();
                 self.extras.clear();
@@ -459,6 +469,9 @@ impl Viewer {
         {
             self.photo = Some((serial, frame.clone()));
         }
+        if matches!(self.pressed, Some(Button::Seek | Button::Volume)) {
+            self.pressed = None;
+        }
         self.stop_media();
         self.presented = None;
         self.error = None;
@@ -480,6 +493,22 @@ impl Viewer {
             );
         } else {
             self.workers.discard();
+        }
+        if self
+            .gallery
+            .current()
+            .is_some_and(crate::runtime::video::supported)
+        {
+            if let Some((_, old)) = self.photo.take() {
+                self.workers.release(old);
+            }
+            self.movie = Some(video::Movie::new(self.sound));
+            if self.minimized {
+                self.movie.as_mut().unwrap().minimize(true);
+            }
+            self.loading = false;
+            self.update_labels();
+            self.refresh_extras();
         }
         self.identify();
     }
@@ -524,7 +553,10 @@ impl Viewer {
                 self.session,
                 self.gallery.generation(),
                 path,
-                self.photo.as_ref().map(|(_, p)| p.revision),
+                self.photo
+                    .as_ref()
+                    .map(|(_, p)| p.revision)
+                    .or_else(|| self.movie.as_ref()?.revision),
             );
         }
     }
@@ -656,7 +688,7 @@ impl Viewer {
         } else {
             None
         };
-        [near, far]
+        [near, far].map(|p| p.filter(|x| !crate::runtime::video::supported(x)))
     }
     // While LibRaw is busy, only overlap a bounded camera JPEG with it.
     fn prepare_camera_neighbor(&self) {
@@ -671,6 +703,7 @@ impl Viewer {
         self.workers.prepare(self.neighbors());
     }
     fn stop_media(&mut self) {
+        self.movie = None;
         self.page = None;
         self.precision.clear();
         self.player.stop();
@@ -688,7 +721,7 @@ impl Viewer {
         (self.animated, self.paused)
     }
     pub fn toggle_info(&mut self) {
-        if self.can_interact() || self.info {
+        if self.can_interact() || self.movie.is_some() || self.info {
             self.info = !self.info;
             self.refresh_extras();
         }
@@ -736,7 +769,10 @@ impl Viewer {
         self.extras.clear();
         let histogram = self.inspection.histogram && (!self.animated || self.paused);
         let capacity = self.model().strip_capacity();
-        if (self.info || capacity > 0 || histogram)
+        if self.movie.is_some() && capacity > 0 && !self.minimized && !self.gallery.is_scanning() {
+            self.extras
+                .request(self.window, &self.gallery, None, false, capacity, false);
+        } else if (self.info || capacity > 0 || histogram)
             && self.can_interact()
             && !self.minimized
             && !self.gallery.is_scanning()
@@ -745,7 +781,7 @@ impl Viewer {
             self.extras.request(
                 self.window,
                 &self.gallery,
-                &photo,
+                Some(&photo),
                 self.info,
                 capacity,
                 histogram,

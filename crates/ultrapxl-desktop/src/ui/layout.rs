@@ -16,7 +16,12 @@ pub fn canvas(w: f32, h: f32, fullscreen: bool) -> (f32, f32, f32, f32) {
 
 pub fn hit(m: &Model<'_>, x: f32, y: f32) -> Option<Button> {
     // Pointer motion over the photo normally needs no control allocation.
-    if !m.empty && m.error.is_none() && y < m.h - FOOTER && (m.fullscreen || y >= TITLE_HEIGHT) {
+    if m.video.is_none()
+        && !m.empty
+        && m.error.is_none()
+        && y < m.h - FOOTER
+        && (m.fullscreen || y >= TITLE_HEIGHT)
+    {
         let (_, top, width, height) = m.canvas();
         if !m.chrome
             || (y - top - height / 2.).abs() > 23.
@@ -40,7 +45,8 @@ pub(super) struct Control {
 impl Control {
     // Keep the hit area and tab stop available even before an arrow is drawn.
     pub(super) fn visible(&self, m: &Model<'_>) -> bool {
-        !matches!(self.id, Button::Previous | Button::Next)
+        m.video.is_some()
+            || !matches!(self.id, Button::Previous | Button::Next)
             || m.hover == Some(self.id)
             || m.focus == Some(self.id)
     }
@@ -83,6 +89,7 @@ impl Layout {
         if !m.fullscreen {
             for id in [Close, Maximize, Minimize, Menu, Open, Delete, Right, Left] {
                 if (m.empty && matches!(id, Open | Delete | Left | Right))
+                    || (m.video.is_some() && matches!(id, Delete | Left | Right))
                     || (m.w < 620. && matches!(id, Delete | Left | Right))
                 {
                     continue;
@@ -116,6 +123,12 @@ impl Layout {
                 bounds: rect(m.w / 2. - 74., center - 20., 148., 40.),
                 enabled: true,
             });
+        }
+        if m.video.is_some() {
+            if !m.fullscreen || m.chrome {
+                super::video::controls(m, &mut l.controls);
+            }
+            return l;
         }
         if !m.empty && m.chrome && height >= 64. && width >= 2. * (SIDE + INSET) {
             for (id, left, enabled) in [

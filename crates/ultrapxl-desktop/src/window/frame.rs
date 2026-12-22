@@ -35,6 +35,7 @@ pub(super) fn monitor(hwnd: HWND) -> MONITORINFO {
 pub(super) fn fullscreen(hwnd: HWND) {
     // SAFETY: save normal position and maximize state before switching styles.
     unsafe {
+        SetCursor(LoadCursorW(null_mut(), IDC_ARROW));
         let saved = with(|a| a.restore.take());
         with(|a| {
             a.viewer.fullscreen = saved.is_none();
@@ -46,7 +47,11 @@ pub(super) fn fullscreen(hwnd: HWND) {
         });
         if let Some(p) = saved {
             KillTimer(hwnd, HIDE);
-            SetWindowLongW(hwnd, GWL_STYLE, (WS_OVERLAPPEDWINDOW | WS_VISIBLE) as i32);
+            SetWindowLongW(
+                hwnd,
+                GWL_STYLE,
+                (WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN) as i32,
+            );
             SetWindowPlacement(hwnd, &p);
             SetWindowPos(
                 hwnd,
@@ -64,7 +69,11 @@ pub(super) fn fullscreen(hwnd: HWND) {
             if IsZoomed(hwnd) != 0 {
                 ShowWindow(hwnd, SW_RESTORE);
             }
-            SetWindowLongW(hwnd, GWL_STYLE, (WS_POPUP | WS_VISIBLE) as i32);
+            SetWindowLongW(
+                hwnd,
+                GWL_STYLE,
+                (WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN) as i32,
+            );
             SetWindowPos(
                 hwnd,
                 HWND_TOP,

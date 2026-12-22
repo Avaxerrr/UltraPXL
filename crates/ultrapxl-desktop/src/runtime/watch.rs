@@ -133,7 +133,7 @@ pub(super) fn snapshot(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
         Err(_) => return None,
     };
-    let files = order.list(path, |file, entry| {
+    let files = order.list(path, true, |file, entry| {
         let Ok(m) = entry.metadata() else {
             unavailable.insert(file.to_owned());
             return;

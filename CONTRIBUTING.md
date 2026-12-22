@@ -17,6 +17,21 @@ cargo build --release --locked
 
 Launch `.\target\release\UltraPXL.exe` without arguments for an empty window. To open a different image, pass its path in quotes. The [build script](crates/ultrapxl-desktop/build.rs) generates the icon and embeds Windows resources.
 
+### Video setup
+
+For Windows x64, build the release and install 7-Zip. Run the [video setup script](tools/Install-Video.ps1) once from this checkout. In a portable preview run `.\Install-Video.ps1` from the extracted directory before installing or copying the viewer. Use `-SevenZip` to specify a different 7z.exe path and `-Release` to point to another built folder.
+
+```powershell
+.\tools\Install-Video.ps1
+.\tools\Test-Video.ps1 -FFmpeg 'C:\Tools\ffmpeg.exe'
+```
+
+The second command is optional. It needs FFmpeg with the listed encoders. It creates silent test files under `target` and runs a dedicated release test against the real player. FFmpeg.exe is only a fixture generator. See [video verification](docs/verification.md#local-video-playback).
+
+Setup checks SHA-256 for a pinned [mpv Windows build](https://github.com/zhongfly/mpv-winbuild/releases/tag/2026-12-21-af4a2cd749), its executable and two upstream notices. Keep the entire `video` folder beside UltraPXL. Close the viewer and move that folder aside to remove or replace it. The installer copies a prepared folder and records the files for removal. Explorer registration continues to advertise image extensions only.
+
+The portable packager includes the setup script and leaves the third-party executable out of the ZIP. UltraPXL uses the [mpv JSON interface](https://mpv.io/manual/master/#json-ipc) of a separate program. The [upstream copyright file](https://github.com/mpv-player/mpv/blob/af4a2cd749/Copyright) describes GPL-2.0-or-later as the default. Treat this build as GPL software. Review corresponding source, dependency licenses and notices before any redistribution. The local setup is for end users and testing.
+
 ### Camera RAW setup
 
 For the optional Windows x64 decoder, run the [setup script](tools/Install-LibRaw.ps1) from the project root. It verifies the pinned LibRaw 0.22.3 archive and places the runtime and notices in the Cargo output directories. This is a separate download. For offline setup pass `-Archive` with the path to the same Win64 ZIP.

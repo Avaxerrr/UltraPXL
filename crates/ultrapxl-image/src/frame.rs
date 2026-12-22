@@ -3,6 +3,36 @@
 
 use crate::Image;
 
+impl Image {
+    /// Read one uncompressed 32-bit BMP from the video preview pipe.
+    /// The encoder writes bottom-up rows with a 40-byte BITMAPINFOHEADER.
+    pub fn read_video_preview(
+        max_side: u32,
+        mut read_exact: impl FnMut(&mut [u8]) -> Option<()>,
+    ) -> Option<Self> {
+        let mut header = [0; 54];
+        read_exact(&mut header)?;
+        let field = |at| u32::from_le_bytes(header[at..at + 4].try_into().unwrap());
+        let (width, height) = (field(18), field(22));
+        if &header[..2] != b"BM"
+            || field(10) != 54
+            || field(14) != 40
+            || header[26..30] != [1, 0, 32, 0]
+            || field(30) != 0
+            || width.max(height) > max_side
+            || field(2) as usize != header.len() + Self::byte_len(width, height).ok()?
+        {
+            return None;
+        }
+        let mut image = Self::blank(width, height).ok()?;
+        read_exact(&mut image.pixels)?;
+        for pixel in image.pixels.as_chunks_mut::<4>().0 {
+            pixel[3] = 255;
+        }
+        crate::orientation::apply(image, 4).ok()
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Layout {
     Bgra,
@@ -242,6 +272,40 @@ fn expand_ssse3<const RGB: bool>(src: &[u8], out: &mut [u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn video_preview_uses_encoded_rows_and_rejects_invalid_output() {
+        use std::io::Read;
+        let read =
+            |mut bytes: &[u8]| Image::read_video_preview(128, |dst| bytes.read_exact(dst).ok());
+        let mut bmp = [0u8; 66];
+        bmp[..2].copy_from_slice(b"BM");
+        bmp[2] = 66;
+        bmp[10] = 54;
+        bmp[14] = 40;
+        bmp[18] = 1;
+        bmp[22] = 3;
+        bmp[26] = 1;
+        bmp[28] = 32;
+        bmp[54..].copy_from_slice(&[1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9, 0]);
+        let preview = read(&bmp).unwrap();
+        assert_eq!((preview.width, preview.height), (1, 3));
+        assert_eq!(preview.pixels, [7, 8, 9, 255, 4, 5, 6, 255, 1, 2, 3, 255]);
+        assert!(read(&bmp[..65]).is_none());
+        for (offset, invalid) in [
+            (0, 0),
+            (2, 65),
+            (10, 53),
+            (18, 0),
+            (22, 129),
+            (28, 24),
+            (30, 1),
+        ] {
+            let mut broken = bmp;
+            broken[offset] = invalid;
+            assert!(read(&broken).is_none());
+        }
+    }
 
     #[test]
     fn packed_regions_preserve_rows_corners_and_odd_tails() {

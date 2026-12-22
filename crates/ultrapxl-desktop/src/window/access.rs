@@ -49,6 +49,18 @@ pub(super) fn clear(hwnd: HWND) -> bool {
 
 pub(super) fn key(hwnd: HWND, key: u16, repeat: bool) -> bool {
     match key {
+        VK_LEFT | VK_RIGHT if with(|a| matches!(a.viewer.focus, Some(Seek | Volume))) => {
+            let delta = if key == VK_LEFT { -5 } else { 5 };
+            dispatch(
+                hwnd,
+                Video(if with(|a| a.viewer.focus == Some(Seek)) {
+                    commands::Transport::Skip(delta)
+                } else {
+                    commands::Transport::Volume(delta as i8)
+                }),
+            );
+            true
+        }
         VK_TAB => {
             hold::cancel(hwnd);
             let reverse = commands::down(VK_SHIFT);

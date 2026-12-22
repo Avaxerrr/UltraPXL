@@ -9,6 +9,7 @@ use files::speculative_revision;
 pub use files::{Revision, revision};
 pub mod playback;
 pub mod precision;
+pub mod video;
 use crate::prefs::SortBy;
 pub use photos::LoadProfile;
 use photos::Photos;
@@ -194,6 +195,7 @@ impl Order {
     fn list(
         self,
         path: &Path,
+        movies: bool,
         mut visit: impl FnMut(&Path, &fs::DirEntry),
     ) -> Option<Vec<PathBuf>> {
         use std::os::windows::fs::MetadataExt;
@@ -205,7 +207,7 @@ impl Order {
                 continue;
             }
             let file = entry.path();
-            if !supported(&file) && file != path {
+            if !supported(&file) && file != path && !(movies && video::supported(&file)) {
                 continue;
             }
             visit(&file, &entry);
@@ -281,7 +283,8 @@ impl Workers {
                 if live {
                     subscription = watch::Watch::start(&path, session, scanned.clone());
                 }
-                let files = order.list(&path, |_, _| {}).unwrap_or_default();
+                // The non-live benchmark deliberately measures only photos.
+                let files = order.list(&path, live, |_, _| {}).unwrap_or_default();
                 if let Some(hint) = hint
                     && let Some(next) = if order == Order::default() {
                         ultrapxl_core::next_after(&files, &path)
@@ -292,6 +295,7 @@ impl Workers {
                             .and_then(|i| files.get(i + 1))
                             .map(PathBuf::as_path)
                     }
+                    && !video::supported(next)
                 {
                     let _ = hint.set(next.to_owned());
                 }
@@ -358,6 +362,13 @@ impl Workers {
         opening: Option<(u64, bool)>,
     ) {
         self.results.lock().unwrap().select(generation);
+        if video::supported(path) {
+            self.photos.stop();
+            if let Some((session, _)) = opening {
+                self.scan(session, path.to_owned(), None);
+            }
+            return;
+        }
         let hint = opening
             .filter(|(_, visible)| *visible)
             .map(|_| Arc::new(OnceLock::new()));

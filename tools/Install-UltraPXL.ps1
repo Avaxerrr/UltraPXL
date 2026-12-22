@@ -22,6 +22,7 @@ $extensions = @(
     'cr2','cr3','nef','nrw','dng','arw','orf','rw2','raf','pef','srw'
 )
 $runtime = @('raw\libraw.dll','raw\COPYRIGHT','raw\LICENSE.LGPL','raw\LICENSE.CDDL','raw\SOURCE.txt')
+$video = @('video\mpv.exe','video\Copyright','video\LICENSE.GPL','video\SOURCE.txt')
 $parallel = 'raw\libraw-parallel.dll'
 $scriptFile = 'Install-UltraPXL.ps1'
 $uninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\UltraPXL'
@@ -73,6 +74,7 @@ function Test-PlainPath([string]$Path) {
 
 function Remove-OwnedItems($Receipt) {
     Test-PlainPath $destination
+    Test-PlainPath (Join-Path $destination 'video')
     Test-PlainPath (Join-Path $destination 'raw')
     $entries = Get-Entries $Receipt.Version $Receipt.Registered $Receipt.PowerShellPath
     foreach ($path in $entries.Keys) {
@@ -98,7 +100,7 @@ function Remove-OwnedItems($Receipt) {
         if ($empty) { $root.DeleteSubKey($path, $false) }
     }
 
-    foreach ($name in (@('UltraPXL.exe', $scriptFile, $parallel, 'LICENSE', 'THIRD-PARTY.txt', 'StartMenu') + $runtime)) {
+    foreach ($name in (@('UltraPXL.exe', $scriptFile, $parallel, 'LICENSE', 'THIRD-PARTY.txt', 'StartMenu') + $runtime + $video)) {
         $file = if ($name -eq 'StartMenu') { $shortcut } else { Join-Path $destination $name }
         $hash = $Receipt.Files.$name
         if (!$hash -or !(Test-Path -LiteralPath $file -PathType Leaf)) { continue }
@@ -110,7 +112,7 @@ function Remove-OwnedItems($Receipt) {
         }
     }
     if (Test-Path -LiteralPath $manifest) { Remove-Item -LiteralPath $manifest }
-    foreach ($dir in @((Join-Path $destination 'raw'),$destination)) {
+    foreach ($dir in @((Join-Path $destination 'raw'),(Join-Path $destination 'video'),$destination)) {
         if ((Test-Path -LiteralPath $dir -PathType Container) -and !(Get-ChildItem -LiteralPath $dir -Force)) {
             [IO.Directory]::Delete($dir, $false)
         }
@@ -152,6 +154,7 @@ function Install-Viewer([bool]$Associations) {
         $files += $runtime
         if (Test-Path -LiteralPath (Join-Path $Source $parallel)) { $files += $parallel }
     }
+    if (Test-Path -LiteralPath (Join-Path $Source 'video\mpv.exe')) { $files += $video }
     $hostName = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }
     $powerShellPath = (Get-Item -LiteralPath (Join-Path $PSHOME $hostName)).FullName
     $entries = Get-Entries $version $Associations $powerShellPath
@@ -241,6 +244,8 @@ function Test-Installer {
     $root = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($branch)
     try {
         Install-Viewer $false
+        if ((Test-Path -LiteralPath (Join-Path $Source 'video\mpv.exe')) -and
+            !(Test-Path -LiteralPath (Join-Path $destination 'video\mpv.exe'))) { throw 'Video runtime missing.' }
         $expectedLicense = Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '..\LICENSE')
         $installedLicense = Get-FileHash -LiteralPath (Join-Path $destination 'LICENSE')
         if ($installedLicense.Hash -ne $expectedLicense.Hash) { throw 'Installed license differs from the project license.' }

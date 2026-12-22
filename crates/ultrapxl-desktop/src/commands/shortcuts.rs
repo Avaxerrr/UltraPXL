@@ -26,10 +26,10 @@ const fn action(
 }
 
 pub(crate) const ACTIONS: &[Action] = &[
-    action("open", "Open image", Click(Open), VK_O, true, false),
+    action("open", "Open file", Click(Open), VK_O, true, false),
     action("reload", "Reload file", Click(Retry), VK_F2, false, false),
     action("reveal", "Show in folder", Reveal, VK_E, true, false),
-    action("info", "Image information", Info, VK_I, false, false),
+    action("info", "File information", Info, VK_I, false, false),
     action("compare", "Pin for comparison", Compare, VK_C, false, false),
     action(
         "histogram",
@@ -207,6 +207,34 @@ impl Shortcuts {
     }
 }
 
+pub fn video_key(k: u16, speed: u16, bindings: &Shortcuts) -> Option<Command> {
+    use super::Transport::*;
+    let ctrl = down(VK_CONTROL);
+    let shift = down(VK_SHIFT);
+    if ctrl && matches!(k, VK_LEFT | VK_RIGHT) {
+        return Some(Video(Skip(if k == VK_LEFT { -5 } else { 5 })));
+    }
+    if ctrl || shift || bindings.lookup(k, false, false).is_some() {
+        return None;
+    }
+    Some(Video(match k {
+        VK_MEDIA_PLAY_PAUSE | VK_K | VK_SPACE => Toggle,
+        VK_J => Skip(-10),
+        VK_L => Skip(10),
+        VK_UP => Volume(5),
+        VK_DOWN => Volume(-5),
+        VK_M => Mute,
+        VK_R => Loop,
+        VK_OEM_4 => Rate(speed.saturating_sub(25)),
+        VK_OEM_6 => Rate(speed + 25),
+        VK_OEM_COMMA => Frame(true),
+        VK_OEM_PERIOD => Frame(false),
+        VK_S => Cycle(true),
+        VK_D => Cycle(false),
+        VK_0..=VK_9 => Jump((k - VK_0) as u8 * 10),
+        _ => return None,
+    }))
+}
 pub fn key(
     key: u16,
     bindings: &Shortcuts,
@@ -259,7 +287,7 @@ fn resolve(key: u16, bindings: &Shortcuts, ctrl: bool, shift: bool, pan: bool) -
 
 pub fn help(bindings: &Shortcuts) -> String {
     let mut text = String::from(
-        "Previous / next\tLeft / Right or Page Up / Down\nTIFF page / icon\tCtrl+Page Up / Down\nFirst / last\tHome / End\nZoom\tCtrl+wheel or + / −\nBrowse\tShift+wheel or mouse Back / Forward\nFit and center\tDouble-click photo\nPan when zoomed\tDrag or arrows (Ctrl+arrows if locked)\nControls\tTab / Shift+Tab, Enter or Space\nLeave controls\tEsc\nStop / exit fullscreen\tEsc\nSlideshow\tSpace\nNext animation frame\t.\nProperties\tAlt+Enter\nMore options\tRight-click or Shift+F10\n\nCustomizable in Settings\n",
+        "Previous / next\tLeft / Right or Page Up / Down\nTIFF page / icon\tCtrl+Page Up / Down\nFirst / last\tHome / End\nZoom\tCtrl+wheel or + / −\nBrowse\tShift+wheel or mouse Back / Forward\nFit and center\tDouble-click photo\nPan when zoomed\tDrag or arrows (Ctrl+arrows if locked)\nControls\tTab / Shift+Tab, Enter or Space\nLeave controls\tEsc\nStop / exit fullscreen\tEsc\nSlideshow on photos\tSpace\nNext animation frame\t.\nProperties\tAlt+Enter\nMore options\tRight-click or Shift+F10\n\nVideo defaults\nPlay / pause / replay\tSpace or K\nSkip 10 seconds\tJ / L\nSkip 5 seconds\tCtrl+Left / Right\nJump to 0–90%\t0–9\nVolume / mute\tUp / Down or wheel, M\nSlower / faster\t[ / ]\nLoop current video\tR\nPrevious / next frame\t, / .\nAudio / subtitles\tD / S\n\nCustomizable in Settings\n",
     );
     for (a, c) in ACTIONS.iter().zip(bindings.0) {
         let extra = match a.command {

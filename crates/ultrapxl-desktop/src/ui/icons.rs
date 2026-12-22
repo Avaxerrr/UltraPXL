@@ -205,7 +205,8 @@ pub(super) fn glyph(
                 p.segment(point(dx, -2.), point(dx, 4.), ink, 1.3);
             }
         }
-        Retry | Zoom => {}
+        Retry | Zoom | Transport | Seek | Mute | Volume | Rewind | Forward | Rate | Loop
+        | Captions | Tracks => {}
     }
     Ok(())
 }

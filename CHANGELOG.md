@@ -4,6 +4,13 @@
 
 These are development previews. The version numbers identify builds used in testing. The repository history groups 0.1.2 through 0.1.4 in one commit.
 
+## Unreleased
+
+- Browse photos and local videos together. The [optional video runtime](CONTRIBUTING.md#video-setup) adds synchronized playback, seeking, sound, speed, looping, frame stepping and track selection. See [controls](docs/interface.md#video-playback) and [tested combinations](docs/verification.md#local-video-playback).
+- Generate a frame preview for local videos when Windows supplies no thumbnail. Place the play badge in the corner so the preview stays visible. Inspect dimensions, frame rate, decoder and audio details with **I**.
+- Fix striped previews for videos with rotation metadata, including portrait H.264 and H.265 (HEVC) recordings.
+- Update the main video picture while dragging the timeline, including frames between keyframes. Fast drags skip outdated preview requests and keep the final position.
+
 ## 0.1.26
 
 - Open the author’s GitHub profile from the About dialog.

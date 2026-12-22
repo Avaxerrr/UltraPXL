@@ -41,6 +41,7 @@ use actions::{dispatch, menu, open, slides};
 mod hold;
 
 mod pointer;
+mod video;
 use pointer::{hit_test, local, point, pointer_move};
 
 struct App {
@@ -53,6 +54,8 @@ struct App {
     title_generation: Option<u64>,
     first_paint: bool,
     slide_errors: usize,
+    surface: Option<video::Surface>,
+    last_pointer: Option<(i32, i32)>,
 }
 thread_local! {
     static APP:RefCell<Option<App>>=const{RefCell::new(None)};
@@ -73,6 +76,8 @@ const REPEAT: usize = 4;
 const PROGRESS: usize = 5;
 const ANIMATE: usize = 6;
 const SETTLE_FIT: usize = 16;
+const START_VIDEO: usize = 18;
+const VIDEO_CLICK: usize = 19;
 const RAM_SAMPLE: usize = 17;
 
 fn sample_memory(hwnd: HWND) {
@@ -164,6 +169,10 @@ fn update_title(hwnd: HWND) {
 }
 
 fn refresh(hwnd: HWND) {
+    unsafe {
+        KillTimer(hwnd, VIDEO_CLICK);
+    }
+    video::sync(hwnd);
     update_title(hwnd);
     // Don't spend a synchronized present drawing the old image just to
     // flash an opening label. READY always schedules the new image at once.
@@ -179,6 +188,7 @@ fn refresh(hwnd: HWND) {
     repaint(hwnd);
 }
 fn paint(hwnd: HWND) {
+    video::sync(hwnd);
     let mut ps = PAINTSTRUCT::default();
     // SAFETY: pair BeginPaint and EndPaint, even on device loss.
     unsafe {
@@ -385,7 +395,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             WM_DROPFILES => {
                 if let Some(path) = shell::dropped(wp as _) {
-                    open(hwnd, path);
+                    if with(|a| a.viewer.video().is_some_and(|v| v.ready))
+                        && runtime::video::subtitle(&path)
+                    {
+                        with(|a| a.viewer.subtitles(&path));
+                    } else {
+                        open(hwnd, path);
+                    }
                 }
             }
             runtime::precision::UPDATED => {
@@ -394,6 +410,22 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     shell::warn(hwnd, &e);
                 }
                 repaint(hwnd);
+            }
+            runtime::video::UPDATED => {
+                if with(|a| {
+                    let v = &mut a.viewer;
+                    let visible = v.video().is_some_and(|s| s.ready);
+                    v.video_events() && (!visible || !v.fullscreen || v.chrome || v.error.is_some())
+                }) {
+                    repaint(hwnd);
+                }
+            }
+            WM_TIMER if wp == START_VIDEO => video::start(hwnd),
+            WM_TIMER if wp == VIDEO_CLICK => {
+                KillTimer(hwnd, VIDEO_CLICK);
+                if with(|a| a.viewer.video().is_some()) {
+                    dispatch(hwnd, Click(Transport));
+                }
             }
             runtime::playback::FRAME => animate(hwnd),
             WM_TIMER if wp == SETTLE_FIT => {
@@ -433,11 +465,18 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     if !v.playing || v.loading {
                         return None;
                     }
-                    a.slide_errors = if v.can_interact() {
-                        0
-                    } else {
-                        a.slide_errors + 1
-                    };
+                    if let Some(s) = v.video()
+                        && v.error.is_none()
+                        && !s.ended
+                    {
+                        return None;
+                    }
+                    a.slide_errors =
+                        if v.can_interact() || (v.video().is_some() && v.error.is_none()) {
+                            0
+                        } else {
+                            a.slide_errors + 1
+                        };
                     if v.gallery.len() < 2 || a.slide_errors >= v.gallery.len() {
                         Some(None)
                     } else if v.gallery.neighbor(1).is_some() {
@@ -473,6 +512,15 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     }
                 }) {
                     KillTimer(hwnd, HIDE);
+                    let mut point = POINT::default();
+                    if with(|a| a.viewer.video().is_some())
+                        && GetCursorPos(&mut point) != 0
+                        && WindowFromPoint(point) == hwnd
+                    {
+                        ScreenToClient(hwnd, &mut point);
+                        with(|a| a.last_pointer = Some((point.x, point.y)));
+                        SetCursor(null_mut());
+                    }
                     repaint(hwnd);
                 }
             }
@@ -480,6 +528,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             WM_KEYDOWN => {
                 if let Some(cmd) = with(|a| {
                     let v = &a.viewer;
+                    if let Some(s) = v.video()
+                        && let Some(cmd) =
+                            commands::shortcuts::video_key(wp as u16, s.speed, &a.prefs.shortcuts)
+                    {
+                        return Some(cmd);
+                    }
                     commands::key(
                         wp as u16,
                         &a.prefs.shortcuts,
@@ -491,7 +545,16 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     if let Click(b @ (Next | Previous)) = cmd {
                         hold::keydown(hwnd, wp as u16, b, lp & (1 << 30) != 0);
                     } else if lp & (1 << 30) == 0
-                        || matches!(cmd, Click(ZoomIn | ZoomOut) | Pan(..))
+                        || matches!(
+                            cmd,
+                            Click(ZoomIn | ZoomOut)
+                                | Pan(..)
+                                | Video(
+                                    commands::Transport::Volume(_)
+                                        | commands::Transport::Skip(_)
+                                        | commands::Transport::Frame(_)
+                                )
+                        )
                     {
                         dispatch(hwnd, cmd);
                     }
@@ -536,7 +599,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     let v = &a.viewer;
                     v.model().on_strip(point.0 / v.scale, point.1 / v.scale)
                 });
-                if strip || navigate {
+                if !strip && !navigate && with(|a| a.viewer.video().is_some()) {
+                    dispatch(
+                        hwnd,
+                        Video(commands::Transport::Volume(
+                            (delta * 5.).round().clamp(-100., 100.) as i8,
+                        )),
+                    );
+                } else if strip || navigate {
                     let count = with(|a| {
                         a.scroll += delta;
                         let n = a.scroll.trunc();
@@ -570,10 +640,20 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     }
                 }
             }
+            WM_SETCURSOR
+                if (lp as u16) == HTCLIENT as u16
+                    && with(|a| {
+                        a.viewer.fullscreen && !a.viewer.chrome && a.viewer.video().is_some()
+                    }) =>
+            {
+                SetCursor(null_mut());
+                return 1;
+            }
             WM_MOUSEMOVE => pointer_move(hwnd, point(lp)),
             MOUSE_LEAVE => {
                 with(|a| {
                     a.viewer.hover = None;
+                    a.viewer.preview_seek(None);
                     a.viewer.hover_tile(None);
                     a.viewer.track_pixel(None);
                 });
@@ -609,6 +689,18 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     let (_, top, width, height) = v.model().canvas();
                     x / v.scale < width && (top..top + height).contains(&(y / v.scale))
                 });
+                if hit.is_none()
+                    && canvas_hit
+                    && with(|a| a.viewer.video().is_some() && a.viewer.error.is_none())
+                {
+                    if msg == WM_LBUTTONDBLCLK {
+                        KillTimer(hwnd, VIDEO_CLICK);
+                        dispatch(hwnd, Click(Fullscreen));
+                    } else {
+                        SetTimer(hwnd, VIDEO_CLICK, GetDoubleClickTime(), None);
+                    }
+                    return 0;
+                }
                 if msg == WM_LBUTTONDBLCLK && hit.is_none() && canvas_hit {
                     if with(|a| a.viewer.gallery.is_empty()) {
                         dispatch(hwnd, Click(Open));
@@ -620,6 +712,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     with(|a| {
                         let v = &mut a.viewer;
                         v.pressed = hit;
+                        video::slider(v, x, false);
                         if hit.is_none() && canvas_hit && !v.loading && v.photo.is_some() {
                             v.drag = Some((x, y));
                         }
@@ -633,6 +726,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             WM_CAPTURECHANGED => {
                 with(|a| {
+                    a.viewer.finish_scrub();
                     a.viewer.pressed = None;
                     a.viewer.drag = None;
                 });
@@ -650,6 +744,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     }
                     .save()
                 });
+                with(|a| a.viewer.close_video());
                 DestroyWindow(hwnd);
             }
             WM_DESTROY => {
@@ -704,7 +799,7 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
             0,
             name,
             w!("UltraPXL"),
-            WS_OVERLAPPEDWINDOW,
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             x,
             y,
             w,
@@ -737,6 +832,8 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
                 title_generation: None,
                 first_paint: true,
                 slide_errors: 0,
+                surface: None,
+                last_pointer: None,
             })
         });
         DragAcceptFiles(hwnd, 1);

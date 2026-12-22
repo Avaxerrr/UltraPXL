@@ -10,7 +10,7 @@ The reference is classic Windows Photo Viewer. The selected photo gets the windo
 
 The defining test is a folder of large photos. Double-click one near the middle. Hold Right, release it, then scroll over a face. The viewer should settle on the intended photo, keep the face under the pointer, and stay responsive throughout.
 
-**Agreed constraints** include Windows 10 and 11 x64, Rust, adaptive memory use, an open-source project, and video playback in a later phase. The first milestone should run locally without an installer.
+**Agreed constraints** include Windows 10 and 11 x64, Rust, adaptive memory use, an open-source project, and optional local video playback. The first milestone should run locally without an installer.
 
 **Proposed product guardrails** keep the viewer local and useful offline. No account, telemetry, splash screen, mandatory library import, background indexing service, or resident process after exit. Access a network or cloud-backed file only through the file system when the user opens or browses its location. Avoid speculative reads that could download online-only neighbors.
 
@@ -56,15 +56,15 @@ The following scope is proposed. Each row describes a user-visible acceptance co
 | --- | --- | --- |
 | 0.1.26 preview | [Current format matrix](formats.md), including HEIC, AVIF, JPEG XL, GIF, APNG, WebP and additional raster formats | Still-image limits, a separate animation budget, limited SVG and merged PSD previews, and optional LibRaw or Windows camera decoding |
 | Further image work | Broader vector and layered document support, camera-specific testing and [color management](color-management.md) | Validate against reference files and profiles, document limitations and measure memory costs. |
-| Later video | Start with one local MP4 sample with H.264 video and audio. Evaluate MOV, MKV, WebM, AVI, M4V, WMV, HEVC, VP9, and AV1 | Test container, video codec, audio codec, and available acceleration together before advertising support. |
+| Development build | [Local video](formats.md#local-video) through an optional mpv runtime | Validate each container, video codec, audio codec and hardware path together. See [tested combinations](verification.md#local-video-playback). |
 
 Validate content during decoding. A recognized extension alone does not guarantee support. Keep a single capability list for the Open dialog, folder filtering, and error messages.
 
 ## Later experiences
 
-**Mixed media.** In a folder containing a JPEG, MP4, and PNG, Right should eventually open the video in the same window. Right again should stop its audio and show the PNG. Use the same frame and navigation, swapping in a scrubber, time, play/pause, volume, and fullscreen controls. Start playback services only on demand. Decide autoplay and mute defaults before that milestone.
+**Mixed media.** In the development build, Right moves from JPEG to MP4 in the same window. Right again stops playback and shows the PNG. The player starts on demand and initially plays muted. [Video controls](interface.md#video-playback) replace the photo footer.
 
-**Further candidates.** Seeking, single-frame stepping, playback speed, looping, subtitles, snapshots, hardware decoding, and HDR are separate playback milestones. The image viewer already includes linked comparison, pixel sampling and a histogram. Editing, catalog management, and a plugin system are outside the first release.
+**Further candidates.** Video snapshots and verified HDR video output remain future work. The image viewer already includes linked comparison, pixel sampling and a histogram. Editing, catalog management, and a plugin system are outside the first release.
 
 ## Delivery order
 
@@ -77,6 +77,6 @@ Several parts of stages 1–4 are already available. The exit conditions below d
 | 3. Window and controls | Custom frame, toolbar, keyboard access, fullscreen, preferences | Pass the Windows 10/11, DPI, keyboard, and monitor checks. |
 | 4. Photo release | Remaining photo formats, slideshow, file actions, error recovery | Verify the published format matrix and file safety. Record performance gaps and resolve release blockers. |
 | 5. Public distribution | License, dependency notices, optional file association registration and packaging | Decide portable versus installer, validate a clean machine and removal, and complete name and license review before public release. |
-| 6. Video | Mixed-folder prototype, then expanded playback | Demonstrate stop/seek correctness and verify the photo-only startup path is unchanged. |
+| 6. Video | Mixed folders and on-demand playback in development | Demonstrate stop/seek correctness and verify the photo-only startup path is unchanged. |
 
 Portable builds and an optional per-user installer are available for testing under the [MIT License](../LICENSE). Public release still needs clean-machine and monitor validation, an endurance run, third-party notice review and a distribution decision.

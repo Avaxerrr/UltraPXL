@@ -9,6 +9,7 @@ pub struct Tile {
     pub delta: isize,
     pub image: Option<Arc<Image>>,
     pub pending: bool,
+    pub video: bool,
 }
 /// Exact 8-bit working-space counts. Fully transparent samples have
 /// no recoverable color. The last channel is Rec. 709 luma.
@@ -50,7 +51,7 @@ struct Job {
     info: bool,
     histogram: bool,
     tiles: Vec<(isize, PathBuf)>,
-    photo: Arc<Photo>,
+    photo: Option<Arc<Photo>>,
 }
 fn metadata(path: &Path) -> Rows {
     let mut rows = Vec::new();
@@ -151,8 +152,11 @@ fn spawn() -> Mailbox<Job> {
                 }
             }
         };
-        if !job.tiles.is_empty() && job.cancel.current() {
-            send(Reply::Thumbnail(0, thumbnail(&job.photo.image)));
+        if !job.tiles.is_empty()
+            && job.cancel.current()
+            && let Some(photo) = &job.photo
+        {
+            send(Reply::Thumbnail(0, thumbnail(&photo.image)));
         }
         let mut decoder = Decoder::default();
         if job.info && job.cancel.current() && revision(&job.path) == Some(job.rev) {
@@ -162,7 +166,8 @@ fn spawn() -> Mailbox<Job> {
             }
         }
         if job.histogram
-            && let Some(bins) = histogram(&job.photo.image, &job.cancel)
+            && let Some(photo) = &job.photo
+            && let Some(bins) = histogram(&photo.image, &job.cancel)
         {
             send(Reply::Histogram(bins));
         }
@@ -172,7 +177,7 @@ fn spawn() -> Mailbox<Job> {
             if !job.cancel.current() {
                 break;
             }
-            if *delta == 0 {
+            if *delta == 0 && !video::supported(path) {
                 continue;
             }
             let limit = thumbnail_limit(budget());
@@ -184,7 +189,9 @@ fn spawn() -> Mailbox<Job> {
             {
                 cached.clone()
             } else {
-                let image = if ultrapxl_image::camera_raw(path) {
+                let image = if video::supported(path) {
+                    video::thumbnail(path, &job.cancel).map(Into::into)
+                } else if ultrapxl_image::camera_raw(path) {
                     // The camera preview decoder can allocate up to 32 MiB.
                     if limit < ultrapxl_image::MAX_PREVIEW_BYTES || rev.bytes > limit as u64 {
                         continue;
@@ -196,7 +203,7 @@ fn spawn() -> Mailbox<Job> {
                 let Some(image) = image else {
                     continue;
                 };
-                if revision(path) != Some(rev) {
+                if !job.cancel.current() || revision(path) != Some(rev) {
                     continue;
                 }
                 let tile = thumbnail(&image);
@@ -234,7 +241,7 @@ impl Extras {
         &mut self,
         window: usize,
         gallery: &ultrapxl_core::Gallery,
-        photo: &Arc<Photo>,
+        photo: Option<&Arc<Photo>>,
         info: bool,
         capacity: usize,
         histogram: bool,
@@ -266,12 +273,13 @@ impl Extras {
                         delta,
                         image: None,
                         pending: true,
+                        video: video::supported(item),
                     });
                 }
             }
             tiles.sort_by_key(|(d, _)| d.unsigned_abs());
         }
-        if info {
+        if info && let Some(photo) = photo {
             self.rows = vec![
                 (
                     "Dimensions",
@@ -294,13 +302,13 @@ impl Extras {
         self.worker.get_or_insert_with(spawn).send(Job {
             window,
             path: path.to_owned(),
-            rev: photo.revision,
+            rev: photo.map(|p| p.revision).unwrap_or_default(),
             reply,
             cancel: self.cancel.clone(),
             info,
             histogram,
             tiles,
-            photo: photo.clone(),
+            photo: photo.cloned(),
         });
     }
     pub fn drain(&mut self) -> bool {

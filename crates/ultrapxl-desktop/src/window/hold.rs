@@ -16,6 +16,9 @@ enum Phase {
 }
 
 impl HeldKey {
+    pub fn repeating(&self) -> bool {
+        self.phase != Phase::Pressed
+    }
     fn begin_repeat(&mut self, key: u16) -> bool {
         if key != self.key || self.phase != Phase::Pressed {
             return false;

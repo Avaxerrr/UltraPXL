@@ -1,4 +1,4 @@
-# Image formats and limits
+# Media formats and limits
 
 [Project home](../README.md) · [Camera RAW](#camera-raw) · [Size limits](#size-limits) · [Photo quality and browsing](#photo-quality-and-browsing) · [Color management](color-management.md)
 
@@ -21,6 +21,14 @@
 For a multipage TIFF or icon, the right-click menu also lists previous and next page or icon. The current position appears beside the image dimensions. Copy and Print use the selected page. File actions such as moving to the Recycle Bin apply to the entire file.
 
 For supported HDR AVIF, 16-bit PNG, Radiance and OpenEXR stills, right-click and choose **Inspect → High precision on HDR display**. This experimental fullscreen view requires Windows HDR. **Esc** restores the usual SDR view. Read the [color and format limits](color-management.md#high-precision-inspection) before using it to judge exposure.
+
+## Local video
+
+The development build recognizes MP4, M4V, MOV, MKV, WebM, AVI, ASF, WMV, MPEG program and transport streams (including TS, MTS and M2TS), VOB, FLV, F4V, OGV, OGM, 3GP, 3G2, DivX, MXF, RM, RMVB, DV, MJPEG, Y4M, IVF, WTV, DVR-MS and selected elementary streams. See the [extension list](../crates/ultrapxl-desktop/src/runtime/video.rs) and [playback controls](interface.md#video-playback).
+
+Playback needs the [optional mpv runtime](../CONTRIBUTING.md#video-setup). The files in a container determine whether its picture, audio and subtitles can play. See [tested codec combinations](verification.md#local-video-playback). For eligible local videos, UltraPXL uses Windows thumbnails when available and can extract a preview with mpv when Windows has none. Unknown durations, incomplete indexes and raw streams can limit seeking. Unsupported files remain navigable. Reload with **F2** after fixing a file or installing the runtime.
+
+This is a local file player. Streaming services, DRM, disc menus, audio-only playback and HDR display fidelity are outside this test matrix. The photo color pipeline and memory budgets apply only to images.
 
 ## Camera RAW
 
