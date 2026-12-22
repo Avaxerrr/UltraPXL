@@ -100,6 +100,12 @@ fn finish_press(v: &mut Viewer, (x, y): (f32, f32)) -> Option<ui::Button> {
 /// Capture normally sends a client release even when the press began on
 /// the caption. Both message paths consume the same press exactly once.
 pub(super) fn release(hwnd: HWND, point: (f32, f32)) {
+    if with(|a| a.viewer.video_click()) {
+        // SAFETY: window-owned timer, cancelled by double-click or navigation.
+        unsafe {
+            SetTimer(hwnd, VIDEO_CLICK, GetDoubleClickTime(), None);
+        }
+    }
     let clicked = with(|a| {
         video::slider(&mut a.viewer, point.0, true);
         finish_press(&mut a.viewer, point)
@@ -140,14 +146,18 @@ pub(super) fn pointer_move(hwnd: HWND, p: POINT) {
             }
         }
         if let Some((old_x, old_y)) = v.drag {
-            let before = v.view.center();
-            v.view.pan(x - old_x, y - old_y);
-            v.drag = Some((x, y));
-            changed |= v.view.center() != before;
+            if v.video().is_some() {
+                v.drag_video(x, y);
+            } else {
+                let before = v.view.center();
+                v.view.pan(x - old_x, y - old_y);
+                v.drag = Some((x, y));
+                changed |= v.view.center() != before;
+            }
         }
         let hover = if v.drag.is_some() { None } else { v.hit(x, y) };
         if v.video().is_some() {
-            let preview = if hover == Some(Seek) && v.pressed.is_none() {
+            let preview = if hover == Some(Seek) && v.pressed.is_none() && a.panel.is_none() {
                 v.model().slider(Seek, x / v.scale)
             } else {
                 None

@@ -1,5 +1,5 @@
-//! An input-transparent native canvas. Keep synchronous Win32 calls outside
-//! the App borrow, and never reuse a host across gallery generations.
+//! An input-transparent native canvas. A warm player keeps its host hidden
+//! between movies. Keep synchronous Win32 calls outside the App borrow.
 use super::*;
 
 pub(super) struct Surface {
@@ -17,10 +17,15 @@ pub(super) fn sync(parent: HWND) {
             None
         }
     });
+    let mut reuse = null_mut();
     if let Some(s) = retired {
+        let warm = with(|a| a.viewer.parked_video());
         unsafe {
             KillTimer(parent, START_VIDEO);
-            if !s.hwnd.is_null() {
+            if warm && !s.hwnd.is_null() {
+                ShowWindow(s.hwnd, SW_HIDE);
+                reuse = s.hwnd;
+            } else if !s.hwnd.is_null() {
                 DestroyWindow(s.hwnd);
             }
         }
@@ -30,15 +35,15 @@ pub(super) fn sync(parent: HWND) {
         if a.surface.is_none() && v.video().is_some() && v.error.is_none() {
             a.surface = Some(Surface {
                 generation: v.gallery.generation(),
-                hwnd: null_mut(),
+                hwnd: reuse,
                 bounds: None,
             });
-            return Some(if v.gallery.is_scanning() {
-                1
-            } else if a.held.as_ref().is_some_and(hold::HeldKey::repeating) {
+            return Some(if a.held.as_ref().is_some_and(hold::HeldKey::repeating) {
                 165
+            } else if v.gallery.is_scanning() || v.parked_video() {
+                1
             } else {
-                75
+                45
             });
         }
         None
@@ -60,6 +65,7 @@ pub(super) fn sync(parent: HWND) {
         (surface.bounds.replace(bounds) != Some(bounds)).then_some((surface.hwnd, bounds))
     });
     if let Some((hwnd, [x, y, w, h])) = change {
+        with(|a| a.viewer.resize_video_picture(w, h));
         unsafe {
             SetWindowPos(hwnd, HWND_TOP, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
@@ -68,6 +74,19 @@ pub(super) fn sync(parent: HWND) {
 pub(super) fn start(parent: HWND) {
     unsafe {
         KillTimer(parent, START_VIDEO);
+    }
+    if with(|a| {
+        if let Some(s) = &a.surface
+            && s.generation == a.viewer.gallery.generation()
+            && !s.hwnd.is_null()
+            && a.viewer.parked_video()
+        {
+            a.viewer.start_video(s.hwnd as usize);
+            return true;
+        }
+        false
+    }) {
+        return;
     }
     let Some((w, h)) = with(|a| {
         let s = a.surface.as_ref()?;
@@ -85,7 +104,7 @@ pub(super) fn start(parent: HWND) {
             WS_EX_NOPARENTNOTIFY,
             w!("STATIC"),
             null(),
-            WS_CHILD | WS_DISABLED | WS_CLIPCHILDREN,
+            WS_CHILD | WS_DISABLED | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
             0,
             0,
             w,
@@ -115,4 +134,31 @@ pub(super) fn slider(v: &mut Viewer, x: f32, finish: bool) -> bool {
         return true;
     }
     false
+}
+
+pub(super) fn deliver_capture(hwnd: HWND) {
+    use runtime::video::capture::Output;
+    let Some(output) = with(|a| a.viewer.take_capture()) else {
+        return;
+    };
+    // File dialogs and clipboard ownership can pump messages. Never keep
+    // the App borrow alive while Windows handles either operation.
+    match output {
+        Output::Copy(frame) => {
+            if shell::copy_frame(hwnd, &frame) {
+                with(|a| a.viewer.video_feedback("Frame copied"));
+            }
+        }
+        Output::Save(bytes) => {
+            if let Some((source, time)) = with(|a| a.viewer.capture_source()) {
+                let path = shell::save_frame(hwnd, &source, time);
+                with(|a| a.viewer.save_capture(path, bytes));
+            }
+        }
+        Output::Saved => with(|a| a.viewer.video_feedback("Frame saved")),
+        Output::Failed => shell::warn(hwnd, "Could not capture or save this video frame."),
+    }
+    if with(|a| a.viewer.follow_video(a.prefs.playback.after)) {
+        refresh(hwnd);
+    }
 }

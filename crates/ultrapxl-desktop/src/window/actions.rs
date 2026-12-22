@@ -45,37 +45,56 @@ fn popup(hwnd: HWND, transport: bool) {
 pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
     hold::cancel(hwnd);
     match cmd {
+        SaveFrame | Copy if with(|a| a.viewer.video().is_some()) => {
+            slides(hwnd, false);
+            with(|a| a.viewer.capture_frame(cmd == SaveFrame));
+        }
+        Aspect(_) | Fit | Actual | Click(ZoomIn | ZoomOut | Left | Right)
+            if with(|a| a.viewer.video().is_some()) =>
+        {
+            with(|a| a.viewer.video_picture(cmd));
+        }
         Video(action) => {
             slides(hwnd, false);
             with(|a| a.viewer.transport(action));
+            adjust::redraw();
         }
+        VideoEnd(mode) => with(|a| {
+            if a.viewer.video().is_some_and(|s| s.looping) {
+                a.viewer.transport(commands::Transport::Loop);
+            }
+            a.prefs.playback.after = mode;
+        }),
+        RememberPositions => with(|a| {
+            a.prefs.playback.remember = !a.prefs.playback.remember;
+            a.viewer.remember_positions(a.prefs.playback.remember);
+        }),
         Click(Transport) => dispatch(hwnd, Video(commands::Transport::Toggle)),
         Click(Mute) => dispatch(hwnd, Video(commands::Transport::Mute)),
         Click(Loop) => dispatch(hwnd, Video(commands::Transport::Loop)),
-        Click(Rewind | Forward) => dispatch(
-            hwnd,
-            Video(commands::Transport::Skip(if cmd == Click(Rewind) {
-                -10
+        Click(Clock) | SetSkip(_) => with(|a| {
+            let p = &mut a.prefs.playback;
+            if let SetSkip(seconds) = cmd {
+                p.skip = seconds.clamp(1, 999);
             } else {
-                10
-            })),
-        ),
-        Click(Captions) => dispatch(hwnd, Video(commands::Transport::Cycle(true))),
-        Click(Rate) => {
-            let speed = with(|a| a.viewer.video().map(|s| s.speed)).unwrap_or(100);
+                p.precise = !p.precise;
+            }
+            a.viewer.configure_time(p.skip, p.precise);
+        }),
+        Click(Rewind | Forward) => {
+            let seconds = i32::from(with(|a| a.prefs.playback.skip));
             dispatch(
                 hwnd,
-                Video(commands::Transport::Rate(match speed {
-                    100 => 125,
-                    125 => 150,
-                    150 => 175,
-                    175 => 200,
-                    200 => 50,
-                    50 => 75,
-                    _ => 100,
+                Video(commands::Transport::Skip(if cmd == Click(Rewind) {
+                    -seconds
+                } else {
+                    seconds
                 })),
             );
         }
+        Click(Captions) => dispatch(hwnd, Video(commands::Transport::Cycle(true))),
+        Click(Rate) => adjust::toggle(hwnd, ui::adjustment::Kind::Speed),
+        SkipOptions => adjust::toggle(hwnd, ui::adjustment::Kind::Skip),
         Click(Tracks) => popup(hwnd, true),
         LoadSub => {
             if let Some(path) = shell::open(hwnd, true) {

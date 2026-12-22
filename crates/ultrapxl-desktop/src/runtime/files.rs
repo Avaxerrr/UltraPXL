@@ -24,6 +24,14 @@ pub struct Revision {
 }
 
 impl Revision {
+    // No paths in playback history. A changed or replaced file starts fresh.
+    pub(crate) fn position_key(self) -> Option<u64> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        (self.identity?, self.created, self.written, self.bytes).hash(&mut hash);
+        Some(hash.finish())
+    }
+
     pub fn identifiable(self) -> bool {
         self.identity.is_some()
     }
@@ -125,6 +133,20 @@ pub(crate) fn local_revision(path: &Path) -> Option<Revision> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn saved_position_follows_a_file_revision_only() {
+        let mut rev = Revision::default();
+        assert!(rev.position_key().is_none());
+        rev.identity = Some((1, 2));
+        let key = rev.position_key().unwrap();
+        rev.changed += 1;
+        assert_eq!(Some(key), rev.position_key());
+        rev.written += 1;
+        assert_ne!(Some(key), rev.position_key());
+        rev.written -= 1;
+        rev.identity = Some((1, 3));
+        assert_ne!(Some(key), rev.position_key());
+    }
 
     #[test]
     fn background_reads_reject_cloud_stubs_and_unc_paths() {

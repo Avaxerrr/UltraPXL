@@ -32,7 +32,7 @@ Run `UltraPXL.exe` and drop in a photo. Double-click to fit the image, press **F
 
 Build from this checkout and run `.\tools\Install-Video.ps1` once to add the [optional mpv player](CONTRIBUTING.md#video-setup). Keep the `video` folder beside `UltraPXL.exe`. This feature is newer than the 0.1.26 download.
 
-Open or drop a [local video](docs/formats.md#local-video). Playback starts muted. Press **M** for sound, **Space** to pause or replay, **J / L** to seek and **Left / Right** to browse the folder. See [all playback controls](docs/interface.md#video-playback).
+Open or drop a [local video](docs/formats.md#local-video). Playback starts muted on first use. Press **M** for sound, **Space** to pause or replay, **J / L** to seek and **Left / Right** to browse the folder. Hover over the timeline to preview a frame or drag to scrub. Click elapsed time for milliseconds, right-click a circular arrow to set the skip interval, hover over the speaker for volume and click the speed label to enter a precise rate. Copy a frame with **Ctrl+C** or save it with **Ctrl+S**. The **⋯** menu includes optional resume, continuous playback and [picture controls](docs/interface.md#video-playback).
 
 ## Documentation
 

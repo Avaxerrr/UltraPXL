@@ -2,22 +2,37 @@
 use super::*;
 use Button::*;
 pub(super) const HEIGHT: f32 = 78.;
-fn clock(seconds: f64) -> String {
-    let t = seconds.max(0.) as u64;
-    if t >= 3600 {
+fn clock(seconds: f64, precise: bool) -> String {
+    let ms = (seconds.max(0.) * 1000.).round() as u64;
+    let t = if precise {
+        ms / 1000
+    } else {
+        seconds.max(0.) as u64
+    };
+    let mut text = if t >= 3600 {
         format!("{}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60)
     } else {
         format!("{}:{:02}", t / 60, t % 60)
+    };
+    if precise {
+        text.push_str(&format!(".{:03}", ms % 1000));
     }
+    text
+}
+fn inset(duration: f64) -> f32 {
+    if duration >= 3599.9995 { 98. } else { 76. }
 }
 pub(super) fn controls(m: &Model<'_>, out: &mut Vec<Control>) {
     let Some(s) = m.video else { return };
     let y = m.h - 28.;
+    let pad = inset(s.duration);
     let mut add = |id, x, width, enabled| {
         out.push(Control {
             id,
             bounds: if id == Seek {
-                rect(70., m.h - HEIGHT + 2., m.w - 140., 26.)
+                rect(pad, m.h - HEIGHT + 2., (m.w - pad * 2.).max(14.), 26.)
+            } else if id == Clock {
+                rect(0., m.h - HEIGHT + 2., pad, 26.)
             } else {
                 rect(x - width / 2., y - 18., width, 36.)
             },
@@ -25,14 +40,12 @@ pub(super) fn controls(m: &Model<'_>, out: &mut Vec<Control>) {
         })
     };
     let ok = m.error.is_none();
+    add(Clock, 0., 0., true);
     add(Seek, 0., 0., s.ready && s.duration > 0.);
     add(Mute, 25., 34., ok && s.audio());
-    if m.w >= 550. {
-        add(Volume, 85., 84., ok && s.audio());
-    }
-    if m.w >= 840. && !m.fullscreen {
-        add(Strip, 157., 36., true);
-        add(Details, 193., 36., ok);
+    if m.w >= 520. && !m.fullscreen {
+        add(Strip, 64., 36., true);
+        add(Details, 102., 36., ok);
     }
     let x = m.w / 2.;
     let skip = m.w >= 580.;
@@ -63,8 +76,23 @@ pub(super) fn controls(m: &Model<'_>, out: &mut Vec<Control>) {
 }
 
 impl Model<'_> {
+    pub fn timeline_preview(&self, scale: f32, ms: u64) -> Option<([i32; 4], String)> {
+        let v = self.video?;
+        let pad = inset(v.duration) + 6.;
+        let x = v.preview? as f32 * (self.w - 2. * pad) + pad;
+        let width = 164.;
+        let height = 118.;
+        let left = (x - width / 2.).clamp(6., (self.w - width - 6.).max(6.));
+        let top = self.h - HEIGHT - height - 3.;
+        if top < 0. || self.w < width + 12. {
+            return None;
+        }
+        let bounds = [left, top, width, height].map(|n| (n * scale).round() as i32);
+        Some((bounds, clock(ms as f64 / 1000., true)))
+    }
+
     pub fn slider(&self, id: Button, x: f32) -> Option<f64> {
-        if self.video.is_none() || !matches!(id, Seek | Volume) {
+        if self.video.is_none() || id != Seek {
             return None;
         }
         let r = Layout::new(self)
@@ -81,51 +109,76 @@ pub(super) fn footer(p: &Paint<'_>, m: &Model<'_>, c: &Palette) {
     let top = m.h - HEIGHT;
     p.fill(rect(0., top, m.w, HEIGHT), 0., c.title);
     p.fill(rect(0., top, m.w, 1.), 0., c.edge);
+    let pad = inset(s.duration);
+    let precise = s.precise || s.inspect_time;
+    let elapsed = if let Some(preview) = s.preview {
+        preview * s.duration
+    } else if s.ended && s.duration > 0. {
+        s.duration
+    } else {
+        s.time
+    };
     p.center(
-        &clock(if let Some(preview) = s.preview {
-            preview * s.duration
-        } else if s.ended && s.duration > 0. {
-            s.duration
-        } else {
-            s.time
-        }),
-        Style::Caption,
-        if s.preview.is_some() {
+        &clock(elapsed, precise),
+        Style::Time,
+        if s.preview.is_some() || m.hover == Some(Clock) {
             c.accent
         } else {
             c.text
         },
-        38.,
+        pad * 0.5 + 2.,
         top + 15.,
     );
     let end = if s.duration > 0. {
-        clock(s.duration)
+        clock(s.duration, precise)
     } else {
         "–:––".into()
     };
-    p.center(&end, Style::Caption, c.muted, m.w - 38., top + 15.);
-    if m.w >= 960. {
+    p.center(&end, Style::Time, c.muted, m.w - pad * 0.5 - 2., top + 15.);
+    let left = if m.w >= 520. && !m.fullscreen {
+        130.
+    } else {
+        53.
+    };
+    let room = m.w / 2. - if m.w >= 580. { 116. } else { 76. } - left;
+    if room >= 52. {
+        let width = |label: &str| p.text.width(label, Style::Caption);
         let label = match m.focus.or(m.hover) {
-            Some(Volume | Mute) if s.audio() => {
+            Some(Mute) if s.audio() => {
                 if s.sound.muted {
                     "Muted".into()
                 } else {
                     format!("{}%", s.sound.volume)
                 }
             }
+            Some(id @ (Rewind | Forward)) => format!("{} {} s", m.control_label(id), s.skip),
             Some(id) if !matches!(id, Open | Minimize | Maximize | Close | Menu) => {
                 m.control_label(id).into()
             }
+            _ if !m.memory.is_empty() && !m.fullscreen && width(m.memory) <= room => {
+                let both = format!("{}    {}", m.position, m.memory);
+                if !m.position.is_empty() && width(&both) <= room {
+                    both
+                } else {
+                    m.memory.into()
+                }
+            }
             _ => m.position.into(),
         };
-        p.label(&label, Style::Caption, c.muted, 232., m.h - 28.);
+        p.label(
+            &shorten(&label, room, width),
+            Style::Caption,
+            c.muted,
+            left,
+            m.h - 28.,
+        );
     }
 }
 pub(super) fn button(p: &Paint<'_>, m: &Model<'_>, c: &Palette, b: &Control) -> Result<bool> {
     let Some(s) = m.video else { return Ok(false) };
     if !matches!(
         b.id,
-        Seek | Volume | Transport | Mute | Forward | Rewind | Loop | Rate | Captions | Tracks
+        Seek | Clock | Transport | Mute | Forward | Rewind | Loop | Rate | Captions | Tracks
     ) {
         return Ok(false);
     }
@@ -140,14 +193,11 @@ pub(super) fn button(p: &Paint<'_>, m: &Model<'_>, c: &Palette, b: &Control) -> 
     } else {
         c.text
     };
-    if matches!(b.id, Seek | Volume) {
-        let progress = if b.id == Volume {
-            if s.sound.muted {
-                0.
-            } else {
-                s.sound.volume as f32 / 100.
-            }
-        } else if s.ended {
+    if b.id == Clock {
+        return Ok(true);
+    }
+    if b.id == Seek {
+        let progress = if s.ended {
             1.
         } else {
             (s.time / s.duration.max(0.001)).clamp(0., 1.) as f32
@@ -223,21 +273,34 @@ pub(super) fn button(p: &Paint<'_>, m: &Model<'_>, c: &Palette, b: &Control) -> 
                 line(3., -3., 9., 3.);
                 line(3., 3., 9., -3.);
             } else {
-                line(3., -3., 4., 0.);
-                line(4., 0., 3., 3.);
-                if s.sound.volume >= 50 {
-                    line(7., -6., 9., 0.);
-                    line(9., 0., 7., 6.);
+                let waves = match s.sound.volume {
+                    0..=33 => 1,
+                    34..=66 => 2,
+                    _ => 3,
+                };
+                let color = if s.sound.volume > 100 { c.boost } else { ink };
+                for i in 0..waves {
+                    let h = 2.6 + 2.2 * i as f32;
+                    let dx = 1.6 + 2.65 * i as f32;
+                    p.arc(at(dx, -h), at(dx, h), h * 1.5, true, false, color)?;
                 }
             }
         }
         Rewind | Forward => {
             let d = if b.id == Forward { 1. } else { -1. };
-            p.center("10", Style::Meta, ink, x, y + 2.);
-            line(-8. * d, -6., -5. * d, -9.);
-            line(-5. * d, -9., 7. * d, -9.);
-            line(7. * d, -9., 3. * d, -12.);
-            line(7. * d, -9., 3. * d, -6.);
+            p.arc(at(9.53 * d, -4.5), at(0., -10.), 11., d > 0., true, ink)?;
+            p.polygon(&[at(-d, -14.), at(5. * d, -10.), at(-d, -6.)], ink)?;
+            p.center(
+                &s.skip.to_string(),
+                if s.skip > 99 {
+                    Style::Skip
+                } else {
+                    Style::Meta
+                },
+                ink,
+                x,
+                y + 1.,
+            );
         }
         Rate => p.center(
             &format!("{}×", s.speed as f32 / 100.),
@@ -262,4 +325,14 @@ pub(super) fn button(p: &Paint<'_>, m: &Model<'_>, c: &Palette, b: &Control) -> 
         _ => {}
     }
     Ok(true)
+}
+
+#[test]
+fn precision_rolls_over_and_keeps_the_scrub_target_stable() {
+    assert_eq!(clock(59.9996, true), "1:00.000");
+    assert_eq!(clock(59.9996, false), "0:59");
+    assert_eq!(clock(3601.012, true), "1:00:01.012");
+    assert_eq!(clock(-1., true), "0:00.000");
+    assert_eq!(clock(1. / 30., true), "0:00.033");
+    assert_eq!(inset(3.), inset(3599.));
 }

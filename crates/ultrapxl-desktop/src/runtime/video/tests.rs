@@ -9,11 +9,37 @@ impl Session {
             Self {
                 tx,
                 rx,
+                selection: 0,
                 child: Arc::default(),
             },
             commands,
         )
     }
+}
+
+#[test]
+fn replacing_a_movie_discards_old_frames_and_eof_notifications() {
+    let (mut s, commands) = Session::record_commands();
+    let (events, rx) = mpsc::channel();
+    s.rx = rx;
+    for message in [
+        json!({"event":"playback-restart"}),
+        json!({"name":"eof-reached","data":true}),
+        json!({"name":"time-pos","data":71.0}),
+    ] {
+        events.send((0, Event::Message(message))).unwrap();
+    }
+    let path = Path::new(r"C:\Video\第二部.mkv");
+    assert!(s.replace(path));
+    assert_eq!(
+        commands.try_recv().unwrap(),
+        json!(["loadfile", path, "replace"])
+    );
+    assert!(s.next().is_none());
+    events
+        .send((1, Event::Message(json!({"event":"playback-restart"}))))
+        .unwrap();
+    assert!(matches!(s.next(),Some(Event::Message(v)) if v["event"]=="playback-restart"));
 }
 
 #[test]
@@ -31,14 +57,22 @@ fn extensions_keep_subtitles_and_stills_out_of_video() {
 
 fn check_rotated_previews(dir: &Path) {
     let cancel = ultrapxl_image::Cancellation::default();
+    let mut strip = preview::Strip::default();
     for codec in ["libx264", "libx265"] {
         for angle in [90, 270] {
             let path = dir.join(format!("{codec}-{angle}.mp4"));
-            let image = decode_thumbnail(&path, &cancel).expect("rotated video preview");
+            let image = strip.decode(&path, &cancel).expect("rotated video preview");
             assert_eq!((image.width, image.height), (72, 128), "{path:?}");
             // Check entire rows away from the red/blue boundary. Sampling a
             // few pixels can miss repeated bands caused by a wrong row pitch.
-            for (y, row) in image.pixels.as_chunks::<{ 72 * 4 }>().0.iter().enumerate() {
+            for (y, row) in image
+                .as_bgra()
+                .unwrap()
+                .as_chunks::<{ 72 * 4 }>()
+                .0
+                .iter()
+                .enumerate()
+            {
                 if (60..68).contains(&y) {
                     continue;
                 }
@@ -60,11 +94,35 @@ fn check_rotated_previews(dir: &Path) {
     }
 }
 
+fn check_timeline(path: PathBuf) {
+    let mut timeline = preview::Timeline::start(0, path).unwrap();
+    let mut frame_at = |fraction: f64| {
+        let start = Instant::now();
+        loop {
+            if let Some((ms, frame)) = timeline.update(fraction, 9.) {
+                assert!((ms as f64 - fraction * 9000.).abs() < 41.);
+                assert_eq!((frame.width, frame.height), (192, 108));
+                return frame;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "hover at {fraction}"
+            );
+            std::thread::sleep(Duration::from_millis(4));
+        }
+    };
+    let first = frame_at(0.15);
+    let last = frame_at(0.85);
+    assert_ne!(first.as_bgra(), last.as_bgra());
+    assert!(Arc::ptr_eq(&first, &frame_at(0.15)));
+}
+
 #[test]
 #[ignore = "run tools/Test-Video.ps1 with the optional playback runtime"]
 fn silent_playback() {
     let dir = PathBuf::from(std::env::var_os("ULTRAPXL_VIDEO_DIR").unwrap());
     check_rotated_previews(&dir.join("previews"));
+    check_timeline(dir.join("02.mp4"));
     // SAFETY: hidden, thread-owned window with no user data. Pump messages
     // while mpv creates its child, just as the viewer's window thread does.
     unsafe {
@@ -83,21 +141,22 @@ fn silent_playback() {
             std::ptr::null(),
         );
         assert!(!hwnd.is_null());
-        let mut paths = std::fs::read_dir(dir)
+        let mut paths = std::fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().path())
             .filter(|p| supported(p))
             .collect::<Vec<_>>();
         paths.sort();
         assert_eq!(paths.len(), 13);
+        let mut strip = preview::Strip::default();
         for path in paths {
-            let preview = decode_thumbnail(&path, &ultrapxl_image::Cancellation::default());
+            let preview = strip.decode(&path, &ultrapxl_image::Cancellation::default());
             if path.ends_with("broken.mp4") {
                 assert!(preview.is_none());
             } else {
                 let image = preview.expect("missing video frame");
                 assert_eq!((image.width, image.height), (128, 72));
-                let pixels = image.pixels.as_chunks::<4>().0;
+                let pixels = image.as_bgra().unwrap().as_chunks::<4>().0;
                 assert!(pixels.iter().all(|p| p[3] == 255));
                 assert!(pixels.iter().any(|p| p[2] > 180 && p[0] < 80));
                 assert!(pixels.iter().any(|p| p[0] > 180 && p[2] < 80));
@@ -191,7 +250,156 @@ fn silent_playback() {
                 assert!(start.elapsed().as_secs() < 8, "{file} {state}");
                 std::thread::sleep(Duration::from_millis(3));
             }
+            if path.ends_with("02.mp4") {
+                check_capture(&s);
+            }
         }
+        drop(strip);
+        check_switches(hwnd, &dir);
         DestroyWindow(hwnd);
     }
+}
+
+fn check_capture(session: &Session) {
+    use capture::{Capture, Output};
+    session.send(json!(["set_property", "pause", true]));
+    for save in [false, true] {
+        let (capture, cmd) = Capture::start(0, save).unwrap();
+        session.send(cmd);
+        let start = Instant::now();
+        loop {
+            // SAFETY: dispatch messages for this test's hidden host while
+            // the player reads its surface. Never touch the clipboard.
+            unsafe {
+                let mut msg = MSG::default();
+                while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    DispatchMessageW(&msg);
+                }
+            }
+            if let Some(output) = capture.poll() {
+                let image = match output {
+                    Output::Copy(image) if !save => image,
+                    Output::Save(bytes) if save => ultrapxl_image::Decoder::video_frame(
+                        &bytes,
+                        8 << 20,
+                        &ultrapxl_image::Cancellation::default(),
+                    )
+                    .unwrap(),
+                    _ => panic!("frame capture failed"),
+                };
+                assert_eq!((image.width, image.height), (1280, 720));
+                assert!(
+                    image
+                        .as_bgra()
+                        .unwrap()
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|p| p[2] > 180 && p[0] < 80)
+                );
+                break;
+            }
+            assert!(start.elapsed().as_secs() < 5);
+            std::thread::sleep(Duration::from_millis(3));
+        }
+    }
+}
+
+// Exercise the same IPC connection across changes in codec, resolution,
+// tracks and direction. Each test source contains silence or no sound.
+fn check_switches(hwnd: HWND, dir: &Path) {
+    let clips = [
+        ("02.mp4", "h264", "aac"),
+        ("switch/vp8.webm", "vp8", "vorbis"),
+        ("switch/archive.mkv", "ffv1", "flac"),
+        ("switch/avc.mp4", "h264", "ac3"),
+        ("switch/legacy.avi", "mpeg4", "mp3"),
+        ("switch/hevc.mkv", "hevc", "eac3"),
+        ("04.mkv", "hevc", ""),
+        ("06.mp4", "av1", ""),
+        ("tracks.mkv", "h264", "aac"),
+    ];
+    let rounds = std::env::var("ULTRAPXL_SWITCH_ROUNDS")
+        .ok()
+        .and_then(|n| n.parse::<usize>().ok())
+        .unwrap_or(1)
+        .clamp(1, 100);
+    let mut session = Session::start(hwnd as usize, hwnd as usize, dir.join(clips[0].0)).unwrap();
+    let mut timings = vec![];
+    for (i, &(name, video, audio)) in clips
+        .iter()
+        .chain(clips.iter().rev())
+        .cycle()
+        .take(rounds * clips.len() * 2)
+        .enumerate()
+    {
+        let start = Instant::now();
+        if i > 0 {
+            session.park();
+            assert!(session.replace(&dir.join(name)));
+        }
+        let mut props = json!({});
+        let mut started = false;
+        let mut sought = false;
+        'clip: loop {
+            // SAFETY: pump the test thread's hidden window while mpv draws.
+            unsafe {
+                let mut msg = MSG::default();
+                while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    DispatchMessageW(&msg);
+                }
+            }
+            while let Some(event) = session.next() {
+                match event {
+                    Event::Error(e) => panic!("{name}: {e}"),
+                    Event::Message(v) if v["event"] == "property-change" => {
+                        props[v["name"].as_str().unwrap()] = v["data"].clone();
+                    }
+                    Event::Message(v) if v["event"] == "playback-restart" => {
+                        if !started {
+                            if i > 0 {
+                                timings.push(start.elapsed().as_millis());
+                                assert_eq!(props["pause"], true, "{name} {props}");
+                                assert!(props["duration"].as_f64().unwrap() > 2.);
+                            }
+                            session.send(json!(["seek", 1.25, "absolute+exact"]));
+                            started = true;
+                        } else if !sought {
+                            session.send(json!(["set_property", "pause", false]));
+                            sought = true;
+                        }
+                    }
+                    _ => (),
+                }
+                if sought && props["time-pos"].as_f64().unwrap_or(0.) > 1.35 {
+                    assert_eq!(props["video-format"], video, "{name} {props}");
+                    assert_eq!(
+                        props["audio-codec-name"].as_str().unwrap_or_default(),
+                        audio,
+                        "{name} {props}"
+                    );
+                    assert!(
+                        props["track-list"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|track| track["type"] == "video")
+                    );
+                    break 'clip;
+                }
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(8),
+                "switch {i} {name}: {props}"
+            );
+            std::thread::sleep(Duration::from_millis(3));
+        }
+    }
+    timings.sort_unstable();
+    println!(
+        "{} replacements, median {} ms, p95 {} ms",
+        timings.len(),
+        timings[timings.len() / 2],
+        timings[timings.len() * 95 / 100]
+    );
 }

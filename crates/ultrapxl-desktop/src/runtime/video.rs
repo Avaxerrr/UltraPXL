@@ -1,4 +1,4 @@
-//! One private duplex pipe and one disposable mpv process per selected movie.
+//! One private duplex pipe and one mpv process per consecutive run of movies.
 //! Only the child touches the stream, audio endpoint and video swap chain.
 use super::{Revision, revision};
 use serde_json::{Value, json};
@@ -7,7 +7,7 @@ use std::{
     io::{self, Read, Write},
     os::windows::{
         fs::OpenOptionsExt,
-        io::{AsRawHandle, FromRawHandle},
+        io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle},
         process::CommandExt,
     },
     path::{Path, PathBuf},
@@ -28,6 +28,7 @@ use windows_sys::Win32::{
 };
 
 pub const UPDATED: u32 = WM_APP + 21;
+pub mod capture;
 pub const EXTENSIONS: &[&str] = &[
     "mp4", "mov", "m4v", "mkv", "webm", "avi", "wmv", "asf", "mpeg", "mpg", "mpe", "ts", "mts",
     "m2ts", "m2v", "vob", "ogv", "ogm", "flv", "f4v", "3gp", "3g2", "divx", "mxf", "rm", "rmvb",
@@ -48,6 +49,51 @@ pub fn supported(path: &Path) -> bool {
 
 const FAILED: &str = "Playback failed. Check the file and video runtime.";
 const MISSING: &str = "Install video\\mpv.exe beside UltraPXL.";
+// Duplicate the handle, not the PID lookup. The UI can sample without
+// locking the playback session or competing with pipe I/O and child waits.
+static PLAYERS: Mutex<Vec<(u32, OwnedHandle)>> = Mutex::new(Vec::new());
+
+struct TrackedChild(Child);
+impl TrackedChild {
+    fn new(child: Child) -> Self {
+        if let Ok(handle) = child.as_handle().try_clone_to_owned() {
+            PLAYERS.lock().unwrap().push((child.id(), handle));
+        }
+        Self(child)
+    }
+}
+impl std::ops::Deref for TrackedChild {
+    type Target = Child;
+    fn deref(&self) -> &Child {
+        &self.0
+    }
+}
+impl std::ops::DerefMut for TrackedChild {
+    fn deref_mut(&mut self) -> &mut Child {
+        &mut self.0
+    }
+}
+impl Drop for TrackedChild {
+    fn drop(&mut self) {
+        PLAYERS.lock().unwrap().retain(|(id, _)| *id != self.0.id());
+    }
+}
+
+pub(super) fn include_players(
+    total: &mut windows_sys::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS_EX2,
+) {
+    for (_, handle) in PLAYERS.lock().unwrap().iter() {
+        if let Some(c) = super::process_memory(handle.as_raw_handle()) {
+            total.WorkingSetSize += c.WorkingSetSize;
+            if total.PrivateWorkingSetSize != 0 && c.PrivateWorkingSetSize != 0 {
+                total.PrivateWorkingSetSize += c.PrivateWorkingSetSize;
+            } else {
+                total.PrivateWorkingSetSize = 0;
+            }
+        }
+    }
+}
+
 pub enum Event {
     Opened(Revision),
     Message(Value),
@@ -55,8 +101,9 @@ pub enum Event {
 }
 pub struct Session {
     tx: mpsc::Sender<Value>,
-    rx: mpsc::Receiver<Event>,
-    child: Arc<Mutex<Option<Child>>>,
+    rx: mpsc::Receiver<(u64, Event)>,
+    selection: u64,
+    child: Arc<Mutex<Option<TrackedChild>>>,
 }
 impl Drop for Session {
     fn drop(&mut self) {
@@ -76,15 +123,16 @@ impl Session {
         std::thread::Builder::new()
             .name("video".into())
             .spawn(move || {
+                let selection = std::cell::Cell::new(0);
                 let notify = |e| {
-                    if events.send(e).is_ok() {
+                    if events.send((selection.get(), e)).is_ok() {
                         // SAFETY: no pointers or object ownership in the wakeup.
                         unsafe {
                             PostMessageW(window as HWND, UPDATED, 0, 0);
                         }
                     }
                 };
-                if let Err(msg) = run(&path, surface, &commands, &process, &notify) {
+                if let Err(msg) = run(&path, surface, &commands, &process, &selection, &notify) {
                     notify(Event::Error(msg));
                 }
                 let child = process.lock().unwrap().take();
@@ -93,13 +141,45 @@ impl Session {
                     let _ = child.wait();
                 }
             })?;
-        Ok(Self { tx, rx, child })
+        Ok(Self {
+            tx,
+            rx,
+            child,
+            selection: 0,
+        })
+    }
+    pub fn park(&self) -> bool {
+        self.send(json!(["set_property", "mute", true]));
+        self.send(json!(["set_property", "pause", true]));
+        // A large decode can leave full-size surfaces and codec pools behind.
+        // Retire them at a file boundary, never in the middle of playback.
+        if super::budget().bytes == 0 {
+            return false;
+        }
+        self.child.lock().unwrap().as_ref().is_some_and(|player| {
+            super::process_memory(player.as_raw_handle())
+                .is_some_and(|c| c.PrivateWorkingSetSize < 320 << 20 && c.PrivateUsage < 640 << 20)
+        })
+    }
+    pub fn replace(&mut self, path: &Path) -> bool {
+        let Some(path) = path.to_str() else {
+            return false;
+        };
+        self.selection += 1;
+        self.tx.send(json!(["loadfile", path, "replace"])).is_ok()
     }
     pub fn send(&self, command: Value) {
         let _ = self.tx.send(command);
     }
     pub fn next(&self) -> Option<Event> {
-        self.rx.try_recv().ok()
+        loop {
+            match self.rx.try_recv() {
+                Ok((id, event)) if id == self.selection => return Some(event),
+                Ok((_, Event::Error(_))) => return Some(Event::Error(FAILED)),
+                Ok(_) => continue,
+                Err(_) => return None,
+            }
+        }
     }
 }
 
@@ -140,7 +220,12 @@ fn pipe() -> io::Result<(File, File)> {
 }
 
 fn send(pipe: &mut File, cmd: Value) -> io::Result<()> {
-    writeln!(pipe, "{}", json!({"command":cmd}))
+    let id = match cmd[0].as_str() {
+        Some("screenshot-to-file") => 543,
+        Some("loadfile") => 2,
+        _ => 0,
+    };
+    writeln!(pipe, "{}", json!({"command":cmd,"request_id":id}))
 }
 
 fn player_command() -> io::Result<Command> {
@@ -190,7 +275,8 @@ fn run(
     path: &Path,
     surface: usize,
     commands: &mpsc::Receiver<Value>,
-    child: &Arc<Mutex<Option<Child>>>,
+    child: &Arc<Mutex<Option<TrackedChild>>>,
+    selection: &std::cell::Cell<u64>,
     notify: &impl Fn(Event),
 ) -> Result<(), &'static str> {
     let rev = revision(path).ok_or("File unavailable.")?;
@@ -209,12 +295,19 @@ fn run(
             "--input-ipc-client=fd://0",
             "--pause",
             "--mute=yes",
+            "--idle=yes",
+            "--screenshot-png-compression=1",
+            "--reset-on-next-file=video-zoom,video-pan-x,video-pan-y,video-rotate,video-aspect-override,loop-file,aid,sid,speed,af",
             "--osd-font-size=26",
             "--keep-open=yes",
             "--hwdec=auto-safe",
+            "--audio-pitch-correction=yes",
+            "--demuxer-readahead-secs=0.5",
             "--osd-level=1",
-            "--demuxer-max-bytes=32MiB",
-            "--demuxer-max-back-bytes=8MiB",
+            "--demuxer-max-bytes=12MiB",
+            "--demuxer-max-back-bytes=4MiB",
+            "--hwdec-extra-frames=3",
+            "--vd-lavc-threads=6",
         ])
         .arg(format!("--wid={surface}"))
         .arg("--")
@@ -227,12 +320,12 @@ fn run(
                 FAILED
             }
         })?;
-    *child.lock().unwrap() = Some(player);
+    *child.lock().unwrap() = Some(TrackedChild::new(player));
     #[cfg(test)]
     for (i, k) in ["avsync", "current-ao"].into_iter().enumerate() {
         send(&mut server, json!(["observe_property", 99 + i, k])).map_err(|_| FAILED)?;
     }
-    for (id, name) in [
+    const PROPERTIES: &[&str] = &[
         "time-pos",
         "duration",
         "pause",
@@ -245,13 +338,13 @@ fn run(
         "container-fps",
         "hwdec-current",
         "audio-params",
-    ]
-    .into_iter()
-    .enumerate()
-    {
+        "video-out-params/rotate",
+    ];
+    for (id, name) in PROPERTIES.iter().enumerate() {
         send(&mut server, json!(["observe_property", id, name])).map_err(|_| FAILED)?;
     }
-    let start = Instant::now();
+    let mut start = Instant::now();
+    let mut replacing = false;
     let mut loaded = false;
     let mut paused = false;
     let mut pending = Vec::new();
@@ -262,7 +355,7 @@ fn run(
         // While paused a seek completion can unlock the next drag preview.
         // Return to idle polling if a damaged stream never restarts.
         let delay = if seeking && interaction.elapsed() < Duration::from_secs(1) {
-            8
+            3
         } else if !loaded {
             12
         } else if interaction.elapsed() < Duration::from_millis(180) {
@@ -277,6 +370,17 @@ fn run(
             Ok(command) => {
                 interaction = Instant::now();
                 for cmd in std::iter::once(command).chain(commands.try_iter().take(32)) {
+                    if cmd[0] == "loadfile" {
+                        selection.set(selection.get() + 1);
+                        let path = Path::new(cmd[1].as_str().ok_or(FAILED)?);
+                        notify(Event::Opened(revision(path).ok_or("File unavailable.")?));
+                        replacing = true;
+                        loaded = false;
+                        paused = true;
+                        seeking = false;
+                        start = Instant::now();
+                        send(&mut server, json!(["show-text", "", 1])).map_err(|_| FAILED)?;
+                    }
                     seeking |= cmd[0] == "seek";
                     send(&mut server, cmd).map_err(|_| FAILED)?;
                 }
@@ -305,7 +409,32 @@ fn run(
                 let Ok(v) = serde_json::from_slice::<Value>(line) else {
                     continue;
                 };
+                // loadfile first ends the old entry. Suppress its queued
+                // position, EOF, track changes and restart until start-file.
+                if replacing {
+                    if v["request_id"] == 2 && v["error"] != "success" {
+                        return Err(FAILED);
+                    }
+                    if v["event"] == "start-file" {
+                        replacing = false;
+                    }
+                    continue;
+                }
                 match v["event"].as_str() {
+                    None if v["request_id"] == 543 => {}
+                    None if let Some(index) =
+                        v["request_id"].as_u64().and_then(|id| id.checked_sub(1000))
+                        && let Some(name) = PROPERTIES.get(index as usize) =>
+                    {
+                        notify(Event::Message(
+                            json!({"event":"property-change","name":name,"data":v["data"]}),
+                        ));
+                        if index as usize + 1 == PROPERTIES.len() {
+                            loaded = true;
+                            notify(Event::Message(json!({"event":"playback-restart"})));
+                        }
+                        continue;
+                    }
                     // A track change can invalidate audio-params without a
                     // second property notification once the decoder settles.
                     Some("audio-reconfig") => {
@@ -324,8 +453,21 @@ fn run(
                         continue;
                     }
                     Some("playback-restart") => {
-                        loaded = true;
                         seeking = false;
+                        if !loaded && selection.get() > 0 {
+                            // Observers can omit identical values across files.
+                            // Refresh all metadata before revealing the new frame.
+                            for (index, name) in PROPERTIES.iter().enumerate() {
+                                writeln!(
+                                    server,
+                                    "{}",
+                                    json!({"command":["get_property",name],"request_id":1000+index})
+                                )
+                                .map_err(|_| FAILED)?;
+                            }
+                            continue;
+                        }
+                        loaded = true;
                     }
                     Some("end-file") => return Err("No playable video. Check the format or file."),
                     Some("property-change") if v["name"] == "time-pos" => {
@@ -349,80 +491,7 @@ fn run(
     }
 }
 
-// Reuse Windows previews where available. Only the serial details worker
-// may request a one-frame decode, and only for an eligible visible tile.
-pub(super) fn thumbnail(
-    path: &Path,
-    cancel: &ultrapxl_image::Cancellation,
-) -> Option<ultrapxl_image::Image> {
-    shell_thumbnail(path).or_else(|| {
-        if super::budget().bytes == 0 {
-            return None;
-        }
-        decode_thumbnail(path, cancel)
-    })
-}
-
-fn decode_thumbnail(
-    path: &Path,
-    cancel: &ultrapxl_image::Cancellation,
-) -> Option<ultrapxl_image::Image> {
-    if !cancel.current() {
-        return None;
-    }
-    // mpv can apply display rotation after scaling. Request a self-describing
-    // frame so a quarter turn cannot change the row pitch behind our back.
-    const SIDE: u32 = 128;
-    let filter = format!(
-        "--vf=lavfi=[scale={SIDE}:{SIDE}:force_original_aspect_ratio=decrease:reset_sar=1,format=bgra]"
-    );
-    let mut child = player_command()
-        .ok()?
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .args([
-            "--no-audio",
-            "--no-sub",
-            "--no-autoload-files",
-            "--frames=1",
-            "--start=15%",
-            "--vd-lavc-threads=2",
-            "--demuxer-max-bytes=4MiB",
-            "--demuxer-max-back-bytes=0",
-            &filter,
-            "--o=pipe:1",
-            "--of=image2pipe",
-            "--ovc=bmp",
-            "--",
-        ])
-        .arg(path)
-        .spawn()
-        .ok()?;
-    // Drain stdout while decoding: a frame is larger than the pipe buffer.
-    // Never wait indefinitely on malformed media or write beside the original.
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let image = ultrapxl_image::Image::read_video_preview(SIDE, |mut remaining| {
-        let pipe = child.stdout.as_mut()?;
-        while !remaining.is_empty() {
-            if !cancel.current() || Instant::now() >= deadline {
-                return None;
-            }
-            let count = available(pipe).ok()?.min(remaining.len());
-            if count == 0 {
-                std::thread::sleep(Duration::from_millis(5));
-                continue;
-            }
-            let (ready, rest) = remaining.split_at_mut(count);
-            pipe.read_exact(ready).ok()?;
-            remaining = rest;
-        }
-        Some(())
-    });
-    let _ = child.kill();
-    let _ = child.wait();
-    image
-}
+pub mod preview;
 
 fn shell_thumbnail(path: &Path) -> Option<ultrapxl_image::Image> {
     use windows::{

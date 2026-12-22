@@ -35,6 +35,8 @@ pub(super) fn rect(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Style {
     Caption,
+    Time,
+    Skip,
     Body,
     Meta,
     Label,
@@ -71,6 +73,8 @@ impl Text {
             return Ok((line.layout.clone(), line.width));
         }
         let (size, weight) = match style {
+            Style::Time => (13., DWRITE_FONT_WEIGHT_NORMAL),
+            Style::Skip => (10., DWRITE_FONT_WEIGHT_SEMI_BOLD),
             Style::Caption => (13., DWRITE_FONT_WEIGHT_NORMAL),
             Style::Body => (14., DWRITE_FONT_WEIGHT_NORMAL),
             Style::Meta => (12., DWRITE_FONT_WEIGHT_NORMAL),
@@ -83,7 +87,11 @@ impl Text {
         // The returned layout holds its own copy of the string.
         let layout = unsafe {
             let format = self.factory.CreateTextFormat(
-                w!("Segoe UI"),
+                if style == Style::Time {
+                    w!("Consolas")
+                } else {
+                    w!("Segoe UI")
+                },
                 None,
                 weight,
                 DWRITE_FONT_STYLE_NORMAL,
@@ -178,6 +186,45 @@ impl<'a> Paint<'a> {
                 None,
             )
         }
+    }
+    pub fn arc(
+        &self,
+        start: (f32, f32),
+        end: (f32, f32),
+        radius: f32,
+        clockwise: bool,
+        large: bool,
+        color: u32,
+    ) -> Result<()> {
+        // SAFETY: the path and geometry sink live through the synchronous draw.
+        unsafe {
+            let shape = self.target.GetFactory()?.CreatePathGeometry()?;
+            let sink = shape.Open()?;
+            sink.BeginFigure(Vector2::new(start.0, start.1), D2D1_FIGURE_BEGIN_HOLLOW);
+            sink.AddArc(&D2D1_ARC_SEGMENT {
+                point: Vector2::new(end.0, end.1),
+                size: D2D_SIZE_F {
+                    width: radius,
+                    height: radius,
+                },
+                rotationAngle: 0.,
+                sweepDirection: if clockwise {
+                    D2D1_SWEEP_DIRECTION_CLOCKWISE
+                } else {
+                    D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE
+                },
+                arcSize: if large {
+                    D2D1_ARC_SIZE_LARGE
+                } else {
+                    D2D1_ARC_SIZE_SMALL
+                },
+            });
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            sink.Close()?;
+            self.target
+                .DrawGeometry(&shape, self.ink(color), 1.55, None);
+        }
+        Ok(())
     }
     pub fn polygon(&self, vertices: &[(f32, f32)], color: u32) -> Result<()> {
         let Some((&(x, y), rest)) = vertices.split_first() else {

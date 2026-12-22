@@ -141,8 +141,41 @@ fn thumbnail_limit(policy: CachePolicy) -> usize {
     }
 }
 
+#[derive(Default)]
+struct TileCache(std::collections::VecDeque<(PathBuf, Revision, Arc<Image>)>);
+
+impl TileCache {
+    fn trim(&mut self, bytes: usize) -> usize {
+        // At most 3 MiB (64 × 128 × 96 × 4) for reversals in mixed folders.
+        // Fall back to one visible strip as memory pressure rises.
+        let capacity = (bytes / (2 << 20)).clamp(9, 64);
+        while self.0.len() > capacity {
+            self.0.pop_front();
+        }
+        capacity
+    }
+
+    fn get(&mut self, path: &Path, rev: Revision) -> Option<Arc<Image>> {
+        let index = self.0.iter().position(|(p, _, _)| p == path)?;
+        let item = self.0.remove(index)?;
+        if item.1 != rev {
+            return None;
+        }
+        let image = item.2.clone();
+        self.0.push_back(item);
+        Some(image)
+    }
+    fn insert(&mut self, path: PathBuf, rev: Revision, image: Arc<Image>, bytes: usize) {
+        let capacity = self.trim(bytes);
+        if self.0.len() == capacity {
+            self.0.pop_front();
+        }
+        self.0.push_back((path, rev, image));
+    }
+}
+
 fn spawn() -> Mailbox<Job> {
-    let mut cache = std::collections::VecDeque::<(PathBuf, Revision, Arc<Image>)>::new();
+    let mut cache = TileCache::default();
     Mailbox::spawn("details", move |job: Job| {
         let send = |result| {
             if job.reply.try_send(result).is_ok() && job.window != 0 {
@@ -173,6 +206,9 @@ fn spawn() -> Mailbox<Job> {
         }
         // A slow neighboring codec must not pin a full-size previous selection.
         drop(job.photo);
+        // Repopulate overlapping tiles before waiting on an uncached video.
+        cache.trim(budget().bytes);
+        let mut misses = Vec::new();
         for (delta, path) in &job.tiles {
             if !job.cancel.current() {
                 break;
@@ -180,40 +216,42 @@ fn spawn() -> Mailbox<Job> {
             if *delta == 0 && !video::supported(path) {
                 continue;
             }
-            let limit = thumbnail_limit(budget());
             let Some(rev) = speculative_revision(path) else {
                 continue;
             };
-            let tile = if let Some((_, _, cached)) =
-                cache.iter().find(|(p, r, _)| p == path && *r == rev)
-            {
-                cached.clone()
+            if let Some(cached) = cache.get(path, rev) {
+                send(Reply::Thumbnail(*delta, cached));
             } else {
-                let image = if video::supported(path) {
-                    video::thumbnail(path, &job.cancel).map(Into::into)
-                } else if ultrapxl_image::camera_raw(path) {
-                    // The camera preview decoder can allocate up to 32 MiB.
-                    if limit < ultrapxl_image::MAX_PREVIEW_BYTES || rev.bytes > limit as u64 {
-                        continue;
-                    }
-                    ultrapxl_image::raw_preview(path, &job.cancel).map(Into::into)
-                } else {
-                    decoder.decode_for_thumbnail(path, rev.bytes, limit, &job.cancel)
-                };
-                let Some(image) = image else {
-                    continue;
-                };
-                if !job.cancel.current() || revision(path) != Some(rev) {
+                misses.push((*delta, path, rev));
+            }
+        }
+        let mut strip = video::preview::Strip::default();
+        for (delta, path, rev) in misses {
+            if !job.cancel.current() {
+                break;
+            }
+            let policy = budget();
+            let limit = thumbnail_limit(policy);
+            let image = if video::supported(path) {
+                strip.thumbnail(path, &job.cancel)
+            } else if ultrapxl_image::camera_raw(path) {
+                // The camera preview decoder can allocate up to 32 MiB.
+                if limit < ultrapxl_image::MAX_PREVIEW_BYTES || rev.bytes > limit as u64 {
                     continue;
                 }
-                let tile = thumbnail(&image);
-                if cache.len() == 12 {
-                    cache.pop_front();
-                }
-                cache.push_back((path.clone(), rev, tile.clone()));
-                tile
+                ultrapxl_image::raw_preview(path, &job.cancel).map(Into::into)
+            } else {
+                decoder.decode_for_thumbnail(path, rev.bytes, limit, &job.cancel)
             };
-            send(Reply::Thumbnail(*delta, tile));
+            let Some(image) = image else {
+                continue;
+            };
+            if !job.cancel.current() || revision(path) != Some(rev) {
+                continue;
+            }
+            let tile = thumbnail(&image);
+            cache.insert(path.clone(), rev, tile.clone(), policy.bytes);
+            send(Reply::Thumbnail(delta, tile));
         }
         if !job.tiles.is_empty() && job.cancel.current() {
             send(Reply::StripFinished);
@@ -326,13 +364,38 @@ impl Extras {
                 }
                 Reply::Thumbnail(delta, image) => {
                     if let Some(tile) = self.tiles.iter_mut().find(|t| t.delta == delta) {
-                        tile.image = Some(image)
+                        tile.image = Some(image);
+                        tile.pending = false;
                     }
                 }
             }
         }
         changed
     }
+}
+
+#[test]
+fn tile_cache_prioritizes_recent_reversals_and_validates_revisions() {
+    let mut cache = TileCache::default();
+    let image = Arc::new(Image {
+        width: 1,
+        height: 1,
+        pixels: vec![0, 0, 0, 255],
+    });
+    let rev = Revision::default();
+    for i in 0..64 {
+        cache.insert(i.to_string().into(), rev, image.clone(), 224 << 20);
+    }
+    assert!(cache.get(Path::new("0"), rev).is_some());
+    cache.insert("64".into(), rev, image, 224 << 20);
+    assert!(cache.get(Path::new("1"), rev).is_none());
+    cache.trim(0);
+    assert_eq!(cache.0.len(), 9);
+    assert!(cache.get(Path::new("0"), rev).is_some());
+    let mut replaced = rev;
+    replaced.bytes += 1;
+    assert!(cache.get(Path::new("0"), replaced).is_none());
+    assert!(cache.get(Path::new("0"), rev).is_none());
 }
 
 #[test]

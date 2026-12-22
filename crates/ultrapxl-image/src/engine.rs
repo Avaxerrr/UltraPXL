@@ -94,6 +94,19 @@ pub struct Decoder {
 }
 
 impl Decoder {
+    /// Decode an in-memory PNG from the video capture pipe using the same
+    /// row conversion and allocation checks as a local still image.
+    pub fn video_frame(data: &[u8], limit: usize, cancel: &Cancellation) -> Option<Frame> {
+        let mut request = Request {
+            cancel,
+            admit: Some(|bytes| bytes <= limit),
+            reserved: None,
+        };
+        png::decode_stream(std::io::Cursor::new(data), &mut request, 1, false)
+            .ok()
+            .flatten()
+    }
+
     /// Codec that produced the most recent result, empty on failure.
     pub fn last_backend(&self) -> &'static str {
         self.backend

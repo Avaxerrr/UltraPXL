@@ -52,6 +52,10 @@ pub struct Viewer {
     page: Option<(ultrapxl_image::Page, crate::runtime::Revision)>,
     movie: Option<video::Movie>,
     sound: video::Sound,
+    video_rate: u16,
+    video_skip: u16,
+    video_precise: bool,
+    positions: Option<crate::prefs::Positions>,
     window: usize,
     animated: bool,
     paused: bool,
@@ -106,6 +110,10 @@ impl Viewer {
             page: None,
             movie: None,
             sound: Default::default(),
+            video_rate: 100,
+            video_skip: 10,
+            video_precise: false,
+            positions: None,
             window: hwnd as usize,
             animated: false,
             paused: false,
@@ -469,7 +477,7 @@ impl Viewer {
         {
             self.photo = Some((serial, frame.clone()));
         }
-        if matches!(self.pressed, Some(Button::Seek | Button::Volume)) {
+        if matches!(self.pressed, Some(Button::Seek)) {
             self.pressed = None;
         }
         self.stop_media();
@@ -480,6 +488,15 @@ impl Viewer {
     }
     fn begin(&mut self, previous: Option<(PathBuf, Arc<Photo>)>) {
         self.fast_browse &= previous.is_some();
+        let video = self
+            .gallery
+            .current()
+            .is_some_and(crate::runtime::video::supported);
+        let parked = if video && self.error.is_none() {
+            self.movie.as_mut().and_then(video::Movie::park)
+        } else {
+            None
+        };
         self.reset_for_load();
         if let Some(path) = self.gallery.current() {
             self.workers.select(
@@ -494,18 +511,19 @@ impl Viewer {
         } else {
             self.workers.discard();
         }
-        if self
-            .gallery
-            .current()
-            .is_some_and(crate::runtime::video::supported)
-        {
+        if video {
             if let Some((_, old)) = self.photo.take() {
                 self.workers.release(old);
             }
-            self.movie = Some(video::Movie::new(self.sound));
+            let mut movie = video::Movie::new(self.sound);
+            movie.status.speed = self.video_rate;
+            movie.status.skip = self.video_skip;
+            movie.status.precise = self.video_precise;
+            movie.parked = parked;
             if self.minimized {
-                self.movie.as_mut().unwrap().minimize(true);
+                movie.minimize(true);
             }
+            self.movie = Some(movie);
             self.loading = false;
             self.update_labels();
             self.refresh_extras();
@@ -703,6 +721,7 @@ impl Viewer {
         self.workers.prepare(self.neighbors());
     }
     fn stop_media(&mut self) {
+        self.remember_video();
         self.movie = None;
         self.page = None;
         self.precision.clear();

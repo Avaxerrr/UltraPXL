@@ -108,6 +108,48 @@ pub fn open(hwnd: HWND, subtitles: bool) -> Option<PathBuf> {
     }
     Some(from_buffer(name))
 }
+pub fn save_frame(hwnd: HWND, movie: &Path, time: f64) -> Option<PathBuf> {
+    let stem = movie
+        .file_stem()?
+        .to_string_lossy()
+        .chars()
+        .take(96)
+        .collect::<String>();
+    let mut name = wide(format!("{stem} - {:.3}s.png", time));
+    name.resize(32768, 0);
+    let folder = wide(movie.parent()?);
+    let mut spec = OPENFILENAMEW {
+        lStructSize: size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: hwnd,
+        lpstrFile: name.as_mut_ptr(),
+        nMaxFile: name.len() as u32,
+        lpstrInitialDir: folder.as_ptr(),
+        lpstrFilter: w!("PNG image\0*.png\0"),
+        lpstrDefExt: w!("png"),
+        lpstrTitle: w!("Save video frame"),
+        Flags: OFN_OVERWRITEPROMPT
+            | OFN_PATHMUSTEXIST
+            | OFN_NOCHANGEDIR
+            | OFN_EXPLORER
+            | OFN_HIDEREADONLY,
+        ..Default::default()
+    };
+    // SAFETY: the filter is double-terminated and the dialog borrows
+    // the initial folder and writable name for this call only.
+    if unsafe { GetSaveFileNameW(&mut spec) } == 0 {
+        return None;
+    }
+    let path = from_buffer(name);
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+    {
+        warn(hwnd, "Choose a .png filename for the video frame.");
+        return None;
+    }
+    Some(path)
+}
+
 fn from_buffer(mut data: Vec<u16>) -> PathBuf {
     data.truncate(data.iter().position(|x| *x == 0).unwrap_or(data.len()));
     std::ffi::OsString::from_wide(&data).into()
@@ -395,7 +437,13 @@ pub fn copy(hwnd: HWND, path: &Path, image: Option<(&Photo, u8)>) {
     }
 }
 
-fn clipboard(hwnd: HWND, format: u32, size: usize, fill: impl FnOnce(&mut [u8])) {
+pub fn copy_frame(hwnd: HWND, frame: &ultrapxl_image::Frame) -> bool {
+    clipboard(hwnd, 8, HEADER + frame.bgra_len(), |dst| {
+        write_dib(frame, 0, dst)
+    })
+}
+
+fn clipboard(hwnd: HWND, format: u32, size: usize, fill: impl FnOnce(&mut [u8])) -> bool {
     // SAFETY: GlobalLock provides unique access to at least size initialized
     // bytes until unlock. SetClipboardData takes ownership only on success.
     let copied = unsafe {
@@ -421,6 +469,31 @@ fn clipboard(hwnd: HWND, format: u32, size: usize, fill: impl FnOnce(&mut [u8]))
     };
     if !copied {
         warn(hwnd, "Couldn't copy to the clipboard. Try again.");
+    }
+    copied
+}
+
+#[test]
+fn captured_png_becomes_a_full_size_top_down_clipboard_dib() {
+    let image = ultrapxl_image::Decoder::video_frame(
+        include_bytes!("../../ultrapxl-image/tests/fixtures/grid.png"),
+        24,
+        &ultrapxl_image::Cancellation::default(),
+    )
+    .unwrap();
+    let mut dib = vec![0; HEADER + image.bgra_len()];
+    write_dib(&image, 0, &mut dib);
+    assert_eq!(&dib[4..8], &3i32.to_le_bytes());
+    assert_eq!(&dib[8..12], &(-2i32).to_le_bytes());
+    for y in 0..image.height {
+        for x in 0..image.width {
+            let [b, g, r, a] = image.pixel(x, y);
+            let i = HEADER + 4 * (y * image.width + x) as usize;
+            assert_eq!(
+                &dib[i..i + 4],
+                &[b + (255 - a), g + (255 - a), r + (255 - a), 255]
+            );
+        }
     }
 }
 

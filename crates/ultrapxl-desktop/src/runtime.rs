@@ -134,16 +134,31 @@ impl<T: Send + 'static> Mailbox<T> {
 /// Private resident RAM is distinct from private commit and shared pages.
 pub(crate) fn memory_counters()
 -> Option<windows_sys::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS_EX2> {
-    use windows_sys::Win32::System::{ProcessStatus::*, Threading::GetCurrentProcess};
+    // SAFETY: the current process pseudo-handle needs no close.
+    process_memory(unsafe { windows_sys::Win32::System::Threading::GetCurrentProcess() })
+}
+
+pub(crate) fn resident_memory() -> Option<String> {
+    let mut total = memory_counters()?;
+    video::include_players(&mut total);
+    Some(if total.PrivateWorkingSetSize > 0 {
+        format!("RAM  {} MiB", total.PrivateWorkingSetSize.div_ceil(1 << 20))
+    } else {
+        format!("WS  {} MiB", total.WorkingSetSize.div_ceil(1 << 20))
+    })
+}
+
+fn process_memory(
+    process: windows_sys::Win32::Foundation::HANDLE,
+) -> Option<windows_sys::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS_EX2> {
+    use windows_sys::Win32::System::ProcessStatus::*;
     let mut counters = PROCESS_MEMORY_COUNTERS_EX2 {
         cb: size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32,
         ..Default::default()
     };
-    // SAFETY: the process pseudo-handle needs no close, and the buffer
+    // SAFETY: the caller holds the process handle alive and the buffer
     // is initialized and sized for the extended structure.
-    let ok = unsafe {
-        K32GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut counters).cast(), counters.cb)
-    };
+    let ok = unsafe { K32GetProcessMemoryInfo(process, (&raw mut counters).cast(), counters.cb) };
     (ok != 0).then_some(counters)
 }
 

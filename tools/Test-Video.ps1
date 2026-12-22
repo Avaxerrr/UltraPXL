@@ -1,7 +1,7 @@
 # Generate a private, silent corpus and exercise the real Windows video worker.
 # Requires the optional runtime, FFmpeg with the encoders below, and a release build.
 [CmdletBinding()]
-param([string]$FFmpeg = 'ffmpeg.exe')
+param([string]$FFmpeg = 'ffmpeg.exe', [ValidateRange(1, 100)][int]$SwitchRounds = 1)
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '..')).FullName
 $dir = (New-Item -ItemType Directory -Path (Join-Path $root ('target\video-test-' + [guid]::NewGuid()))).FullName
@@ -36,6 +36,14 @@ foreach ($codec in @('libx264', 'libx265')) {
         New-SilentFixture -display_rotation $rotation -i $source -c copy (Join-Path $previews "$codec-$rotation.mp4")
     }
 }
+$warm = (New-Item -ItemType Directory -Path (Join-Path $dir 'switch')).FullName
+foreach ($spec in @(
+    'vp8.webm libvpx libvorbis', 'archive.mkv ffv1 flac', 'avc.mp4 libx264 ac3',
+    'legacy.avi mpeg4 libmp3lame', 'hevc.mkv libx265 eac3'
+)) {
+    $file, $videoCodec, $audioCodec = $spec.Split(' ')
+    New-SilentFixture -f lavfi -i 'testsrc2=size=640x360:rate=30' -f lavfi -i 'anullsrc=r=48000:cl=stereo' -t 3 -threads 4 '-c:v' $videoCodec '-c:a' $audioCodec (Join-Path $warm $file)
+}
 $tests = cargo test --manifest-path (Join-Path $root 'Cargo.toml') --locked --release -p ultrapxl-desktop --no-run --message-format=json |
     ForEach-Object { ConvertFrom-Json $_ } | Where-Object { $_.executable -and $_.profile.test }
 if ($LASTEXITCODE -or !$tests) { throw 'Test build failed.' }
@@ -44,8 +52,10 @@ Copy-Item -LiteralPath $tests.executable -Destination $test
 $runtime = New-Item -ItemType Directory -Path (Join-Path $dir 'video')
 Copy-Item -LiteralPath $mpv.FullName -Destination $runtime.FullName
 $original = $env:ULTRAPXL_VIDEO_DIR
+$oldRounds = $env:ULTRAPXL_SWITCH_ROUNDS
 try {
     $env:ULTRAPXL_VIDEO_DIR = $dir
+    $env:ULTRAPXL_SWITCH_ROUNDS = "$SwitchRounds"
     $run = Start-Process -FilePath $test -PassThru -Wait -WindowStyle Hidden -ArgumentList 'silent_playback --ignored --nocapture' -RedirectStandardOutput "$dir\test.log" -RedirectStandardError "$dir\error.log"
     Get-Content -LiteralPath "$dir\test.log","$dir\error.log"
     if ($run.ExitCode) { throw "Playback check failed in $dir." }
@@ -56,4 +66,5 @@ try {
     Write-Output "Silent mixed gallery and test reports in $dir"
 } finally {
     $env:ULTRAPXL_VIDEO_DIR = $original
+    $env:ULTRAPXL_SWITCH_ROUNDS = $oldRounds
 }

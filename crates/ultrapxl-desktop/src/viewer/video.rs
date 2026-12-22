@@ -1,10 +1,13 @@
-//! Window-local transport. A new selection replaces the entire event receiver.
+//! Window-local transport. Each movie accepts only its own playback events.
 use super::*;
+use crate::runtime::video::capture::{Capture, Output};
 use crate::{
     commands::Transport,
+    prefs::{AfterVideo, Playback, Positions},
     runtime::video::{Event, Session},
 };
 use serde_json::{Value, json};
+mod picture;
 
 #[derive(Clone, Copy)]
 pub struct Sound {
@@ -21,6 +24,8 @@ impl Default for Sound {
 }
 #[derive(Clone, Default)]
 pub struct Status {
+    pub zoom: f64,
+    pub aspect: crate::commands::VideoAspect,
     pub time: f64,
     pub duration: f64,
     pub preview: Option<f64>,
@@ -28,6 +33,9 @@ pub struct Status {
     pub ended: bool,
     pub looping: bool,
     pub speed: u16,
+    pub skip: u16,
+    pub precise: bool,
+    pub inspect_time: bool,
     pub sound: Sound,
     pub tracks: Vec<Track>,
     pub ready: bool,
@@ -50,24 +58,42 @@ impl Status {
 struct Scrub {
     was_paused: bool,
     requested: f64,
-    busy: bool,
+    sent: Option<Instant>,
+    coarse: bool,
 }
 
 #[derive(Default)]
 pub(super) struct Movie {
+    picture: picture::Picture,
+    pub(super) capture: Option<Capture>,
+    capture_time: f64,
     pub(super) status: Status,
     session: Option<Session>,
+    pub(super) parked: Option<Session>,
     pub(super) revision: Option<crate::runtime::Revision>,
     pub(super) rows: crate::runtime::extras::Rows,
     properties: Value,
     scrub: Option<Scrub>,
-    resume: bool,
+    resume_after_minimize: bool,
+    resume_at: Option<f64>,
+    advance_on_end: bool,
+    pending_next: bool,
 }
 impl Movie {
+    pub(super) fn park(&mut self) -> Option<Session> {
+        if self.status.ready {
+            let session = self.session.take()?;
+            session.park().then_some(session)
+        } else {
+            // A held key may skip starting several movies in a row.
+            self.parked.take()
+        }
+    }
     pub(super) fn new(sound: Sound) -> Self {
         Self {
             status: Status {
                 speed: 100,
+                skip: 10,
                 sound,
                 ..Default::default()
             },
@@ -83,23 +109,50 @@ impl Movie {
         self.send(json!(["set_property", key, value.into()]))
     }
     fn pause(&mut self, paused: bool) {
+        // mpv pauses itself on the last frame. Preserve the user's intent
+        // separately so an explicitly paused seek to the end stays there.
+        self.advance_on_end = !paused;
         self.status.paused = paused;
+        if !paused {
+            self.status.inspect_time = false;
+        }
         if self.status.ready {
             self.set("pause", paused);
         }
     }
     pub(super) fn minimize(&mut self, minimized: bool) {
         if minimized {
-            self.resume = !self.end_drag().unwrap_or(self.status.paused);
+            self.resume_after_minimize = !self.end_drag().unwrap_or(self.status.paused);
             self.pause(true);
-        } else if self.resume {
-            self.resume = false;
+        } else if self.resume_after_minimize {
+            self.resume_after_minimize = false;
             self.pause(false);
         }
     }
-    fn sound(&self) {
-        self.set("volume", self.status.sound.volume);
-        self.set("mute", self.status.sound.muted);
+    // Above unity use linear amplitude gain before the peak limiter.
+    // Adjust the existing filter during a drag to avoid rebuilding the audio chain.
+    fn gain(&self) {
+        if self.status.sound.volume > 100 {
+            let gain = (self.status.sound.volume as f64 / 100.).to_string();
+            self.send(json!(["af-command", "boost", "volume", gain, "volume"]));
+        }
+    }
+    fn sound(&self, old: u8) {
+        let sound = self.status.sound;
+        self.set("volume", sound.volume.min(100));
+        if sound.volume > 100 {
+            if old <= 100 {
+                self.send(json!([
+                    "af",
+                    "add",
+                    "@boost:lavfi=[volume=1,alimiter=limit=0.98:level=0:latency=1]"
+                ]));
+            }
+            self.gain();
+        } else if old > 100 {
+            self.send(json!(["af", "remove", "@boost"]));
+        }
+        self.set("mute", sound.muted);
     }
     fn seek(&mut self, t: f64) {
         self.status.ended = false;
@@ -108,19 +161,27 @@ impl Movie {
     }
     // Let the decoder present a frame before starting another preview.
     // The slider itself holds the newest target, including any reversals.
-    fn request_preview(&mut self) {
+    fn request_preview(&mut self, slow: bool) {
         if let Some(drag) = &mut self.scrub
-            && !drag.busy
-            && drag.requested != self.status.time
+            && drag.sent.is_none()
+            && (drag.coarse || drag.requested != self.status.time)
         {
+            // Only bridge large jumps when the previous exact decode fell
+            // behind. At rest, refine immediately, even with the mouse held.
+            drag.coarse = slow && (drag.requested - self.status.time).abs() >= 8.;
             drag.requested = self.status.time;
-            drag.busy = true;
-            self.seek(self.status.time);
+            drag.sent = Some(Instant::now());
+            if drag.coarse {
+                self.send(json!(["seek", self.status.time, "absolute+keyframes"]));
+            } else {
+                self.seek(self.status.time);
+            }
         }
     }
     fn end_drag(&mut self) -> Option<bool> {
         let drag = self.scrub.take()?;
-        if drag.requested != self.status.time {
+        self.status.inspect_time = false;
+        if drag.coarse || drag.requested != self.status.time {
             self.seek(self.status.time);
         }
         Some(drag.was_paused)
@@ -136,22 +197,35 @@ impl Movie {
         if finish {
             self.finish_scrub();
         } else if self.scrub.is_none() {
+            self.status.inspect_time = true;
             self.scrub = Some(Scrub {
                 was_paused: self.status.paused,
                 requested: self.status.time,
-                busy: true,
+                sent: Some(Instant::now()),
+                coarse: false,
             });
             self.pause(true);
             self.seek(self.status.time);
         } else {
-            self.request_preview();
+            self.request_preview(false);
         }
     }
     fn message(&mut self, v: Value) -> Result<(), &'static str> {
+        if v["request_id"] == 543 {
+            if v["error"] != "success"
+                && let Some(task) = &self.capture
+            {
+                task.fail();
+            }
+            return Ok(());
+        }
         if v["event"] == "playback-restart" {
             if let Some(drag) = &mut self.scrub {
-                drag.busy = false;
-                self.request_preview();
+                let slow = drag
+                    .sent
+                    .take()
+                    .is_some_and(|t| t.elapsed() >= Duration::from_millis(80));
+                self.request_preview(slow);
             } else if !self.status.ready {
                 if !self.properties["track-list"]
                     .as_array()
@@ -164,11 +238,12 @@ impl Movie {
                     return Err("No playable video track.");
                 }
                 self.status.ready = true;
-                self.sound();
+                self.sound(100);
                 self.set("speed", self.status.speed as f64 / 100.);
                 if self.status.looping {
                     self.set("loop-file", "inf");
                 }
+                self.restore_position();
                 self.pause(self.status.paused);
             }
             return Ok(());
@@ -193,12 +268,17 @@ impl Movie {
             "eof-reached" => {
                 if self.scrub.is_none() {
                     self.status.ended = data == true;
+                    self.pending_next = self.status.ended && self.advance_on_end;
                 }
             }
             _ => {
                 self.properties[name] = data.clone();
+                if name == "audio-params" && self.status.ready && !data.is_null() {
+                    self.gain();
+                }
                 if name == "duration" {
                     self.status.duration = data.as_f64().unwrap_or_default().max(0.);
+                    self.restore_position();
                 }
                 if name == "track-list" {
                     self.status.tracks = data
@@ -239,13 +319,23 @@ impl Movie {
         }
         Ok(())
     }
+    fn restore_position(&mut self) {
+        if self.status.ready
+            && self.status.duration > 0.
+            && let Some(time) = self.resume_at.take()
+            && time < self.status.duration - 3.
+        {
+            self.seek(time);
+            self.feedback("Resumed   ·   0 to restart");
+        }
+    }
     fn metadata(&mut self) {
         let p = &self.properties;
         let mut rows = vec![];
         if let Some(rev) = self.revision {
             rows.push(("File size", format!("{:.2} MB", rev.bytes as f64 / 1e6)));
         }
-        if let (Some(w), Some(h)) = (p["dwidth"].as_u64(), p["dheight"].as_u64()) {
+        if let Some((w, h)) = self.display_dimensions() {
             rows.push(("Dimensions", format!("{w} × {h}")));
         }
         if let Some(fps) = p["container-fps"].as_f64() {
@@ -295,6 +385,12 @@ impl Movie {
     fn feedback(&self, text: &str) {
         self.send(json!(["show-text", text, 900]));
     }
+    fn volume(&mut self, value: u8) {
+        let old = self.status.sound.volume;
+        self.status.sound.volume = value.min(200);
+        self.status.sound.muted = value == 0;
+        self.sound(old);
+    }
     fn control(&mut self, action: Transport) {
         use Transport::*;
         match action {
@@ -314,19 +410,19 @@ impl Movie {
                 }
             }
             Jump(percent) => self.seek(self.status.duration * percent as f64 / 100.),
-            Volume(delta) => {
-                let s = &mut self.status.sound;
-                s.volume = s.volume.saturating_add_signed(delta).min(100);
-                s.muted = s.volume == 0;
-                self.sound();
-            }
+            Volume(delta) => self.volume(
+                i16::from(self.status.sound.volume)
+                    .saturating_add(delta)
+                    .clamp(0, 200) as u8,
+            ),
+            SetVolume(value) => self.volume(value),
             Mute => {
                 let s = &mut self.status.sound;
                 s.muted = !s.muted;
                 if !s.muted && s.volume == 0 {
                     s.volume = 50;
                 }
-                self.sound();
+                self.sound(self.status.sound.volume);
             }
             Rate(percent) => {
                 self.status.speed = percent.clamp(25, 400);
@@ -350,6 +446,7 @@ impl Movie {
                 if sub { "sub" } else { "audio" }
             ])),
             Frame(back) => {
+                self.status.inspect_time = true;
                 self.pause(true);
                 self.send(json!([if back {
                     "frame-back-step"
@@ -384,17 +481,130 @@ impl Movie {
     }
 }
 impl Viewer {
+    pub fn load_playback(&mut self, playback: Playback) {
+        self.sound = Sound {
+            volume: playback.volume,
+            muted: playback.muted,
+        };
+        self.video_rate = playback.rate;
+        self.configure_time(playback.skip, playback.precise);
+        self.positions = playback.remember.then(Positions::load);
+    }
+    pub fn configure_time(&mut self, skip: u16, precise: bool) {
+        self.video_skip = skip.clamp(1, 999);
+        self.video_precise = precise;
+        if let Some(m) = &mut self.movie {
+            m.status.skip = self.video_skip;
+            m.status.precise = precise;
+        }
+    }
+    pub fn remember_positions(&mut self, enabled: bool) {
+        self.positions = enabled.then(Positions::default);
+        if !enabled {
+            let cleared = Positions::clear();
+            if let Some(movie) = &mut self.movie {
+                movie.resume_at = None;
+                movie.feedback(if cleared {
+                    "Saved positions cleared"
+                } else {
+                    "Could not clear saved positions"
+                });
+            }
+        }
+    }
+    pub(super) fn remember_video(&mut self) {
+        if !self.playing
+            && let Some(positions) = &mut self.positions
+            && let Some(movie) = &self.movie
+            && movie.status.ready
+            && movie.status.duration > 0.
+            && let Some(key) = movie.revision.and_then(|rev| rev.position_key())
+        {
+            let time = if movie.status.ended {
+                0.
+            } else {
+                movie.status.time
+            };
+            positions.update(key, time, movie.status.duration);
+        }
+    }
+    pub fn save_playback(&self, playback: &mut Playback) {
+        playback.volume = self.sound.volume.min(100);
+        playback.muted = self.sound.muted;
+        playback.rate = self.video_rate;
+    }
     pub fn close_video(&mut self) {
+        self.remember_video();
         self.movie = None;
+        if let Some(positions) = &self.positions {
+            positions.save();
+        }
     }
     pub fn video(&self) -> Option<&Status> {
         self.movie.as_ref().map(|m| &m.status)
+    }
+    /// Consume a natural end only once. Manual navigation and slides keep
+    /// the full gallery order, including still photos.
+    pub fn follow_video(&mut self, mode: AfterVideo) -> bool {
+        let Some(movie) = &mut self.movie else {
+            return false;
+        };
+        if self.gallery.is_scanning()
+            || movie.capture.is_some()
+            || !std::mem::take(&mut movie.pending_next)
+            || mode == AfterVideo::Stop
+            || self.playing
+            || self.minimized
+            || self.error.is_some()
+            || !self.taps.is_empty()
+            || !movie.status.ready
+            || !movie.status.ended
+            || movie.status.looping
+            || movie.scrub.is_some()
+        {
+            return false;
+        }
+        let Some(index) = self.gallery.index() else {
+            return false;
+        };
+        // Respect the user's sort order. Repeat a single video without
+        // reopening it (or traversing all the photos between movies).
+        let end = if mode == AfterVideo::RepeatFolder {
+            index
+        } else {
+            0
+        };
+        let delta = (index + 1..self.gallery.len())
+            .chain(0..end)
+            .map(|next| next as isize - index as isize)
+            .find(|&d| {
+                self.gallery
+                    .neighbor(d)
+                    .is_some_and(crate::runtime::video::supported)
+            });
+        if let Some(d) = delta {
+            return self.advance(d, Instant::now());
+        }
+        if mode == AfterVideo::RepeatFolder {
+            movie.seek(0.);
+            movie.pause(false);
+        }
+        false
+    }
+    pub fn parked_video(&self) -> bool {
+        self.movie.as_ref().is_some_and(|m| m.parked.is_some())
     }
     pub fn start_video(&mut self, surface: usize) {
         if let Some(m) = &mut self.movie
             && m.session.is_none()
             && let Some(path) = self.gallery.current()
         {
+            if let Some(mut session) = m.parked.take()
+                && session.replace(path)
+            {
+                m.session = Some(session);
+                return;
+            }
             match Session::start(self.window, surface, path.to_owned()) {
                 Ok(s) => m.session = Some(s),
                 Err(_) => self.fail_video("Cannot start video worker."),
@@ -404,6 +614,7 @@ impl Viewer {
     pub fn fail_video(&mut self, message: &str) {
         if let Some(m) = &mut self.movie {
             m.session = None;
+            m.parked = None;
             m.status.ready = false;
         }
         self.error = Some(message.into());
@@ -418,6 +629,11 @@ impl Viewer {
             let result = match event {
                 Event::Opened(rev) => {
                     m.revision = Some(rev);
+                    if !self.playing
+                        && let Some(positions) = &self.positions
+                    {
+                        m.resume_at = rev.position_key().and_then(|id| positions.get(id));
+                    }
                     Ok(())
                 }
                 Event::Message(v) => m.message(v),
@@ -430,6 +646,52 @@ impl Viewer {
         }
         changed
     }
+    pub fn capture_frame(&mut self, save: bool) {
+        if let Some(m) = &mut self.movie
+            && m.status.ready
+        {
+            if m.capture.is_some() {
+                m.feedback("Frame capture in progress");
+            } else if let Ok((job, cmd)) = Capture::start(self.window, save) {
+                m.capture = Some(job);
+                m.capture_time = m.status.time;
+                m.send(cmd);
+            } else {
+                m.feedback("Could not capture frame");
+            }
+        }
+    }
+    pub fn take_capture(&mut self) -> Option<Output> {
+        let m = self.movie.as_mut()?;
+        let output = m.capture.as_ref()?.poll()?;
+        if !matches!(output, Output::Save(_)) {
+            m.capture = None;
+        }
+        Some(output)
+    }
+    pub fn capture_source(&self) -> Option<(PathBuf, f64)> {
+        Some((
+            self.gallery.current()?.to_owned(),
+            self.movie.as_ref()?.capture_time,
+        ))
+    }
+    pub fn save_capture(&mut self, path: Option<PathBuf>, png: Vec<u8>) {
+        if let Some(m) = &mut self.movie {
+            let Some(path) = path else {
+                m.capture = None;
+                return;
+            };
+            m.capture = Capture::save(self.window, path, png).ok();
+            if m.capture.is_none() {
+                m.feedback("Could not save frame");
+            }
+        }
+    }
+    pub fn video_feedback(&self, message: &str) {
+        if let Some(m) = &self.movie {
+            m.feedback(message);
+        }
+    }
     pub fn subtitles(&self, path: &Path) {
         if let Some(m) = &self.movie {
             m.send(json!(["sub-add", path.to_string_lossy(), "select"]));
@@ -441,6 +703,7 @@ impl Viewer {
         {
             m.control(cmd);
             self.sound = m.status.sound;
+            self.video_rate = m.status.speed;
         }
     }
     pub fn preview_seek(&mut self, fraction: Option<f64>) -> bool {
@@ -449,15 +712,10 @@ impl Viewer {
             .is_some_and(|m| std::mem::replace(&mut m.status.preview, fraction) != fraction)
     }
     pub fn slider(&mut self, id: Button, fraction: f64, finish: bool) {
-        if let Some(m) = &mut self.movie {
-            match id {
-                Button::Seek => m.scrub(fraction, finish),
-                Button::Volume => {
-                    let volume = (fraction * 100.).round() as i8;
-                    self.transport(Transport::Volume(volume - self.sound.volume as i8));
-                }
-                _ => {}
-            }
+        if id == Button::Seek
+            && let Some(m) = &mut self.movie
+        {
+            m.scrub(fraction, finish);
         }
     }
     pub fn finish_scrub(&mut self) {
@@ -471,6 +729,176 @@ impl Viewer {
 mod tests {
     use super::*;
     use crate::commands::Transport::*;
+    fn movie_gallery() -> Viewer {
+        let mut v = Viewer::new(std::ptr::null_mut(), false);
+        v.gallery.open("3.mp4".into());
+        v.gallery
+            .set_custom_order(vec!["3.mp4".into(), "2.jpg".into(), "1.mkv".into()]);
+        v.begin(None);
+        v
+    }
+
+    #[test]
+    fn skip_and_time_settings_follow_selection_and_boost_is_session_only() {
+        let mut v = movie_gallery();
+        v.configure_time(47, true);
+        v.transport(SetVolume(255));
+        v.navigate(2);
+        let s = v.video().unwrap();
+        assert_eq!((s.skip, s.precise, s.sound.volume), (47, true, 200));
+        let mut prefs = Playback::default();
+        v.save_playback(&mut prefs);
+        assert_eq!(prefs.volume, 100);
+        v.transport(Volume(-200));
+        assert!(v.video().unwrap().sound.muted);
+    }
+    #[test]
+    fn gain_adjustment_reuses_one_limiter_and_restores_normal_volume() {
+        let (session, commands) = Session::record_commands();
+        let mut m = Movie {
+            session: Some(session),
+            ..Movie::default()
+        };
+        for value in [100, 101, 167, 200, 99] {
+            m.control(SetVolume(value));
+        }
+        let all: Vec<_> = commands.try_iter().collect();
+        let filters: Vec<_> = all.iter().filter(|v| v[0] == "af").collect();
+        assert_eq!(filters.len(), 2);
+        assert_eq!(filters[0][1], "add");
+        assert!(filters[0][2].as_str().unwrap().contains("alimiter"));
+        assert_eq!(filters[1][1], "remove");
+        assert!(all.contains(&json!(["af-command", "boost", "volume", "2", "volume"])));
+        assert!(
+            !all.iter()
+                .any(|v| v[1] == "volume" && v[2].as_u64().is_some_and(|n| n > 100))
+        );
+    }
+
+    fn reach_end(v: &mut Viewer) {
+        let m = v.movie.as_mut().unwrap();
+        m.status.ready = true;
+        m.pause(false);
+        m.message(json!({"name":"pause","data":true})).unwrap();
+        m.message(json!({"name":"eof-reached","data":true}))
+            .unwrap();
+    }
+
+    #[test]
+    fn next_video_respects_order_stop_repeat_and_manual_photo_browsing() {
+        let mut v = movie_gallery();
+        reach_end(&mut v);
+        assert!(!v.follow_video(AfterVideo::Stop));
+        assert!(!v.follow_video(AfterVideo::Next));
+        reach_end(&mut v);
+        assert!(v.follow_video(AfterVideo::Next));
+        assert_eq!(v.gallery.index(), Some(2));
+        reach_end(&mut v);
+        assert!(!v.follow_video(AfterVideo::Next));
+        reach_end(&mut v);
+        assert!(v.follow_video(AfterVideo::RepeatFolder));
+        assert_eq!(v.gallery.index(), Some(0));
+        v.navigate(1);
+        assert_eq!(v.gallery.index(), Some(1));
+        assert!(v.video().is_none());
+    }
+
+    #[test]
+    fn repeating_the_only_video_restarts_in_place_once() {
+        let mut v = movie_gallery();
+        v.gallery
+            .refresh(vec!["3.mp4".into(), "2.jpg".into()], None);
+        reach_end(&mut v);
+        let movie = v.movie.as_mut().unwrap();
+        movie.status.time = 9.;
+        let generation = v.gallery.generation();
+        assert!(!v.follow_video(AfterVideo::RepeatFolder));
+        assert_eq!(v.gallery.generation(), generation);
+        let s = v.video().unwrap();
+        assert_eq!(s.time, 0.);
+        assert!(!s.paused && !s.ended);
+        assert!(!v.follow_video(AfterVideo::RepeatFolder));
+    }
+
+    #[test]
+    fn slides_looping_and_paused_seeks_do_not_auto_advance() {
+        let mut v = movie_gallery();
+        reach_end(&mut v);
+        v.playing = true;
+        assert!(!v.follow_video(AfterVideo::Next));
+        v.playing = false;
+        assert!(!v.follow_video(AfterVideo::Next));
+        reach_end(&mut v);
+        v.transport(Loop);
+        assert!(!v.follow_video(AfterVideo::RepeatFolder));
+        v.transport(Loop);
+        let m = v.movie.as_mut().unwrap();
+        m.pause(true);
+        m.message(json!({"name":"eof-reached","data":true}))
+            .unwrap();
+        assert!(!v.follow_video(AfterVideo::Next));
+        assert_eq!(v.gallery.index(), Some(0));
+    }
+
+    #[test]
+    fn speed_and_sound_follow_video_and_resume_is_applied_once() {
+        let mut v = movie_gallery();
+        v.transport(Volume(-25));
+        v.transport(Rate(125));
+        v.navigate(2);
+        let mut playback = Playback::default();
+        v.save_playback(&mut playback);
+        assert_eq!(
+            (playback.rate, playback.muted, playback.volume),
+            (125, false, 55)
+        );
+        let m = v.movie.as_mut().unwrap();
+        assert_eq!((m.status.speed, m.status.sound.volume), (125, 55));
+        m.resume_at = Some(9.);
+        m.message(json!({"name":"duration","data":60})).unwrap();
+        m.message(json!({"name":"track-list","data":[{"type":"video","selected":true}]}))
+            .unwrap();
+        m.message(json!({"event":"playback-restart"})).unwrap();
+        assert_eq!(m.status.time, 9.);
+        m.control(Jump(0));
+        m.message(json!({"event":"playback-restart"})).unwrap();
+        assert_eq!(m.status.time, 0.);
+    }
+
+    #[test]
+    fn slow_large_jump_refines_before_release_or_on_release() {
+        for release in [false, true] {
+            let (session, commands) = Session::record_commands();
+            let mut m = Movie {
+                session: Some(session),
+                ..Movie::default()
+            };
+            m.status.duration = 600.;
+            m.status.paused = true;
+            m.scrub(0.1, false);
+            assert_eq!(
+                commands.try_recv().unwrap(),
+                json!(["seek", 60., "absolute+exact"])
+            );
+            m.scrub(0.5, false);
+            m.scrub.as_mut().unwrap().sent = Some(Instant::now() - Duration::from_millis(150));
+            m.message(json!({"event":"playback-restart"})).unwrap();
+            assert_eq!(
+                commands.try_recv().unwrap(),
+                json!(["seek", 300., "absolute+keyframes"])
+            );
+            if release {
+                m.finish_scrub();
+            } else {
+                m.message(json!({"event":"playback-restart"})).unwrap();
+            }
+            assert_eq!(
+                commands.try_recv().unwrap(),
+                json!(["seek", 300., "absolute+exact"])
+            );
+            assert!(m.status.paused);
+        }
+    }
     #[test]
     fn live_scrub_seeks_between_keyframes_and_coalesces_rapid_reversals() {
         let (session, commands) = Session::record_commands();
@@ -580,9 +1008,9 @@ mod tests {
         m.control(Rate(0));
         assert_eq!(m.status.speed, 25);
         m.control(Volume(50));
-        assert_eq!(m.status.sound.volume, 100);
+        assert_eq!(m.status.sound.volume, 130);
         assert!(!m.status.sound.muted);
-        m.control(Volume(-100));
+        m.control(Volume(-200));
         assert!(m.status.sound.muted);
         m.control(Mute);
         assert!(m.status.sound.volume > 0);

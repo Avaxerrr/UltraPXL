@@ -26,7 +26,7 @@ For Windows x64, build the release and install 7-Zip. Run the [video setup scrip
 .\tools\Test-Video.ps1 -FFmpeg 'C:\Tools\ffmpeg.exe'
 ```
 
-The second command is optional. It needs FFmpeg with the listed encoders. It creates silent test files under `target` and runs a dedicated release test against the real player. FFmpeg.exe is only a fixture generator. See [video verification](docs/verification.md#local-video-playback).
+The second command is optional. It needs FFmpeg with the encoders in the script. It creates silent test files under `target` and runs a dedicated release test against the real player. Add `-SwitchRounds 6` to open, seek and play 108 clips on one connection, reversing direction after each pass. FFmpeg.exe is only a fixture generator. See [video verification](docs/verification.md#local-video-playback).
 
 Setup checks SHA-256 for a pinned [mpv Windows build](https://github.com/zhongfly/mpv-winbuild/releases/tag/2026-12-21-af4a2cd749), its executable and two upstream notices. Keep the entire `video` folder beside UltraPXL. Close the viewer and move that folder aside to remove or replace it. The installer copies a prepared folder and records the files for removal. Explorer registration continues to advertise image extensions only.
 

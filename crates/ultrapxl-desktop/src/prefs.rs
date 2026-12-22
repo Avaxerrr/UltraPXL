@@ -1,5 +1,7 @@
-//! Small, version-independent preferences. No file history is stored.
+//! Small, version-independent preferences. No file names are stored.
+mod positions;
 use crate::commands::Shortcuts;
+pub use positions::Positions;
 use std::{fs, path::PathBuf, time::Duration};
 use windows_sys::{
     Win32::{
@@ -50,8 +52,42 @@ impl SortBy {
 
 pub const SLIDE_RANGE: std::ops::RangeInclusive<u32> = 250..=600_000;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AfterVideo {
+    #[default]
+    Stop,
+    Next,
+    RepeatFolder,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Playback {
+    pub volume: u8,
+    pub muted: bool,
+    pub rate: u16,
+    pub skip: u16,
+    pub precise: bool,
+    pub remember: bool,
+    pub after: AfterVideo,
+}
+
+impl Default for Playback {
+    fn default() -> Self {
+        Self {
+            volume: 80,
+            muted: true,
+            rate: 100,
+            skip: 10,
+            precise: false,
+            remember: false,
+            after: AfterVideo::Stop,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Settings {
+    pub playback: Playback,
     pub dark: bool,
     pub wheel: bool,
     pub raw_preview: bool,
@@ -104,6 +140,7 @@ impl Settings {
     }
     pub(crate) fn parse(text: &str, dark: bool) -> Self {
         let mut settings = Self {
+            playback: Playback::default(),
             dark,
             wheel: false,
             raw_preview: true,
@@ -126,6 +163,31 @@ impl Settings {
         let mut follow = None;
         for line in text.lines() {
             match line.split_once('=') {
+                Some(("video_volume", v)) => {
+                    if let Ok(volume @ 0..=100) = v.parse() {
+                        settings.playback.volume = volume;
+                    }
+                }
+                Some(("video_muted", v)) => settings.playback.muted = v != "false",
+                Some(("video_skip", v)) => {
+                    if let Ok(seconds @ 1..=999) = v.parse() {
+                        settings.playback.skip = seconds;
+                    }
+                }
+                Some(("video_precise", v)) => settings.playback.precise = v == "true",
+                Some(("video_rate", v)) => {
+                    if let Ok(rate @ 25..=400) = v.parse() {
+                        settings.playback.rate = rate;
+                    }
+                }
+                Some(("video_remember", v)) => settings.playback.remember = v == "true",
+                Some(("video_after", v)) => {
+                    settings.playback.after = match v {
+                        "next" => AfterVideo::Next,
+                        "repeat" => AfterVideo::RepeatFolder,
+                        _ => AfterVideo::Stop,
+                    }
+                }
                 Some(("follow_theme", v)) => follow = Some(v == "true"),
                 Some(("dark", v)) => {
                     settings.dark = v == "true";
@@ -201,6 +263,7 @@ impl Settings {
         if settings.shortcuts.conflict().is_some() {
             settings.shortcuts = Shortcuts::default();
         }
+        settings.playback.muted |= settings.playback.volume == 0;
         settings
     }
     fn serialize(&self, r: RECT) -> String {
@@ -236,6 +299,18 @@ impl Settings {
         if self.keep_zoom {
             text.push_str("keep_zoom=true\n");
         }
+        let playback = self.playback;
+        if playback != Playback::default() {
+            let after = match playback.after {
+                AfterVideo::Stop => "stop",
+                AfterVideo::Next => "next",
+                AfterVideo::RepeatFolder => "repeat",
+            };
+            text.push_str(&format!(
+                "video_volume={}\nvideo_muted={}\nvideo_rate={}\nvideo_remember={}\nvideo_after={after}\nvideo_skip={}\nvideo_precise={}\n",
+                playback.volume.min(100), playback.muted, playback.rate, playback.remember, playback.skip, playback.precise
+            ));
+        }
         self.shortcuts.write(&mut text);
         text
     }
@@ -250,6 +325,36 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn playback_preferences_round_trip_and_default_to_muted() {
+        let invalid = "video_volume=101\nvideo_rate=500\nvideo_muted=no\nvideo_remember=1\nvideo_after=bad\nvideo_skip=0\nvideo_skip=1000\nvideo_precise=1";
+        assert_eq!(
+            Settings::parse(invalid, false).playback,
+            Playback::default()
+        );
+        for after in [AfterVideo::Next, AfterVideo::Stop, AfterVideo::RepeatFolder] {
+            let mut s = Settings::parse("", true);
+            s.playback = Playback {
+                volume: 37,
+                muted: false,
+                rate: 167,
+                skip: 42,
+                precise: true,
+                remember: true,
+                after,
+            };
+            assert_eq!(
+                Settings::parse(&s.serialize(RECT::default()), false).playback,
+                s.playback
+            );
+        }
+        assert!(
+            Settings::parse("video_volume=0\nvideo_muted=false", true)
+                .playback
+                .muted
+        );
+    }
 
     #[test]
     fn existing_settings_keep_the_original_repeat_interval() {

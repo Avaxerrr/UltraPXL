@@ -6,10 +6,17 @@ These are development previews. The version numbers identify builds used in test
 
 ## Unreleased
 
+- Click elapsed time for milliseconds. Right-click either circular skip button to change its interval and the **J / L** shortcuts together.
+- Hover over the speaker for a volume slider. Three speaker levels show normal volume. Amber marks temporary amplification up to 200% with peak limiting.
+- Click playback speed for presets, a slider and direct numeric entry from 0.25× to 4×. Double-click to reset.
+
 - Browse photos and local videos together. The [optional video runtime](CONTRIBUTING.md#video-setup) adds synchronized playback, seeking, sound, speed, looping, frame stepping and track selection. See [controls](docs/interface.md#video-playback) and [tested combinations](docs/verification.md#local-video-playback).
 - Generate a frame preview for local videos when Windows supplies no thumbnail. Place the play badge in the corner so the preview stays visible. Inspect dimensions, frame rate, decoder and audio details with **I**.
 - Fix striped previews for videos with rotation metadata, including portrait H.264 and H.265 (HEVC) recordings.
 - Update the main video picture while dragging the timeline, including frames between keyframes. Fast drags skip outdated preview requests and keep the final position.
+- Reuse the player between consecutive movies and the preview decoder across missing strip thumbnails. Include the player and preview processes in the optional RAM readout.
+- Hover over the timeline for a silent preview. Zoom and pan the video, rotate it or adjust its aspect ratio. Copy a frame with **Ctrl+C** or save it as a PNG with **Ctrl+S**.
+- Keep volume, mute and speed across sessions. Use **⋯** to enable resume, play the next video automatically or repeat the folder's videos.
 
 ## 0.1.26
 

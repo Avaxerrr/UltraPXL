@@ -3,7 +3,7 @@ mod guide;
 mod popup;
 pub(crate) mod shortcuts;
 use crate::{
-    prefs::{BrowseSpeed, Settings},
+    prefs::{AfterVideo, BrowseSpeed, Settings},
     shell::wide,
     ui::Button::{self, *},
     viewer::Viewer,
@@ -21,7 +21,8 @@ pub enum Transport {
     Toggle,
     Skip(i32),
     Jump(u8),
-    Volume(i8),
+    Volume(i16),
+    SetVolume(u8),
     Mute,
     Rate(u16),
     Loop,
@@ -29,9 +30,36 @@ pub enum Transport {
     Cycle(bool),
     Frame(bool),
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VideoAspect {
+    #[default]
+    Original,
+    Wide,
+    Classic,
+    Square,
+    Cinema,
+}
+impl VideoAspect {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Original => "Original",
+            Self::Wide => "16:9",
+            Self::Classic => "4:3",
+            Self::Square => "1:1",
+            Self::Cinema => "2.39:1",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
+    Aspect(VideoAspect),
+    SaveFrame,
     Video(Transport),
+    VideoEnd(AfterVideo),
+    SkipOptions,
+    SetSkip(u16),
+    RememberPositions,
     Click(Button),
     Page(i32),
     Pan(i8, i8),
@@ -219,15 +247,15 @@ impl Options {
                 );
                 item(
                     player,
-                    "Back 10 seconds\tJ",
-                    Video(Transport::Skip(-10)),
+                    &format!("Back {} s\tJ", s.skip),
+                    Video(Transport::Skip(-i32::from(s.skip))),
                     s.ready,
                     false,
                 );
                 item(
                     player,
-                    "Forward 10 seconds\tL",
-                    Video(Transport::Skip(10)),
+                    &format!("Forward {} s\tL", s.skip),
+                    Video(Transport::Skip(s.skip.into())),
                     s.ready,
                     false,
                 );
@@ -252,7 +280,37 @@ impl Options {
                     true,
                     s.looping,
                 );
+                let next = group(player, "After playback");
+                for (mode, name) in [
+                    (AfterVideo::Stop, "Stop"),
+                    (AfterVideo::Next, "Play next video"),
+                    (AfterVideo::RepeatFolder, "Repeat videos in folder"),
+                ] {
+                    item(
+                        next,
+                        name,
+                        VideoEnd(mode),
+                        true,
+                        self.prefs.playback.after == mode,
+                    );
+                }
+                item(
+                    player,
+                    "Remember playback positions",
+                    RememberPositions,
+                    true,
+                    self.prefs.playback.remember,
+                );
+                item(
+                    player,
+                    &format!("Skip interval…\t{} s", s.skip),
+                    SkipOptions,
+                    true,
+                    false,
+                );
+                item(player, "Show milliseconds", Click(Clock), true, s.precise);
                 let rate = group(player, "Playback speed");
+                item(rate, "Adjust speed…", Click(Rate), true, false);
                 for n in [25, 50, 75, 100, 125, 150, 175, 200, 250, 300, 400] {
                     item(
                         rate,
@@ -303,6 +361,45 @@ impl Options {
                     }
                 }
                 item(player, "Load subtitles…", LoadSub, s.ready, false);
+                sep(player);
+                let picture = group(player, "Picture");
+                item(
+                    picture,
+                    "Zoom in\t+",
+                    Click(ZoomIn),
+                    s.ready && s.zoom < 12.,
+                    false,
+                );
+                item(
+                    picture,
+                    "Zoom out\t−",
+                    Click(ZoomOut),
+                    s.ready && s.zoom > -8.,
+                    false,
+                );
+                item(picture, "Fit and center", Fit, s.ready, false);
+                item(picture, "Actual pixels", Actual, s.ready, false);
+                sep(picture);
+                item(picture, "Rotate left", Click(Left), s.ready, false);
+                item(picture, "Rotate right", Click(Right), s.ready, false);
+                let aspect = group(picture, "Aspect ratio");
+                for ratio in [
+                    VideoAspect::Original,
+                    VideoAspect::Wide,
+                    VideoAspect::Classic,
+                    VideoAspect::Square,
+                    VideoAspect::Cinema,
+                ] {
+                    item(
+                        aspect,
+                        ratio.label(),
+                        Aspect(ratio),
+                        s.ready,
+                        s.aspect == ratio,
+                    );
+                }
+                item(player, "Copy video frame", Copy, s.ready, false);
+                item(player, "Save video frame…", SaveFrame, s.ready, false);
                 if transport {
                     let chosen =
                         popup::track(hwnd, menu, x, y, (!self.high_contrast).then_some(self.dark));
@@ -323,10 +420,13 @@ impl Options {
             item(file, "Copy file path", CopyPath, file_ok, false);
             sep(file);
             item(file, "Move to Recycle Bin…\tDel", Click(Delete), ok, false);
-            item(menu, "&Copy image", Copy, ok, false);
+            if self.movie.is_none() {
+                item(menu, "&Copy image", Copy, ok, false);
+            }
             sep(menu);
-            item(menu, "Fit to window", Fit, ok, false);
-            item(menu, "Actual pixels", Actual, ok, false);
+            let picture_ok = ok || self.movie.as_ref().is_some_and(|s| s.ready);
+            item(menu, "Fit to window", Fit, picture_ok, false);
+            item(menu, "Actual pixels", Actual, picture_ok, false);
             if let Some(page) = self.page {
                 let kind = if page.icon { "icon" } else { "page" };
                 item(
@@ -405,8 +505,8 @@ impl Options {
                 self.prefs.checkerboard,
             );
             sep(inspect);
-            item(inspect, "Rotate left", Click(Left), ok, false);
-            item(inspect, "Rotate right", Click(Right), ok, false);
+            item(inspect, "Rotate left", Click(Left), picture_ok, false);
+            item(inspect, "Rotate right", Click(Right), picture_ok, false);
             item(
                 menu,
                 "Thumbnail strip",

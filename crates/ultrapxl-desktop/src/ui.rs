@@ -6,6 +6,7 @@ mod inspection;
 pub use inspection::{Placement, Probe, Reference};
 mod panels;
 
+pub(crate) mod adjustment;
 mod icons;
 mod layout;
 #[cfg(test)]
@@ -43,7 +44,7 @@ pub enum Button {
     Transport,
     Seek,
     Mute,
-    Volume,
+    Clock,
     Rewind,
     Forward,
     Rate,
@@ -114,6 +115,7 @@ pub(crate) struct Palette {
     pub(crate) accent: u32,
     pub(crate) on_accent: u32,
     pub(crate) warning: u32,
+    pub(crate) boost: u32,
 }
 
 impl Palette {
@@ -131,6 +133,7 @@ impl Palette {
                 accent: 0x82cbff,
                 on_accent: 0x09243d,
                 warning: 0xff9299,
+                boost: 0xffbe60,
             }
         } else {
             Self {
@@ -145,6 +148,7 @@ impl Palette {
                 accent: 0x076bb7,
                 on_accent: 0xffffff,
                 warning: 0xc42b33,
+                boost: 0x995500,
             }
         }
     }

@@ -41,7 +41,15 @@ pub(crate) const ACTIONS: &[Action] = &[
     ),
     action("pixel", "Pixel readout", Pixel, VK_P, false, false),
     action("print", "Print", Print, VK_P, true, false),
-    action("copy", "Copy image", Copy, VK_C, true, false),
+    action("copy", "Copy image or frame", Copy, VK_C, true, false),
+    action(
+        "save_frame",
+        "Save video frame",
+        SaveFrame,
+        VK_S,
+        true,
+        false,
+    ),
     action("copy_path", "Copy file path", CopyPath, VK_C, true, true),
     action("fit", "Fit to window", Fit, VK_0, true, false),
     action("actual", "Actual pixels", Actual, VK_1, true, false),
@@ -207,7 +215,7 @@ impl Shortcuts {
     }
 }
 
-pub fn video_key(k: u16, speed: u16, bindings: &Shortcuts) -> Option<Command> {
+pub fn video_key(k: u16, speed: u16, skip: u16, bindings: &Shortcuts) -> Option<Command> {
     use super::Transport::*;
     let ctrl = down(VK_CONTROL);
     let shift = down(VK_SHIFT);
@@ -219,8 +227,8 @@ pub fn video_key(k: u16, speed: u16, bindings: &Shortcuts) -> Option<Command> {
     }
     Some(Video(match k {
         VK_MEDIA_PLAY_PAUSE | VK_K | VK_SPACE => Toggle,
-        VK_J => Skip(-10),
-        VK_L => Skip(10),
+        VK_J => Skip(-i32::from(skip)),
+        VK_L => Skip(skip.into()),
         VK_UP => Volume(5),
         VK_DOWN => Volume(-5),
         VK_M => Mute,
@@ -287,7 +295,7 @@ fn resolve(key: u16, bindings: &Shortcuts, ctrl: bool, shift: bool, pan: bool) -
 
 pub fn help(bindings: &Shortcuts) -> String {
     let mut text = String::from(
-        "Previous / next\tLeft / Right or Page Up / Down\nTIFF page / icon\tCtrl+Page Up / Down\nFirst / last\tHome / End\nZoom\tCtrl+wheel or + / −\nBrowse\tShift+wheel or mouse Back / Forward\nFit and center\tDouble-click photo\nPan when zoomed\tDrag or arrows (Ctrl+arrows if locked)\nControls\tTab / Shift+Tab, Enter or Space\nLeave controls\tEsc\nStop / exit fullscreen\tEsc\nSlideshow on photos\tSpace\nNext animation frame\t.\nProperties\tAlt+Enter\nMore options\tRight-click or Shift+F10\n\nVideo defaults\nPlay / pause / replay\tSpace or K\nSkip 10 seconds\tJ / L\nSkip 5 seconds\tCtrl+Left / Right\nJump to 0–90%\t0–9\nVolume / mute\tUp / Down or wheel, M\nSlower / faster\t[ / ]\nLoop current video\tR\nPrevious / next frame\t, / .\nAudio / subtitles\tD / S\n\nCustomizable in Settings\n",
+        "Previous / next\tLeft / Right or Page Up / Down\nTIFF page / icon\tCtrl+Page Up / Down\nFirst / last\tHome / End\nZoom\tCtrl+wheel or + / −\nBrowse\tShift+wheel or mouse Back / Forward\nFit and center\tDouble-click photo\nPan zoomed photo\tDrag or arrows (Ctrl+arrows if locked)\nControls\tTab / Shift+Tab, Enter or Space\nLeave controls\tEsc\nStop / exit fullscreen\tEsc\nSlideshow on photos\tSpace\nNext animation frame\t.\nProperties\tAlt+Enter\nMore options\tRight-click or Shift+F10\n\nVideo defaults\nZoom video\tCtrl+wheel or + / −\nPan zoomed video\tDrag the picture\nPlay / pause / replay\tSpace or K\nSkip interval\tJ / L (right-click skip to adjust)\nMilliseconds\tClick elapsed time\nSpeed control\tClick the speed label\nSkip 5 seconds\tCtrl+Left / Right\nJump to 0–90%\t0–9\nVolume / mute\tUp / Down or wheel, M\nSlower / faster\t[ / ]\nLoop current video\tR\nPrevious / next frame\t, / .\nAudio / subtitles\tD / S\n\nCustomizable in Settings\n",
     );
     for (a, c) in ACTIONS.iter().zip(bindings.0) {
         let extra = match a.command {

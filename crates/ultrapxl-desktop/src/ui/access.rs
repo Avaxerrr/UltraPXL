@@ -44,6 +44,7 @@ pub fn high_contrast() -> Option<Contrast> {
             accent,
             on_accent: color(COLOR_HIGHLIGHTTEXT),
             warning: ink,
+            boost: ink,
         }))
     }
 }
@@ -57,13 +58,13 @@ impl Model<'_> {
             Transport if self.video.is_some_and(|s| s.paused) => "Play",
             Transport => "Pause",
             Seek => "Seek",
-            Volume => "Volume",
+            Clock => "Toggle milliseconds",
             Mute if self.video.is_some_and(|s| s.sound.muted) => "Unmute",
             Mute => "Mute",
             Rate => "Playback speed",
             Loop => "Loop video",
-            Rewind => "Back 10 seconds",
-            Forward => "Forward 10 seconds",
+            Rewind => "Skip backward",
+            Forward => "Skip forward",
             Captions => "Subtitles",
             Tracks => "Playback options",
             Details if self.video.is_some() => "Video information",

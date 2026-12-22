@@ -32,7 +32,7 @@ The title bar uses 40 device-independent pixels (DIPs) and the footer uses 42. A
 - **Canvas** — Hover halfway up either edge of the photo area to reveal that side’s arrow. It disappears when the pointer leaves. Tab also reveals the focused arrow. Arrows appear only for available directions and follow the photo area when the information panel or thumbnails open.
 - **Filmstrip** — The first footer button toggles three to nine slots according to available width. The selected photo has an accent outline and a short mark below it. Thumbnails preserve the source aspect ratio. Click a preview or scroll over the strip to navigate.
 - **Footer** — The left group controls the filmstrip, information and slideshow. The right group controls zoom and fullscreen. The position, oriented dimensions, format and file size appear as space permits. Click the zoom label to switch between Fit and actual pixels. Small windows keep the full command set in the menu and keyboard shortcuts.
-- **Memory** — Open Settings with **Ctrl+,**, check **Show RAM usage** at the bottom left and select **Save**. Alternatively, right-click and choose **Window and input → Show RAM usage**. The readout appears just left of the zoom controls. The optional label shows the process's private working set rounded up to MiB. On systems that only provide the total working set, the label reads **WS**. This includes shared resident pages. An unavailable reading shows a dash. The label hides if the footer runs out of room. Sampling runs every two seconds while enabled in a window, pauses when minimized or fullscreen, and requests a repaint only when the reading changes.
+- **Memory** — Open Settings with **Ctrl+,**, check **Show RAM usage** and select **Save**. Alternatively, right-click and choose **Window and input → Show RAM usage**. The footer shows the combined private working set of UltraPXL and its active video and preview processes, rounded up to MiB. Dedicated GPU memory is separate. A **WS** fallback sums total working sets and can count shared pages more than once. An unavailable reading shows a dash. The label hides when space is tight or a video control hint takes priority. Sampling runs every two seconds while enabled in a window and pauses when minimized or fullscreen.
 
 ### Custom frame contract
 
@@ -113,21 +113,30 @@ The [settings dialog](../crates/ultrapxl-desktop/src/settings.rs) supports 21 ed
 
 ### Video playback
 
-Install the [optional video runtime](../CONTRIBUTING.md#video-setup) for this development build. Open a movie from the file picker, drop it on the window or pass its path on the command line. Left and Right still change files. The first movie starts muted. Sound and volume carry over to the next movie until you close UltraPXL. Minimizing pauses playback and restoring resumes it if it was playing.
+Install the [optional video runtime](../CONTRIBUTING.md#video-setup) for this development build. Open a movie from the file picker, drop it on the window or pass its path on the command line. Left and Right still change files. Playback starts muted on first use. A normal close saves the time display, skip interval, mute state, volume up to 100% and playback speed for next time. Minimizing pauses playback and restoring resumes it if it was playing.
 
 | Action | Video controls |
 | --- | --- |
 | Play, pause or replay | Click the picture or blue button, **Space** or **K**. Playback normally stops on the last frame. |
-| Seek | Click or drag the timeline. Hover to preview the time. While you drag, audio pauses and the main picture follows the pointer in either direction. Release to land at the selected time. Playback resumes only if it was playing before the drag. |
-| Skip | **J / L** move by ten seconds. **Ctrl+Left / Right** move by five. **0–9** jump to 0–90% when duration is known. |
-| Volume and mute | Speaker, volume slider, **M**, **Up / Down** or wheel. **Shift+wheel**, the thumbnail strip and the wheel browsing preference still navigate. |
-| Speed and repeat | Click the speed label to cycle presets or use **[ / ]** in 0.25× steps from 0.25× to 4×. **R** repeats this video. |
+| Time | Click elapsed time or choose **⋯ → Show milliseconds** to switch between seconds and milliseconds. Dragging and single-frame stepping show extra precision automatically. The time reflects the latest reported playback position or the current seek target. |
+| Seek | Hover over the timeline for a time and frame preview without interrupting playback. Click to jump. Drag to pause audio and see the main picture follow the pointer in either direction. A slow decoder can show an approximate frame on large jumps and refine it when you hold still or release. Playback resumes only if it was playing before the drag. |
+| Inspect | Use **Ctrl+wheel** over the picture or **+ / −** to zoom. Drag to pan, **Ctrl+0** to fit and center, **Ctrl+1** for actual pixels. |
+| Rotate or stretch | **Ctrl+R** rotates right and **Ctrl+Shift+R** rotates left. Choose **⋯ → Picture → Aspect ratio** for Original, 16:9, 4:3, 1:1 or 2.39:1. These display adjustments reset on file change. |
+| Capture a frame | **Ctrl+C** copies the frame and **Ctrl+S** opens a PNG save dialog. Pause and step to pick an exact frame. Capture preserves rotation and aspect adjustments and excludes subtitles, controls, zoom and pan. |
+| Skip | The circular arrows and **J / L** use the same interval, initially ten seconds. Right-click either arrow or choose **⋯ → Skip interval** to pick a preset or type 1–999 whole seconds and press Enter. **Ctrl+Left / Right** still move by five seconds. **0–9** jump to 0–90% when duration is known. |
+| Volume and mute | Click the speaker or press **M** to mute. Hover over the speaker to reveal the slider. Use **Up / Down** or the wheel for 5% steps. Double-click the slider or click its percentage to reset to 100%. Above 100%, amber indicates extra gain up to 200% with peak limiting. Amplification resets to 100% on restart. The Windows system volume stays unchanged. |
+| Speed and repeat | Click the speed label or choose **⋯ → Playback speed → Adjust speed**. Pick a preset, drag the slider, or type a speed from 0.25× to 4× with up to two decimal places and press Enter. Wheel over the label or use the panel arrows for 0.05× steps. Double-click the label to restore 1×. **[ / ]** change speed by 0.25×. **R** repeats this video. |
 | Step while paused | **, / .** step backward or forward and leave playback paused. Reverse stepping may require decoding from an earlier keyframe. |
 | Audio and subtitles | **D** cycles audio and **S** or **CC** cycles subtitles. Use the footer **⋯** for track lists, Off or Load subtitles. A matching sidecar such as `clip.srt` can load beside `clip.mp4`. Drop a subtitle file onto a playing video to select it. |
 | Fullscreen | Double-click the picture or press **F11**, **F** or **Enter**. The footer hides after inactivity. Move the mouse or press **Tab** to restore controls. |
 | Details and thumbnails | **I** and **T** in windowed mode. A corner play badge identifies video previews. If Windows has no thumbnail, the player can generate one for eligible local files. Dots indicate a pending preview. A centered play badge means no preview is available. |
 
-Custom key assignments take priority over optional letter shortcuts. A focused slider accepts Left and Right. Press Escape to leave control focus. The footer **⋯** opens playback options directly, also available under **Video** on the context menu. The slideshow waits for a movie to end. Playback commands stop the slideshow. Video supports Copy file path, Show in folder, Properties and Open with. Photo editing, printing, pixel inspection, copying pixels and recycling remain photo actions.
+The footer **⋯** opens playback options, also available under **Video** on the context menu.
+
+- **After playback** defaults to **Stop**. Choose **Play next video** to continue through the videos in folder order or **Repeat videos in folder** to wrap at the end. Playback stops on an unreadable video. Manual browsing and slideshows still include photos. **R** takes priority and repeats only the current video.
+- **Remember playback positions** is off by default. Enable it to resume up to 64 identifiable, unfinished videos. Positions start at three seconds and omit the last three seconds. Press **0** to restart. A normal close saves file identifiers and timestamps without filenames in `%LOCALAPPDATA%\UltraPXL\positions.ini`. Turning the option off clears these positions.
+
+Custom key assignments take priority over optional letter shortcuts. When the timeline or speaker has keyboard focus, Left and Right adjust it. Press Escape to close a playback panel. The wheel over the speaker or speed label adjusts that control even when wheel browsing is enabled. Press Escape to leave control focus. The slideshow waits for a movie to end. Playback commands stop the slideshow. Video supports Copy file path, Show in folder, Properties and Open with. Photo editing, printing, pixel inspection and recycling remain photo actions.
 
 ### Continuous browsing
 
