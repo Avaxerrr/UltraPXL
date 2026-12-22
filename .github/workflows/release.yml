@@ -1,0 +1,99 @@
+name: Windows release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Prepare stable Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - name: Check version
+        shell: pwsh
+        run: |
+          $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          if ($LASTEXITCODE) { throw 'Cannot read Cargo versions' }
+          $version = ($metadata.packages | Where-Object name -eq 'ultrapxl-desktop').version
+          if ($version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Expected a stable x.y.z version' }
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_NAME -cne "v$version") {
+            throw "Release tag must match v$version"
+          }
+          "VERSION=$version" >> $env:GITHUB_ENV
+      # The offline packager reads notices from the complete Windows graph.
+      - run: cargo fetch --locked --target x86_64-pc-windows-msvc
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --release --locked
+      - run: cargo build --release --locked
+      - name: Stage verified LibRaw runtime and notices
+        run: .\tools\Install-LibRaw.ps1 -Parallel
+      - name: Package and test the portable build
+        shell: pwsh
+        run: |
+          $out = New-Item -ItemType Directory -Path 'target/dist'
+          $name = "UltraPXL-$env:VERSION-windows-x64.zip"
+          $zip = Join-Path $out.FullName $name
+          .\tools\Package-UltraPXL.ps1 -OutputPath $zip
+          $preview = Join-Path $out.Parent.FullName "preview-$env:VERSION"
+          Expand-Archive -LiteralPath $zip -DestinationPath $preview
+          .\tools\Install-UltraPXL.ps1 -Test -Source $preview
+          .\tools\Test-UltraPXL.ps1 -Executable "$preview\UltraPXL.exe" -Features -Rounds 1
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $name" | Set-Content -LiteralPath "$zip.sha256" -Encoding ascii
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-x64
+          path: |
+            target/dist/*.zip
+            target/dist/*.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: ultrapxl-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: windows-x64
+      - name: Verify and publish the tagged release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid release tag' }
+          $version = $tag.Substring(1)
+          $zip = "UltraPXL-$version-windows-x64.zip"
+          $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -cne "$sha  $zip") {
+            throw 'Package checksum mismatch'
+          }
+          $latest = gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName'
+          if ($LASTEXITCODE) { throw 'Cannot check current release' }
+          if ($latest -and [version]$latest.TrimStart('v') -ge [version]$version) {
+            throw "Refusing to replace $latest with $tag"
+          }
+          $notes = "Download **$zip**, extract the whole folder and run **UltraPXL.exe**. See the [changelog](https://github.com/$env:GH_REPO/blob/$tag/CHANGELOG.md) for changes."
+          gh release create $tag $zip "$zip.sha256" --verify-tag --latest --title "UltraPXL $version" --notes $notes

@@ -8,6 +8,20 @@ For a fresh checkout, start with the [contributor commands](../CONTRIBUTING.md#s
 
 Manual checks on the development machine covered a 3840 × 2400 JPEG, a four-photo folder, keyboard navigation, rotation, actual pixels, fullscreen, slideshow advancement, and exit. Launch latency, frame pacing at 180 Hz, and empty-window memory targets remain unmeasured.
 
+## 0.1.26 Windows releases
+
+Debug and release each passed 220 standard tests. Verified the profile button’s label, target and tab order, captured About in both themes and ran the live Settings repaint test. The packaged viewer passed 48 ordered navigation steps, feature checks and isolated install and uninstall for 41 extensions.
+
+Checked the release workflow with actionlint. Ran the version, packaging and checksum steps locally and simulated the GitHub CLI calls for a first release, upgrade, duplicate and downgrade. The checks rejected a mismatched tag and corrupt archive. A GitHub-hosted run and publication are still unverified.
+
+## 0.1.25 About and update checks
+
+Debug and release each passed 220 standard tests. In the packaged build, opened About through the menu, read the version, checked GitHub and closed the dialog during a second request. The portable build also passed 48 ordered navigation steps, photo input, feature checks and isolated install and uninstall for 41 extensions.
+
+The hidden dialog test verifies the displayed version, idle state, repeated clicks, completion and a disconnected worker without using the network. Version tests cover numeric ordering, optional lowercase `v`, build metadata, invalid tags, drafts and prereleases. Run `cargo test -p ultrapxl-desktop live_release_check -- --ignored --nocapture` to make a live public request. A missing release is distinct from a successful version match.
+
+At 125% scaling, checked both themes, the live no-release response and simulated results for a newer release, a newer local build, a matching release and errors. The live endpoint had no published version to compare during this check.
+
 ## 0.1.24 Settings repaint
 
 Debug and release each passed 217 standard tests and the separate live repaint test. The portable build passed 48 ordered navigation steps, photo input, feature checks and isolated install and uninstall for 41 extensions.

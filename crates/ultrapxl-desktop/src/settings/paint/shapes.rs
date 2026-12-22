@@ -39,6 +39,7 @@ pub(crate) enum Mark {
     Right,
     Close,
     Check,
+    Download,
 }
 
 impl Canvas {
@@ -109,14 +110,20 @@ impl Canvas {
 
     pub(crate) fn mark(&self, x: i32, y: i32, ink: u32, mark: Mark) {
         let scale = self.dpi as f32 / 96.;
-        let strokes = match mark {
-            Mark::Down => [(-4., -2., 0., 2.), (0., 2., 4., -2.)],
-            Mark::Up => [(-4., 2., 0., -2.), (0., -2., 4., 2.)],
-            Mark::Right => [(-2., -4., 2., 0.), (2., 0., -2., 4.)],
-            Mark::Close => [(-4., -4., 4., 4.), (-4., 4., 4., -4.)],
-            Mark::Check => [(-5., 0., -1.5, 3.5), (-1.5, 3.5, 5., -3.5)],
+        let strokes: &[(f32, f32, f32, f32)] = match mark {
+            Mark::Down => &[(-4., -2., 0., 2.), (0., 2., 4., -2.)],
+            Mark::Up => &[(-4., 2., 0., -2.), (0., -2., 4., 2.)],
+            Mark::Right => &[(-2., -4., 2., 0.), (2., 0., -2., 4.)],
+            Mark::Close => &[(-4., -4., 4., 4.), (-4., 4., 4., -4.)],
+            Mark::Check => &[(-5., 0., -1.5, 3.5), (-1.5, 3.5, 5., -3.5)],
+            Mark::Download => &[
+                (0., -6., 0., 2.),
+                (-4., -1., 0., 3.),
+                (0., 3., 4., -1.),
+                (-5., 6., 5., 6.),
+            ],
         };
-        // SAFETY: the pen only lives for the two strokes.
+        // SAFETY: the pen only lives for these strokes.
         let drawn = self.smooth(|g| unsafe {
             let mut pen = null_mut();
             if gp::GdipCreatePen1(0xff000000 | ink, 1.45 * scale, gp::UnitPixel, &mut pen) != gp::Ok
@@ -125,7 +132,7 @@ impl Canvas {
             }
             gp::GdipSetPenStartCap(pen, gp::LineCapRound);
             gp::GdipSetPenEndCap(pen, gp::LineCapRound);
-            for (a, b, c, d) in strokes {
+            for &(a, b, c, d) in strokes {
                 gp::GdipDrawLine(
                     g,
                     pen,
@@ -143,7 +150,7 @@ impl Canvas {
             unsafe {
                 use windows_sys::Win32::Graphics::Gdi::*;
                 SetDCPenColor(self.dc, super::bgr(ink));
-                for (a, b, c, d) in strokes {
+                for &(a, b, c, d) in strokes {
                     MoveToEx(
                         self.dc,
                         x + (a * scale) as i32,

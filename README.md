@@ -1,16 +1,22 @@
 # UltraPXL
 
-**A native photo viewer for Windows, written in Rust.** Open a file from Explorer, move through a folder with the arrow keys, and zoom into detail without losing your place.
+**A native Windows photo viewer written in Rust.** Open a picture from Explorer, browse its folder with the arrow keys, and zoom in to inspect individual pixels. Viewing and rotating leave the original files untouched.
 
-**0.1.24 preview · Windows x64 · Photos and animated images**
+**0.1.26 preview · Windows x64 · Photos and animated images**
 
-Both themes use neutral gray backgrounds around the photo and blue accents for controls. Browse a folder in filename order, pin two photos side by side with **C**, or press **Ctrl+1** to inspect individual pixels. Viewing and rotating leave the source files untouched.
+[Windows releases](https://github.com/Avaxerrr/UltraPXL/releases) · [Build from source](#build-on-windows) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
 
-[Build from source](#build-on-windows) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
+![UltraPXL in dark mode displaying the center of the Milky Way with its compact photo toolbar and zoom controls](docs/screenshots/viewer.png)
+
+*Image credit — [NASA/JPL-Caltech, Stars Gather in “Downtown” Milky Way](https://www.jpl.nasa.gov/news/stars-gather-in-downtown-milky-way/).*
 
 ## Try it
 
-Launch `UltraPXL.exe`, then choose **Open image** or drop a picture onto the window. In Explorer, **Open with** can also point to the executable. No installer or default-app change is required. Press **F1** for shortcuts or right-click for the menu.
+1. Open [Releases](https://github.com/Avaxerrr/UltraPXL/releases) and choose the Windows x64 ZIP under **Assets**. If no build has been published yet, [build from source](#build-on-windows).
+2. Extract the entire ZIP into a folder. Keep the `raw` subfolder alongside `UltraPXL.exe` for camera RAW support.
+3. Run `UltraPXL.exe` and drop in a photo. Use **←** and **→** to browse, **Ctrl+1** for actual pixels and **double-click** to fit the photo again.
+
+You can also use **Open image** or Explorer’s **Open with**. No installer or default-app change is required. Press **F1** for shortcuts or right-click for the menu.
 
 Hover halfway up the left or right edge of the photo area to reveal that side’s navigation arrow. The bottom-left buttons toggle thumbnails, image information and slideshow. Zoom and fullscreen are at the bottom right. For RAM usage, press **Ctrl+,**, check **Show RAM usage** at the bottom left, and save. The reading appears beside the zoom controls when space permits. [See the interface guide](docs/interface.md#windowed-layout).
 
@@ -80,6 +86,14 @@ UltraPXL keeps every decoded pixel in RAM so you can zoom and pan without reopen
 Run the portable viewer directly or use the [optional per-user installer](CONTRIBUTING.md#per-user-installation-and-testing). Registration adds UltraPXL as a choice in Windows. You choose the default app yourself. Video playback remains outside this build.
 
 Playback has a separate limit of 48 MiB per decoded canvas. Larger animations keep their still image when decodable. SVG previews are limited to 4 MiB of UTF-8 input and 16,777,216 pixels. The [camera extension list](crates/ultrapxl-image/src/still.rs) includes CR2, CR3, NEF, NRW, ARW, ORF, RW2, RAF, PEF, SRW and DNG.
+
+## Check for updates
+
+Open **⋯ → About UltraPXL → Check for updates**. The viewer compares your version with the latest published GitHub release only when you ask. It sends no photos, filenames or settings. The check never downloads or installs an update.
+
+![About UltraPXL with the installed version, manual update check and GitHub releases button](docs/screenshots/about.png)
+
+To update a portable copy, select **GitHub releases**, extract the new Windows ZIP into a fresh folder, then close the old viewer and start the new one. Preferences carry over. For a per-user installation, follow the [upgrade instructions](CONTRIBUTING.md#per-user-installation-and-testing).
 
 ## Files and settings
 

@@ -4,6 +4,15 @@
 
 These are development previews. The version numbers identify builds used in testing. The repository history groups 0.1.2 through 0.1.4 in one commit.
 
+## 0.1.26
+
+- Open the author’s GitHub profile from the About dialog.
+- Add viewer and About screenshots, portable upgrade instructions and a Windows release workflow that publishes a tested ZIP and SHA-256 checksum for matching version tags.
+
+## 0.1.25
+
+- Show the running version in the menu and the new **About UltraPXL** dialog. Check for published updates on demand and open GitHub releases in the default browser.
+
 ## 0.1.24
 
 - Fix the flash of stock checkboxes, dotted focus outlines and mismatched backgrounds in Settings. Switching **Follow Windows theme** only repaints the full dialog when its colors change.

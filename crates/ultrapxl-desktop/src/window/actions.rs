@@ -133,6 +133,10 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
                 }
             }
         }
+        About => {
+            slides(hwnd, false);
+            commands::show_about(hwnd, with(|a| a.viewer.dark));
+        }
         Help => {
             let (bindings, dark) = with(|a| (a.prefs.shortcuts, a.viewer.dark));
             commands::show_help(hwnd, &bindings, dark);

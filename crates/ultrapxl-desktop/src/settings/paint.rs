@@ -26,7 +26,7 @@ pub(crate) fn bgr(rgb: u32) -> u32 {
     rgb.swap_bytes() >> 8
 }
 
-fn area(hwnd: HWND, left: u16, top: u16, right: u16, bottom: u16) -> RECT {
+pub(crate) fn area(hwnd: HWND, left: u16, top: u16, right: u16, bottom: u16) -> RECT {
     let mut r = RECT {
         left: left.into(),
         top: top.into(),
@@ -132,7 +132,18 @@ impl Canvas {
         }
     }
 
-    fn heading(&self, title: &str, r: RECT, ink: u32, height: i32) {
+    pub(crate) fn background(&self, hwnd: HWND, p: Palette) -> RECT {
+        let mut bounds = RECT::default();
+        // SAFETY: the DC belongs to this live dialog.
+        unsafe {
+            GetClientRect(hwnd, &mut bounds);
+        }
+        self.panel(bounds, 0, p.title, p.title);
+        self.panel(bounds, 8, p.title, p.edge);
+        bounds
+    }
+
+    pub(crate) fn heading(&self, title: &str, r: RECT, ink: u32, height: i32) {
         // SAFETY: derive from the dialog font, restoring it before deleting
         // the temporary semibold variant.
         unsafe {
@@ -169,13 +180,23 @@ pub(crate) fn round_window(hwnd: HWND) {
 
 pub(crate) fn frame_init(hwnd: HWND, dark: bool) {
     round_window(hwnd);
-    // SAFETY: this subclass uses only a boolean and lives on the UI thread.
+    frame_button(hwnd, CLOSE, dark);
+}
+
+pub(crate) fn frame_button(hwnd: HWND, id: i32, dark: bool) {
+    // The subclass ID picks a visual style without changing the command ID.
+    let style = match id {
+        CLOSE | IDOK => id,
+        _ => IDCANCEL,
+    };
+    // SAFETY: zero means read the live Settings switch. Other dialogs
+    // supply a fixed light (1) or dark (2) palette for their buttons.
     unsafe {
         SetWindowSubclass(
-            GetDlgItem(hwnd, CLOSE),
+            GetDlgItem(hwnd, id),
             Some(control),
-            CLOSE as usize,
-            dark as usize,
+            style as usize,
+            1 + dark as usize,
         );
     }
 }
@@ -188,10 +209,7 @@ pub(crate) fn frame(hwnd: HWND, msg: u32, wp: usize, lp: isize, title: &str, dar
             WM_ERASEBKGND => {
                 let c = Canvas::new(hwnd, wp as HDC);
                 let p = colors(dark);
-                let mut bounds = RECT::default();
-                GetClientRect(hwnd, &mut bounds);
-                c.panel(bounds, 0, p.title, p.title);
-                c.panel(bounds, 8, p.title, p.edge);
+                let bounds = c.background(hwnd, p);
                 let header = area(hwnd, 12, 0, 0, layout::HEADER);
                 let y = header.bottom / 2;
                 for (i, offset) in [4, 12, 7].into_iter().enumerate() {
@@ -294,12 +312,7 @@ pub(super) fn init(hwnd: HWND) {
 pub(super) fn refresh(hwnd: HWND) {
     // SAFETY: refresh the entire dialog including visible children.
     unsafe {
-        SetWindowSubclass(
-            GetDlgItem(hwnd, CLOSE),
-            Some(control),
-            CLOSE as usize,
-            checked(hwnd, DARK) as usize,
-        );
+        frame_button(hwnd, CLOSE, checked(hwnd, DARK));
         RedrawWindow(
             hwnd,
             null(),

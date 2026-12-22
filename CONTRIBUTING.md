@@ -46,6 +46,23 @@ The archive includes the viewer, installer, `LICENSE`, `THIRD-PARTY.txt` and the
 
 The `alloc-stdlib 0.2.4` crate archive omits its top-level license. The [license at its source revision](https://github.com/dropbox/rust-alloc-no-stdlib/blob/ae42d22078b98549e987d2f03d12df7b984fde47/LICENSE) matches the text included under `alloc-no-stdlib 2.0.4` in `THIRD-PARTY.txt` byte for byte. Recheck this when updating either dependency.
 
+## Publish a Windows release
+
+The [Windows release workflow](.github/workflows/release.yml) separates testing from publishing. A regular push to `main` does not publish a release.
+
+1. Update the versions in the three crate manifests and refresh `Cargo.lock`. Update the changelog, README and product guide. Run the [Windows checks](#set-up-a-checkout) and review the [publication checklist](#before-publication).
+2. Push the reviewed commit to GitHub. For a dry run choose **Actions → Windows release → Run workflow** on that commit’s branch. Download the `windows-x64` artifact to inspect the tested ZIP and its checksum. Manual runs never publish.
+3. To publish, create an annotated tag on the reviewed commit and push that tag. For version 0.1.26, with the reviewed commit checked out, use the following commands.
+
+```powershell
+git tag -a v0.1.26 -m "UltraPXL 0.1.26"
+git push origin refs/tags/v0.1.26
+```
+
+Use a new `vMAJOR.MINOR.PATCH` tag matching the desktop crate for each release. The Windows job checks the version, builds and tests the locked workspace, prepares LibRaw, then runs the installer and viewer checks against the extracted ZIP. A separate publish job verifies the checksum, checks for a newer or equal release and publishes the two files using GitHub’s built-in token. Only the publish job requests `contents: write`.
+
+Verify the ZIP and `.sha256` attachments on [Releases](https://github.com/Avaxerrr/UltraPXL/releases). Use **About UltraPXL → Check for updates** on the released build and on an older build with update support. The first should report a match and the second should offer the newer version.
+
 ## Per-user installation and testing
 
 The [optional installer](tools/Install-UltraPXL.ps1) accepts a Windows x64 release folder. Include the script next to `UltraPXL.exe` in the portable ZIP. From a checkout it defaults to `target\release`. In the extracted ZIP run the same commands without the `tools\` prefix. Use 64-bit PowerShell with script execution allowed by your local policy.

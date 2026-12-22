@@ -33,6 +33,37 @@ pub fn warn(hwnd: HWND, msg: &str) {
         );
     }
 }
+
+pub enum GitHubPage {
+    Author,
+    Releases,
+}
+
+impl GitHubPage {
+    pub fn url(&self) -> &'static str {
+        match self {
+            Self::Author => "https://github.com/Avaxerrr",
+            Self::Releases => "https://github.com/Avaxerrr/UltraPXL/releases",
+        }
+    }
+
+    pub fn open(&self, hwnd: HWND) -> bool {
+        // SAFETY: the URL comes from the fixed list above and its UTF-16
+        // buffer stays alive for the entire call.
+        unsafe {
+            ShellExecuteW(
+                hwnd,
+                w!("open"),
+                wide(self.url()).as_ptr(),
+                null(),
+                null(),
+                SW_SHOWNORMAL,
+            ) as isize
+                > 32
+        }
+    }
+}
+
 pub fn open(hwnd: HWND) -> Option<PathBuf> {
     let mut name = vec![0u16; 32768];
     let patterns = ultrapxl_image::EXTENSIONS

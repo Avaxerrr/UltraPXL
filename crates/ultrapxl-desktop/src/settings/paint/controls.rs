@@ -22,12 +22,12 @@ pub(super) unsafe extern "system" fn control(
             WM_PAINT => {
                 let mut ps = PAINTSTRUCT::default();
                 let dc = BeginPaint(hwnd, &mut ps);
-                draw_control(hwnd, dc, id as i32, data != 0);
+                draw_control(hwnd, dc, id as i32, data);
                 EndPaint(hwnd, &ps);
                 return 0;
             }
             WM_PRINTCLIENT => {
-                draw_control(hwnd, wp as HDC, id as i32, data != 0);
+                draw_control(hwnd, wp as HDC, id as i32, data);
                 return 0;
             }
             WM_MOUSEMOVE => {
@@ -66,6 +66,8 @@ pub(super) unsafe extern "system" fn control(
                 | WM_MOUSELEAVE
                 | WM_SETFOCUS
                 | WM_KILLFOCUS
+                | WM_ENABLE
+                | WM_SETTEXT
                 | WM_UPDATEUISTATE
                 | CB_SETCURSEL
                 | CB_SHOWDROPDOWN
@@ -80,15 +82,15 @@ pub(super) unsafe extern "system" fn control(
     }
 }
 
-fn draw_control(hwnd: HWND, dc: HDC, id: i32, dark: bool) {
+fn draw_control(hwnd: HWND, dc: HDC, id: i32, data: usize) {
     // SAFETY: drawing is synchronous on a borrowed DC. Native text copies
     // are bounded, and none of these read-only messages retain pointers.
     unsafe {
         let parent = GetParent(hwnd);
-        let dark = if id == CLOSE {
-            dark
-        } else {
+        let dark = if data == 0 {
             checked(parent, DARK)
+        } else {
+            data == 2
         };
         let p = colors(dark);
         let c = Canvas::new(hwnd, dc);
@@ -131,6 +133,11 @@ fn draw_control(hwnd: HWND, dc: HDC, id: i32, dark: bool) {
                 return;
             }
             _ if id == IDOK || (matches!(id, CTRL | SHIFT) && checked(parent, id)) => {
+                if IsWindowEnabled(hwnd) == 0 {
+                    c.panel(rect, 6, p.panel, p.edge);
+                    c.text(label, rect, p.muted, flags | DT_CENTER);
+                    return;
+                }
                 let fill = p.accent;
                 let edge = if pressed {
                     p.on_accent

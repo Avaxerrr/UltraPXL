@@ -40,6 +40,12 @@ Click the square between Minimize and Close to maximize or restore. Releasing ou
 
 Scale controls and hit areas per monitor. At 100% zoom, one source pixel maps to one physical display pixel even when Windows scales controls to 150%. Recompute the layout when switching monitors. Keep the point under inspection visible.
 
+### About and updates
+
+Right-click or open **More options (⋯) → About UltraPXL**. The menu and dialog show the running version. **Check for updates** compares it with the [latest published GitHub release](https://docs.github.com/en/rest/releases/releases#get-the-latest-release). Drafts, prereleases and ordinary commits are excluded. The dialog distinguishes newer, matching and older releases. An unavailable release or a connection error leaves the version unconfirmed.
+
+**GitHub releases** opens the project’s releases page. **Avaxerrr ↗** opens the author’s GitHub profile. Both use your default browser. Use **Tab** to focus either link and **Space** to activate it. Close the dialog with **Esc** or the close button at any time, including while a check is running.
+
 ### Appearance
 
 Turning on **Follow Windows theme** previews the current Windows app theme. Turning it off keeps the current colors. Choosing **Dark theme** manually turns off automatic switching. Settings repaints the controls together when the colors change.

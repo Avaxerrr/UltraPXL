@@ -2,6 +2,7 @@
 pub mod extras;
 mod files;
 mod photos;
+pub(crate) mod updates;
 mod watch;
 pub(crate) use files::local_revision;
 use files::speculative_revision;

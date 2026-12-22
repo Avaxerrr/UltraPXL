@@ -1,3 +1,4 @@
+mod about;
 mod guide;
 mod popup;
 pub(crate) mod shortcuts;
@@ -7,6 +8,7 @@ use crate::{
     ui::Button::{self, *},
     viewer::Viewer,
 };
+pub use about::show_about;
 pub use guide::show_help;
 pub use shortcuts::{Shortcuts, key};
 use windows_sys::Win32::{
@@ -36,6 +38,7 @@ pub enum Command {
     Wheel,
     Speed(BrowseSpeed),
     Help,
+    About,
     Info,
     Compare,
     Histogram,
@@ -329,6 +332,13 @@ impl Options {
             }
             item(menu, "&Settings…", Preferences, true, false);
             item(menu, "Keyboard shortcuts\tF1", Help, true, false);
+            item(
+                menu,
+                concat!("&About UltraPXL\t", env!("CARGO_PKG_VERSION")),
+                About,
+                true,
+                false,
+            );
             let chosen = popup::track(hwnd, menu, x, y, (!self.high_contrast).then_some(self.dark));
             cmds.get((chosen as usize).wrapping_sub(1)).copied()
         }
