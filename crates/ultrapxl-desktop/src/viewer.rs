@@ -53,6 +53,9 @@ pub struct Viewer {
     movie: Option<video::Movie>,
     sound: video::Sound,
     video_rate: u16,
+    caption_prefs: crate::prefs::CaptionPrefs,
+    software_video: bool,
+    pub mini: bool,
     video_skip: u16,
     video_precise: bool,
     positions: Option<crate::prefs::Positions>,
@@ -111,6 +114,9 @@ impl Viewer {
             movie: None,
             sound: Default::default(),
             video_rate: 100,
+            caption_prefs: Default::default(),
+            software_video: false,
+            mini: false,
             video_skip: 10,
             video_precise: false,
             positions: None,
@@ -517,6 +523,8 @@ impl Viewer {
             }
             let mut movie = video::Movie::new(self.sound);
             movie.status.speed = self.video_rate;
+            movie.status.caption_prefs = self.caption_prefs;
+            movie.status.software = self.software_video;
             movie.status.skip = self.video_skip;
             movie.status.precise = self.video_precise;
             movie.parked = parked;

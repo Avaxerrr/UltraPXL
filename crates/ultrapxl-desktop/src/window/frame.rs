@@ -32,13 +32,27 @@ pub(super) fn monitor(hwnd: HWND) -> MONITORINFO {
     info
 }
 
+pub(super) fn mini(hwnd: HWND) {
+    if !with(|a| a.viewer.video().is_some_and(|s| s.ready) || a.viewer.mini) {
+        return;
+    }
+    if with(|a| a.viewer.fullscreen && !a.viewer.mini) {
+        fullscreen(hwnd);
+    }
+    set_mode(hwnd, true);
+}
 pub(super) fn fullscreen(hwnd: HWND) {
+    set_mode(hwnd, false);
+}
+fn set_mode(hwnd: HWND, mini: bool) {
     // SAFETY: save normal position and maximize state before switching styles.
     unsafe {
         SetCursor(LoadCursorW(null_mut(), IDC_ARROW));
+        let was_mini = with(|a| a.viewer.mini);
         let saved = with(|a| a.restore.take());
         with(|a| {
             a.viewer.fullscreen = saved.is_none();
+            a.viewer.mini = mini && saved.is_none();
             if saved.is_some() {
                 a.viewer.precision.clear();
             }
@@ -47,6 +61,9 @@ pub(super) fn fullscreen(hwnd: HWND) {
         });
         if let Some(p) = saved {
             KillTimer(hwnd, HIDE);
+            if was_mini {
+                actions::pin(hwnd, with(|a| a.prefs.topmost));
+            }
             SetWindowLongW(
                 hwnd,
                 GWL_STYLE,
@@ -65,18 +82,34 @@ pub(super) fn fullscreen(hwnd: HWND) {
         } else {
             let p = placement(hwnd);
             with(|a| a.restore = Some(p));
-            let r = monitor(hwnd).rcMonitor;
+            let info = monitor(hwnd);
+            let r = if mini {
+                let work = info.rcWork;
+                let scale = with(|a| a.viewer.scale);
+                let margin = (16. * scale).round() as i32;
+                let w = ((480. * scale).round() as i32).min(work.right - work.left - 2 * margin);
+                let h = ((270. * scale).round() as i32).min(work.bottom - work.top - 2 * margin);
+                RECT {
+                    left: work.right - margin - w,
+                    top: work.bottom - margin - h,
+                    right: work.right - margin,
+                    bottom: work.bottom - margin,
+                }
+            } else {
+                info.rcMonitor
+            };
             if IsZoomed(hwnd) != 0 {
                 ShowWindow(hwnd, SW_RESTORE);
             }
             SetWindowLongW(
                 hwnd,
                 GWL_STYLE,
-                (WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN) as i32,
+                (WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN | if mini { WS_THICKFRAME } else { 0 })
+                    as i32,
             );
             SetWindowPos(
                 hwnd,
-                HWND_TOP,
+                if mini { HWND_TOPMOST } else { HWND_TOP },
                 r.left,
                 r.top,
                 r.right - r.left,

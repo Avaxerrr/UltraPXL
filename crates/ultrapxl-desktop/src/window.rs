@@ -170,6 +170,9 @@ fn refresh(hwnd: HWND) {
     unsafe {
         KillTimer(hwnd, VIDEO_CLICK);
     }
+    if with(|a| a.viewer.mini && (a.viewer.video().is_none() || a.viewer.error.is_some())) {
+        fullscreen(hwnd);
+    }
     video::sync(hwnd);
     update_title(hwnd);
     // Don't spend a synchronized present drawing the old image just to
@@ -309,6 +312,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             WM_NCLBUTTONUP if with(|a| a.viewer.pressed == Some(Maximize)) => {
                 pointer::release(hwnd, local(hwnd, lp));
             }
+            WM_NCLBUTTONDBLCLK if with(|a| a.viewer.mini) => fullscreen(hwnd),
             WM_NCLBUTTONDOWN => {
                 access::clear(hwnd);
                 return DefWindowProcW(hwnd, msg, wp, lp);
@@ -317,7 +321,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 let d = GetDpiForWindow(hwnd).max(96) as i32;
                 (*(lp as *mut MINMAXINFO)).ptMinTrackSize = POINT {
                     x: 360 * d / 96,
-                    y: 300 * d / 96,
+                    y: if with(|a| a.viewer.mini) { 260 } else { 300 } * d / 96,
                 };
             }
             WM_ERASEBKGND => return 1,
@@ -430,7 +434,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         && (!visible || !v.fullscreen || v.chrome || v.error.is_some());
                     (changed, v.follow_video(a.prefs.playback.after))
                 });
-                if advanced {
+                if advanced || with(|a| a.viewer.mini && a.viewer.error.is_some()) {
                     refresh(hwnd);
                 } else if changed {
                     repaint(hwnd);
@@ -690,7 +694,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             WM_SETCURSOR
                 if (lp as u16) == HTCLIENT as u16
                     && with(|a| {
-                        a.viewer.fullscreen && !a.viewer.chrome && a.viewer.video().is_some()
+                        a.viewer.fullscreen
+                            && !a.viewer.mini
+                            && !a.viewer.chrome
+                            && a.viewer.video().is_some()
                     }) =>
             {
                 SetCursor(null_mut());

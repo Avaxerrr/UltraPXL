@@ -115,7 +115,7 @@ impl Drop for Session {
     }
 }
 impl Session {
-    pub fn start(window: usize, surface: usize, path: PathBuf) -> io::Result<Self> {
+    pub fn start(window: usize, surface: usize, path: PathBuf, software: bool) -> io::Result<Self> {
         let (tx, commands) = mpsc::channel();
         let (events, rx) = mpsc::channel();
         let child = Arc::new(Mutex::new(None));
@@ -132,7 +132,9 @@ impl Session {
                         }
                     }
                 };
-                if let Err(msg) = run(&path, surface, &commands, &process, &selection, &notify) {
+                if let Err(msg) = run(
+                    &path, surface, software, &commands, &process, &selection, &notify,
+                ) {
                     notify(Event::Error(msg));
                 }
                 let child = process.lock().unwrap().take();
@@ -274,6 +276,7 @@ fn available(pipe: &impl AsRawHandle) -> io::Result<usize> {
 fn run(
     path: &Path,
     surface: usize,
+    software: bool,
     commands: &mpsc::Receiver<Value>,
     child: &Arc<Mutex<Option<TrackedChild>>>,
     selection: &std::cell::Cell<u64>,
@@ -297,10 +300,10 @@ fn run(
             "--mute=yes",
             "--idle=yes",
             "--screenshot-png-compression=1",
-            "--reset-on-next-file=video-zoom,video-pan-x,video-pan-y,video-rotate,video-aspect-override,loop-file,aid,sid,speed,af",
+            "--reset-on-next-file=video-zoom,video-pan-x,video-pan-y,video-rotate,video-aspect-override,loop-file,aid,sid,speed,af,audio-delay,sub-delay,ab-loop-a,ab-loop-b",
             "--osd-font-size=26",
             "--keep-open=yes",
-            "--hwdec=auto-safe",
+            if software {"--hwdec=no"}else{"--hwdec=auto-safe"},
             "--audio-pitch-correction=yes",
             "--demuxer-readahead-secs=0.5",
             "--osd-level=1",
@@ -322,7 +325,18 @@ fn run(
         })?;
     *child.lock().unwrap() = Some(TrackedChild::new(player));
     #[cfg(test)]
-    for (i, k) in ["avsync", "current-ao"].into_iter().enumerate() {
+    for (i, k) in [
+        "avsync",
+        "current-ao",
+        "audio-delay",
+        "sub-delay",
+        "ab-loop-a",
+        "ab-loop-b",
+        "sub-scale",
+    ]
+    .into_iter()
+    .enumerate()
+    {
         send(&mut server, json!(["observe_property", 99 + i, k])).map_err(|_| FAILED)?;
     }
     const PROPERTIES: &[&str] = &[
@@ -331,6 +345,7 @@ fn run(
         "pause",
         "eof-reached",
         "track-list",
+        "chapter-list",
         "video-format",
         "audio-codec-name",
         "dwidth",
@@ -351,6 +366,7 @@ fn run(
     let mut buf = [0u8; 16384];
     let mut interaction = start;
     let mut seeking = false;
+    let mut keyframe = false;
     loop {
         // While paused a seek completion can unlock the next drag preview.
         // Return to idle polling if a damaged stream never restarts.
@@ -378,10 +394,14 @@ fn run(
                         loaded = false;
                         paused = true;
                         seeking = false;
+                        keyframe = false;
                         start = Instant::now();
                         send(&mut server, json!(["show-text", "", 1])).map_err(|_| FAILED)?;
                     }
-                    seeking |= cmd[0] == "seek";
+                    if cmd[0] == "seek" {
+                        seeking = true;
+                        keyframe = cmd[2] == "absolute+keyframes";
+                    }
                     send(&mut server, cmd).map_err(|_| FAILED)?;
                 }
             }
@@ -422,6 +442,13 @@ fn run(
                 }
                 match v["event"].as_str() {
                     None if v["request_id"] == 543 => {}
+                    None if v["request_id"] == 3 => {
+                        seeking = false;
+                        notify(Event::Message(
+                            json!({"event":"playback-restart","preview-time":v["data"]}),
+                        ));
+                        continue;
+                    }
                     None if let Some(index) =
                         v["request_id"].as_u64().and_then(|id| id.checked_sub(1000))
                         && let Some(name) = PROPERTIES.get(index as usize) =>
@@ -453,6 +480,17 @@ fn run(
                         continue;
                     }
                     Some("playback-restart") => {
+                        if loaded && std::mem::take(&mut keyframe) {
+                            // Query the frame that actually appeared. The time observer
+                            // can report an intermediate seek target or omit a repeat.
+                            writeln!(
+                                server,
+                                "{}",
+                                json!({"command":["get_property","time-pos"],"request_id":3})
+                            )
+                            .map_err(|_| FAILED)?;
+                            continue;
+                        }
                         seeking = false;
                         if !loaded && selection.get() > 0 {
                             // Observers can omit identical values across files.

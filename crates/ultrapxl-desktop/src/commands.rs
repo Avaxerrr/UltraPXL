@@ -20,6 +20,15 @@ use windows_sys::Win32::{
 pub enum Transport {
     Toggle,
     Skip(i32),
+    Chapter(usize),
+    NextChapter(bool),
+    Segment,
+    ClearSegment,
+    Delay { subtitle: bool, ms: i32 },
+    Style(crate::prefs::CaptionStyle),
+    CaptionSize(u16),
+    Software(bool),
+    ToggleDecoder,
     Jump(u8),
     Volume(i16),
     SetVolume(u8),
@@ -58,6 +67,7 @@ pub enum Command {
     Video(Transport),
     VideoEnd(AfterVideo),
     SkipOptions,
+    MiniPlayer,
     SetSkip(u16),
     RememberPositions,
     Click(Button),
@@ -122,6 +132,7 @@ pub struct Options {
     pixel: bool,
     speed: BrowseSpeed,
     fullscreen: bool,
+    mini: bool,
     selected: bool,
     page: Option<ultrapxl_image::Page>,
 }
@@ -193,6 +204,7 @@ impl Options {
             pixel: v.readout(),
             speed: v.speed,
             fullscreen: v.fullscreen,
+            mini: v.mini,
             selected: v.gallery.current().is_some(),
             page: v.page(),
         }
@@ -280,6 +292,77 @@ impl Options {
                     true,
                     s.looping,
                 );
+                let range = group(player, "A–B repeat");
+                let action = if s.segment_end.is_some() {
+                    "Stop repeating"
+                } else if s.segment_start.is_some() {
+                    "Set end (B)"
+                } else {
+                    "Set start (A)"
+                };
+                item(
+                    range,
+                    &format!("{action}\tQ"),
+                    Video(Transport::Segment),
+                    s.ready && s.duration > 0.,
+                    false,
+                );
+                if let Some(a) = s.segment_start {
+                    let end = s
+                        .segment_end
+                        .map_or_else(|| "…".into(), |b| format!("{b:.3}"));
+                    item(
+                        range,
+                        &format!("Clear   {a:.3} – {end} s"),
+                        Video(Transport::ClearSegment),
+                        true,
+                        false,
+                    );
+                }
+                if !s.chapters.is_empty() {
+                    let chapters = group(player, "Chapters");
+                    item(
+                        chapters,
+                        "Previous chapter\tF6",
+                        Video(Transport::NextChapter(false)),
+                        s.near_chapter(false).is_some(),
+                        false,
+                    );
+                    item(
+                        chapters,
+                        "Next chapter\tF7",
+                        Video(Transport::NextChapter(true)),
+                        s.near_chapter(true).is_some(),
+                        false,
+                    );
+                    sep(chapters);
+                    let current = s.current_chapter();
+                    for (page, chunk) in s.chapters.chunks(20).enumerate() {
+                        let start = page * 20;
+                        let list = if s.chapters.len() > 20 {
+                            group(chapters, &format!("{}–{}", start + 1, start + chunk.len()))
+                        } else {
+                            chapters
+                        };
+                        for (row, c) in chunk.iter().enumerate() {
+                            let index = start + row;
+                            let name = c.title.replace('&', "&&");
+                            let label = format!(
+                                "{}. {}\t{}",
+                                index + 1,
+                                name,
+                                crate::ui::video_time(c.time)
+                            );
+                            item(
+                                list,
+                                &label,
+                                Video(Transport::Chapter(index)),
+                                s.ready,
+                                Some(index) == current,
+                            );
+                        }
+                    }
+                }
                 let next = group(player, "After playback");
                 for (mode, name) in [
                     (AfterVideo::Stop, "Stop"),
@@ -343,6 +426,58 @@ impl Options {
                 );
                 for sub in [false, true] {
                     let tracks = group(player, if sub { "Subtitles" } else { "Audio track" });
+                    if sub {
+                        item(tracks, "Load subtitles…", LoadSub, s.ready, false);
+                        let sizes = group(tracks, "Text size");
+                        for size in [50, 75, 90, 100, 110, 125, 150, 175, 200] {
+                            item(
+                                sizes,
+                                &format!("{size}%"),
+                                Video(Transport::CaptionSize(size)),
+                                true,
+                                s.caption_prefs.size == size,
+                            );
+                        }
+                        let style = group(tracks, "Text appearance");
+                        for look in crate::prefs::CaptionStyle::ALL {
+                            item(
+                                style,
+                                look.name(),
+                                Video(Transport::Style(look)),
+                                true,
+                                s.caption_prefs.style == look,
+                            );
+                        }
+                    }
+                    let delay = if sub { s.subtitle_delay } else { s.audio_delay };
+                    let timing = group(tracks, &format!("Timing   {delay:+} ms"));
+                    for ms in [-1000i32, -500, -50, 0, 50, 500, 1000] {
+                        let mut name = if ms == 0 {
+                            "Reset timing".into()
+                        } else {
+                            format!(
+                                "{} {} ms",
+                                if ms < 0 { "Earlier" } else { "Later" },
+                                ms.abs()
+                            )
+                        };
+                        if ms.abs() == 50 {
+                            name.push_str(match (sub, ms < 0) {
+                                (true, true) => "\tZ",
+                                (true, false) => "\tX",
+                                (false, true) => "\tF3",
+                                (false, false) => "\tF4",
+                            });
+                        }
+                        item(
+                            timing,
+                            &name,
+                            Video(Transport::Delay { subtitle: sub, ms }),
+                            true,
+                            false,
+                        );
+                    }
+                    sep(tracks);
                     item(
                         tracks,
                         "Off",
@@ -360,7 +495,28 @@ impl Options {
                         );
                     }
                 }
-                item(player, "Load subtitles…", LoadSub, s.ready, false);
+                item(
+                    player,
+                    "Picture in picture\tF8",
+                    MiniPlayer,
+                    s.ready || self.mini,
+                    self.mini,
+                );
+                let decoder = group(player, "Video decoder");
+                item(
+                    decoder,
+                    "Automatic (hardware when available)",
+                    Video(Transport::Software(false)),
+                    s.ready,
+                    !s.software,
+                );
+                item(
+                    decoder,
+                    "Software only",
+                    Video(Transport::Software(true)),
+                    s.ready,
+                    s.software,
+                );
                 sep(player);
                 let picture = group(player, "Picture");
                 item(

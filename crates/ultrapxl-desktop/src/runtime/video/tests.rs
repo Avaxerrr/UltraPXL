@@ -163,7 +163,7 @@ fn silent_playback() {
             }
             let start = Instant::now();
             let file = path.file_name().unwrap().to_str().unwrap();
-            let s = Session::start(hwnd as usize, hwnd as usize, path.clone()).unwrap();
+            let s = Session::start(hwnd as usize, hwnd as usize, path.clone(), false).unwrap();
             let mut ready = false;
             let mut sought = false;
             let mut restarted = false;
@@ -255,6 +255,7 @@ fn silent_playback() {
             }
         }
         drop(strip);
+        check_timing(hwnd, &dir);
         check_switches(hwnd, &dir);
         DestroyWindow(hwnd);
     }
@@ -324,7 +325,8 @@ fn check_switches(hwnd: HWND, dir: &Path) {
         .and_then(|n| n.parse::<usize>().ok())
         .unwrap_or(1)
         .clamp(1, 100);
-    let mut session = Session::start(hwnd as usize, hwnd as usize, dir.join(clips[0].0)).unwrap();
+    let mut session =
+        Session::start(hwnd as usize, hwnd as usize, dir.join(clips[0].0), false).unwrap();
     let mut timings = vec![];
     for (i, &(name, video, audio)) in clips
         .iter()
@@ -402,4 +404,86 @@ fn check_switches(hwnd: HWND, dir: &Path) {
         timings[timings.len() / 2],
         timings[timings.len() * 95 / 100]
     );
+}
+
+// Exercise the actual mpv clock and file boundary. The source is digital silence.
+fn check_timing(hwnd: HWND, dir: &Path) {
+    let mut player =
+        Session::start(hwnd as usize, hwnd as usize, dir.join("02.mp4"), true).unwrap();
+    let mut props = json!({});
+    let mut starts = 0;
+    let pump = |player: &Session,
+                props: &mut Value,
+                starts: &mut usize,
+                done: &dyn Fn(&Value, usize) -> bool| {
+        let start = Instant::now();
+        loop {
+            // SAFETY: messages belong to this test's hidden window thread.
+            unsafe {
+                let mut m = MSG::default();
+                while PeekMessageW(&mut m, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    DispatchMessageW(&m);
+                }
+            }
+            while let Some(e) = player.next() {
+                match e {
+                    Event::Error(msg) => panic!("timing test: {msg}"),
+                    Event::Message(v) if v["event"] == "property-change" => {
+                        props[v["name"].as_str().unwrap()] = v["data"].clone();
+                    }
+                    Event::Message(v) if v["event"] == "playback-restart" => *starts += 1,
+                    _ => (),
+                }
+                if done(props, *starts) {
+                    return;
+                }
+            }
+            assert!(
+                start.elapsed().as_secs() < 6,
+                "restart {starts}, audio {}, sub {}, time {}, loop {} / {}, scale {}",
+                props["audio-delay"],
+                props["sub-delay"],
+                props["time-pos"],
+                props["ab-loop-a"],
+                props["ab-loop-b"],
+                props["sub-scale"]
+            );
+            std::thread::sleep(Duration::from_millis(4));
+        }
+    };
+    pump(&player, &mut props, &mut starts, &|_, n| n > 0);
+    assert_eq!(props["hwdec-current"], "no");
+    for (key, value) in [
+        ("audio-delay", 0.1),
+        ("sub-delay", -0.25),
+        ("sub-scale", 1.5),
+        ("ab-loop-a", 1.),
+        ("ab-loop-b", 2.),
+    ] {
+        player.send(json!(["set_property", key, value]));
+    }
+    player.send(json!(["seek", 1., "absolute+exact"]));
+    player.send(json!(["set_property", "pause", false]));
+    pump(&player, &mut props, &mut starts, &|p, _| {
+        p["time-pos"].as_f64().is_some_and(|t| t >= 1.6)
+    });
+    assert_eq!(props["audio-delay"], 0.1);
+    assert_eq!(props["sub-delay"], -0.25);
+    assert_eq!(props["sub-scale"], 1.5);
+    pump(&player, &mut props, &mut starts, &|p, _| {
+        p["time-pos"]
+            .as_f64()
+            .is_some_and(|t| (0.95..1.45).contains(&t))
+    });
+    player.park();
+    assert!(player.replace(&dir.join("tracks.mkv")));
+    starts = 0;
+    pump(&player, &mut props, &mut starts, &|p, n| {
+        n > 0
+            && p["audio-delay"].as_f64() == Some(0.)
+            && p["sub-delay"].as_f64() == Some(0.)
+            && !p["ab-loop-a"].is_number()
+            && !p["ab-loop-b"].is_number()
+    });
+    println!("Software decode, audio/subtitle timing, A–B wrap and file reset passed");
 }

@@ -444,35 +444,46 @@ pub fn copy_frame(hwnd: HWND, frame: &ultrapxl_image::Frame) -> bool {
 }
 
 fn clipboard(hwnd: HWND, format: u32, size: usize, fill: impl FnOnce(&mut [u8])) -> bool {
-    // SAFETY: GlobalLock provides unique access to at least size initialized
-    // bytes until unlock. SetClipboardData takes ownership only on success.
-    let copied = unsafe {
-        let mem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, size);
-        if mem.is_null() {
-            false
-        } else {
-            let ptr = GlobalLock(mem);
-            let mut ok = false;
-            if !ptr.is_null() {
-                fill(std::slice::from_raw_parts_mut(ptr.cast(), size));
-                GlobalUnlock(mem);
-                if OpenClipboard(hwnd) != 0 {
-                    ok = EmptyClipboard() != 0 && !SetClipboardData(format, mem).is_null();
-                    CloseClipboard();
-                }
-            }
-            if !ok {
-                GlobalFree(mem);
-            }
-            ok
+    // SAFETY: give Windows the moveable block only on successful publication.
+    let copied = transfer_block(size, fill, |mem| unsafe {
+        if OpenClipboard(hwnd) == 0 {
+            return false;
         }
-    };
+        let ok = EmptyClipboard() != 0 && !SetClipboardData(format, mem).is_null();
+        CloseClipboard();
+        ok
+    });
     if !copied {
         warn(hwnd, "Couldn't copy to the clipboard. Try again.");
     }
     copied
 }
 
+// Returning false leaves ownership here. This also lets the integration
+// test examine a real Win32 block without changing the user's clipboard.
+fn transfer_block(
+    size: usize,
+    fill: impl FnOnce(&mut [u8]),
+    publish: impl FnOnce(HGLOBAL) -> bool,
+) -> bool {
+    // SAFETY: the handle stays live and exclusively locked while filling.
+    unsafe {
+        let mem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, size);
+        if mem.is_null() {
+            return false;
+        }
+        let ptr = GlobalLock(mem);
+        if !ptr.is_null() {
+            fill(std::slice::from_raw_parts_mut(ptr.cast(), size));
+            GlobalUnlock(mem);
+            if publish(mem) {
+                return true;
+            }
+        }
+        GlobalFree(mem);
+        false
+    }
+}
 #[test]
 fn captured_png_becomes_a_full_size_top_down_clipboard_dib() {
     let image = ultrapxl_image::Decoder::video_frame(
@@ -481,8 +492,23 @@ fn captured_png_becomes_a_full_size_top_down_clipboard_dib() {
         &ultrapxl_image::Cancellation::default(),
     )
     .unwrap();
-    let mut dib = vec![0; HEADER + image.bgra_len()];
-    write_dib(&image, 0, &mut dib);
+    let size = HEADER + image.bgra_len();
+    let mut dib = Vec::new();
+    assert!(!transfer_block(
+        size,
+        |b| write_dib(&image, 0, b),
+        |mem| {
+            // SAFETY: inspect the live block before the simulated rejected transfer.
+            unsafe {
+                assert!(GlobalSize(mem) >= size);
+                let ptr = GlobalLock(mem);
+                assert!(!ptr.is_null());
+                dib.extend_from_slice(std::slice::from_raw_parts(ptr.cast::<u8>(), size));
+                GlobalUnlock(mem);
+            }
+            false
+        }
+    ));
     assert_eq!(&dib[4..8], &3i32.to_le_bytes());
     assert_eq!(&dib[8..12], &(-2i32).to_le_bytes());
     for y in 0..image.height {

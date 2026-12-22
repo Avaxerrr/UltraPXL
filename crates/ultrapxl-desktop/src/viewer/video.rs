@@ -7,6 +7,7 @@ use crate::{
     runtime::video::{Event, Session},
 };
 use serde_json::{Value, json};
+mod options;
 mod picture;
 
 #[derive(Clone, Copy)]
@@ -24,6 +25,13 @@ impl Default for Sound {
 }
 #[derive(Clone, Default)]
 pub struct Status {
+    pub chapters: Vec<options::Chapter>,
+    pub segment_start: Option<f64>,
+    pub segment_end: Option<f64>,
+    pub audio_delay: i32,
+    pub subtitle_delay: i32,
+    pub caption_prefs: crate::prefs::CaptionPrefs,
+    pub software: bool,
     pub zoom: f64,
     pub aspect: crate::commands::VideoAspect,
     pub time: f64,
@@ -78,6 +86,8 @@ pub(super) struct Movie {
     resume_at: Option<f64>,
     advance_on_end: bool,
     pending_next: bool,
+    decoder_pending: bool,
+    sparse_keyframes: bool,
 }
 impl Movie {
     pub(super) fn park(&mut self) -> Option<Session> {
@@ -155,6 +165,7 @@ impl Movie {
         self.set("mute", sound.muted);
     }
     fn seek(&mut self, t: f64) {
+        self.check_segment(t);
         self.status.ended = false;
         self.status.time = t.max(0.);
         self.send(json!(["seek", self.status.time, "absolute+exact"]));
@@ -166,9 +177,24 @@ impl Movie {
             && drag.sent.is_none()
             && (drag.coarse || drag.requested != self.status.time)
         {
-            // Only bridge large jumps when the previous exact decode fell
-            // behind. At rest, refine immediately, even with the mouse held.
-            drag.coarse = slow && (drag.requested - self.status.time).abs() >= 8.;
+            // A short jump on 4K60 can still span many expensive frames.
+            // Once behind, follow keyframes during a fast sweep. A small
+            // movement, a stationary pointer or release refines exactly.
+            let delta = (drag.requested - self.status.time).abs();
+            let dense = self.properties["container-fps"]
+                .as_f64()
+                .unwrap_or_default()
+                >= 50.
+                && ["dwidth", "dheight"]
+                    .iter()
+                    .any(|&k| self.properties[k].as_u64().unwrap_or_default() >= 3840);
+            drag.coarse = if self.sparse_keyframes {
+                false
+            } else if dense {
+                (slow || drag.coarse) && delta >= 0.12
+            } else {
+                slow && delta >= 8.
+            };
             drag.requested = self.status.time;
             drag.sent = Some(Instant::now());
             if drag.coarse {
@@ -194,6 +220,7 @@ impl Movie {
     fn scrub(&mut self, fraction: f64, finish: bool) {
         self.status.preview = None;
         self.status.time = fraction.clamp(0., 1.) * self.status.duration;
+        self.check_segment(self.status.time);
         if finish {
             self.finish_scrub();
         } else if self.scrub.is_none() {
@@ -221,6 +248,14 @@ impl Movie {
         }
         if v["event"] == "playback-restart" {
             if let Some(drag) = &mut self.scrub {
+                if drag.coarse
+                    && let Some(actual) = v["preview-time"].as_f64()
+                {
+                    // A distant keyframe can repeatedly show the opening
+                    // picture on a short clip. Don't use it for later drags.
+                    let tolerance = (self.status.duration * 0.25).clamp(2., 10.);
+                    self.sparse_keyframes |= (actual - drag.requested).abs() > tolerance;
+                }
                 let slow = drag
                     .sent
                     .take()
@@ -238,7 +273,12 @@ impl Movie {
                     return Err("No playable video track.");
                 }
                 self.status.ready = true;
+                if self.decoder_pending {
+                    self.apply_decoder();
+                    self.decoder_pending = false;
+                }
                 self.sound(100);
+                self.apply_captions();
                 self.set("speed", self.status.speed as f64 / 100.);
                 if self.status.looping {
                     self.set("loop-file", "inf");
@@ -253,6 +293,7 @@ impl Movie {
         };
         let data = &v["data"];
         match name {
+            "chapter-list" => self.status.read_chapters(data),
             "time-pos" => {
                 if self.scrub.is_none()
                     && let Some(t) = data.as_f64()
@@ -394,6 +435,36 @@ impl Movie {
     fn control(&mut self, action: Transport) {
         use Transport::*;
         match action {
+            Chapter(index) => self.chapter(index),
+            NextChapter(forward) => {
+                if let Some(index) = self.status.near_chapter(forward) {
+                    self.chapter(index)
+                }
+            }
+            Segment => self.segment(),
+            ClearSegment => self.clear_segment(),
+            Delay { subtitle, ms } => self.delay(subtitle, ms),
+            CaptionSize(size) => {
+                self.status.caption_prefs.size = size.clamp(50, 200);
+                self.apply_captions();
+            }
+            Style(style) => {
+                self.status.caption_prefs.style = style;
+                self.apply_captions();
+            }
+            Software(_) | ToggleDecoder => {
+                let software = if let Software(value) = action {
+                    value
+                } else {
+                    !self.status.software
+                };
+                self.status.software = software;
+                if self.status.ready {
+                    self.apply_decoder();
+                } else {
+                    self.decoder_pending = true;
+                }
+            }
             Toggle => {
                 if self.status.ended {
                     self.seek(0.);
@@ -487,6 +558,8 @@ impl Viewer {
             muted: playback.muted,
         };
         self.video_rate = playback.rate;
+        self.caption_prefs = playback.captions;
+        self.software_video = playback.software;
         self.configure_time(playback.skip, playback.precise);
         self.positions = playback.remember.then(Positions::load);
     }
@@ -532,6 +605,8 @@ impl Viewer {
         playback.volume = self.sound.volume.min(100);
         playback.muted = self.sound.muted;
         playback.rate = self.video_rate;
+        playback.captions = self.caption_prefs;
+        playback.software = self.software_video;
     }
     pub fn close_video(&mut self) {
         self.remember_video();
@@ -559,6 +634,7 @@ impl Viewer {
             || !self.taps.is_empty()
             || !movie.status.ready
             || !movie.status.ended
+            || movie.status.segment_end.is_some()
             || movie.status.looping
             || movie.scrub.is_some()
         {
@@ -605,7 +681,7 @@ impl Viewer {
                 m.session = Some(session);
                 return;
             }
-            match Session::start(self.window, surface, path.to_owned()) {
+            match Session::start(self.window, surface, path.to_owned(), self.software_video) {
                 Ok(s) => m.session = Some(s),
                 Err(_) => self.fail_video("Cannot start video worker."),
             }
@@ -704,6 +780,8 @@ impl Viewer {
             m.control(cmd);
             self.sound = m.status.sound;
             self.video_rate = m.status.speed;
+            self.software_video = m.status.software;
+            self.caption_prefs = m.status.caption_prefs;
         }
     }
     pub fn preview_seek(&mut self, fraction: Option<f64>) -> bool {
@@ -865,6 +943,56 @@ mod tests {
         assert_eq!(m.status.time, 0.);
     }
 
+    #[test]
+    fn distant_keyframes_fall_back_to_exact_during_the_drag() {
+        let (session, rx) = Session::record_commands();
+        let mut m = Movie {
+            session: Some(session),
+            properties: json!({"container-fps":60,"dheight":3840}),
+            ..Default::default()
+        };
+        m.status.duration = 8.;
+        m.status.paused = true;
+        m.scrub(0.125, false);
+        m.scrub(0.5, false);
+        m.scrub.as_mut().unwrap().sent = Some(Instant::now() - Duration::from_millis(100));
+        m.message(json!({"event":"playback-restart"})).unwrap();
+        m.scrub(0.75, false);
+        m.message(json!({"event":"playback-restart","preview-time":0.}))
+            .unwrap();
+        assert!(m.sparse_keyframes);
+        assert_eq!(
+            rx.try_iter().last(),
+            Some(json!(["seek", 6., "absolute+exact"]))
+        );
+    }
+    #[test]
+    fn short_dense_video_uses_keyframes_only_while_fast_motion_continues() {
+        let (session, rx) = Session::record_commands();
+        let mut m = Movie {
+            session: Some(session),
+            properties: json!({"container-fps":60,"dwidth":3840}),
+            ..Movie::default()
+        };
+        m.status.duration = 8.;
+        m.status.paused = true;
+        m.scrub(0.125, false);
+        m.scrub(0.25, false);
+        m.scrub.as_mut().unwrap().sent = Some(Instant::now() - Duration::from_millis(100));
+        m.message(json!({"event":"playback-restart"})).unwrap();
+        m.scrub(0.125, false);
+        m.message(json!({"event":"playback-restart"})).unwrap();
+        m.message(json!({"event":"playback-restart"})).unwrap();
+        assert_eq!(
+            rx.try_iter().collect::<Vec<_>>(),
+            vec![
+                json!(["seek", 1., "absolute+exact"]),
+                json!(["seek", 2., "absolute+keyframes"]),
+                json!(["seek", 1., "absolute+keyframes"]),
+                json!(["seek", 1., "absolute+exact"])
+            ]
+        );
+    }
     #[test]
     fn slow_large_jump_refines_before_release_or_on_release() {
         for release in [false, true] {

@@ -227,6 +227,19 @@ pub fn video_key(k: u16, speed: u16, skip: u16, bindings: &Shortcuts) -> Option<
     }
     Some(Video(match k {
         VK_MEDIA_PLAY_PAUSE | VK_K | VK_SPACE => Toggle,
+        VK_F6 => NextChapter(false),
+        VK_F7 => NextChapter(true),
+        VK_F8 => return Some(MiniPlayer),
+        VK_F9 => ToggleDecoder,
+        VK_Q => Segment,
+        VK_Z | VK_X => Delay {
+            subtitle: true,
+            ms: if k == VK_Z { -50 } else { 50 },
+        },
+        VK_F3 | VK_F4 => Delay {
+            subtitle: false,
+            ms: if k == VK_F3 { -50 } else { 50 },
+        },
         VK_J => Skip(-i32::from(skip)),
         VK_L => Skip(skip.into()),
         VK_UP => Volume(5),
@@ -295,7 +308,7 @@ fn resolve(key: u16, bindings: &Shortcuts, ctrl: bool, shift: bool, pan: bool) -
 
 pub fn help(bindings: &Shortcuts) -> String {
     let mut text = String::from(
-        "Previous / next\tLeft / Right or Page Up / Down\nTIFF page / icon\tCtrl+Page Up / Down\nFirst / last\tHome / End\nZoom\tCtrl+wheel or + / −\nBrowse\tShift+wheel or mouse Back / Forward\nFit and center\tDouble-click photo\nPan zoomed photo\tDrag or arrows (Ctrl+arrows if locked)\nControls\tTab / Shift+Tab, Enter or Space\nLeave controls\tEsc\nStop / exit fullscreen\tEsc\nSlideshow on photos\tSpace\nNext animation frame\t.\nProperties\tAlt+Enter\nMore options\tRight-click or Shift+F10\n\nVideo defaults\nZoom video\tCtrl+wheel or + / −\nPan zoomed video\tDrag the picture\nPlay / pause / replay\tSpace or K\nSkip interval\tJ / L (right-click skip to adjust)\nMilliseconds\tClick elapsed time\nSpeed control\tClick the speed label\nSkip 5 seconds\tCtrl+Left / Right\nJump to 0–90%\t0–9\nVolume / mute\tUp / Down or wheel, M\nSlower / faster\t[ / ]\nLoop current video\tR\nPrevious / next frame\t, / .\nAudio / subtitles\tD / S\n\nCustomizable in Settings\n",
+        "Previous / next\tLeft / Right or Page Up / Down\nTIFF page / icon\tCtrl+Page Up / Down\nFirst / last\tHome / End\nZoom\tCtrl+wheel or + / −\nBrowse\tShift+wheel or mouse Back / Forward\nFit and center\tDouble-click photo\nPan zoomed photo\tDrag or arrows (Ctrl+arrows if locked)\nControls\tTab / Shift+Tab, Enter or Space\nLeave controls\tEsc\nStop / exit fullscreen\tEsc\nSlideshow on photos\tSpace\nNext animation frame\t.\nProperties\tAlt+Enter\nMore options\tRight-click or Shift+F10\n\nVideo defaults\nZoom video\tCtrl+wheel or + / −\nPan zoomed video\tDrag the picture\nPlay / pause / replay\tSpace or K\nSkip interval\tJ / L (right-click skip to adjust)\nMilliseconds\tClick elapsed time\nSpeed control\tClick the speed label\nSkip 5 seconds\tCtrl+Left / Right\nJump to 0–90%\t0–9\nVolume / mute\tUp / Down or wheel, M\nSlower / faster\t[ / ]\nLoop current video\tR\nA-B repeat\tQ (start, end, clear)\nChapters\tF6 / F7\nMini player\tF8\nSwitch decoder\tF9\nSubtitles earlier / later\tZ / X\nAudio earlier / later\tF3 / F4\nPrevious / next frame\t, / .\nAudio / subtitles\tD / S\n\nCustomizable in Settings\n",
     );
     for (a, c) in ACTIONS.iter().zip(bindings.0) {
         let extra = match a.command {

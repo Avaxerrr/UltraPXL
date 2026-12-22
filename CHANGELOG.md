@@ -6,6 +6,9 @@ These are development previews. The version numbers identify builds used in test
 
 ## Unreleased
 
+- Add chapter selection, A–B repeat and a resizable, always-on-top picture-in-picture mode. The viewer returns to its previous size when opening a photo.
+- Adjust subtitle size and appearance, correct audio and subtitle timing independently and switch between automatic and software decoding.
+- Follow fast drags on high-frame-rate 4K clips using keyframe previews when exact seeks fall behind. Fall back to exact seeking when the available keyframes land too far away.
 - Click elapsed time for milliseconds. Right-click either circular skip button to change its interval and the **J / L** shortcuts together.
 - Hover over the speaker for a volume slider. Three speaker levels show normal volume. Amber marks temporary amplification up to 200% with peak limiting.
 - Click playback speed for presets, a slider and direct numeric entry from 0.25× to 4×. Double-click to reset.

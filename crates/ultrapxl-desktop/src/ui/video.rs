@@ -2,7 +2,7 @@
 use super::*;
 use Button::*;
 pub(super) const HEIGHT: f32 = 78.;
-fn clock(seconds: f64, precise: bool) -> String {
+pub(super) fn clock(seconds: f64, precise: bool) -> String {
     let ms = (seconds.max(0.) * 1000.).round() as u64;
     let t = if precise {
         ms / 1000
@@ -209,9 +209,25 @@ pub(super) fn button(p: &Paint<'_>, m: &Model<'_>, c: &Palette, b: &Control) -> 
             if progress > 0. {
                 p.fill(rect(left, y - 2., width * progress, 4.), 2., c.accent);
             }
-            if b.id == Seek
-                && let Some(fraction) = s.preview
-            {
+            let x_at = |t: f64| left + width * (t / s.duration).clamp(0., 1.) as f32;
+            let mut last = left;
+            for chapter in &s.chapters {
+                let x = x_at(chapter.time);
+                if x - last > 5. && x < left + width - 3. {
+                    p.fill(rect(x - 0.75, y - 3., 1.5, 6.), 0., c.title);
+                    last = x;
+                }
+            }
+            if let Some(a) = s.segment_start {
+                let start = x_at(a);
+                p.fill(rect(start - 1., y - 7., 2., 14.), 1., c.boost);
+                if let Some(b) = s.segment_end {
+                    let end = x_at(b);
+                    p.fill(rect(start, y - 2., end - start, 4.), 2., c.boost);
+                    p.fill(rect(end - 1., y - 7., 2., 14.), 1., c.boost);
+                }
+            }
+            if let Some(fraction) = s.preview {
                 p.dot(left + width * fraction as f32, y, 4., c.text);
             }
             p.dot(

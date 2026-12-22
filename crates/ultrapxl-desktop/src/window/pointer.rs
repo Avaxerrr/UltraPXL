@@ -15,7 +15,7 @@ pub(super) fn local(hwnd: HWND, l: LPARAM) -> (f32, f32) {
 }
 
 pub(super) fn hit_test(v: &Viewer, x: f32, y: f32) -> u32 {
-    if v.fullscreen {
+    if v.fullscreen && !v.mini {
         return HTCLIENT;
     }
     let (dx, dy) = (x / v.scale, y / v.scale);
@@ -47,6 +47,9 @@ pub(super) fn hit_test(v: &Viewer, x: f32, y: f32) -> u32 {
         if right {
             return HTRIGHT;
         }
+    }
+    if v.mini {
+        return if dy < 28. { HTCAPTION } else { HTCLIENT };
     }
     if dy < ui::TITLE_HEIGHT {
         match v.hit(x, y) {

@@ -10,7 +10,7 @@ Manual checks on the development machine covered a 3840 × 2400 JPEG, a four-pho
 
 ## Local video playback
 
-The Windows x64 development build passed 249 standard tests in each profile, formatting and Clippy. The release viewer and the earlier extracted portable build passed the native 48-step held-key check at 65, 100 and 150 ms, photo input and feature checks. Isolated installation and removal passed with and without the video folder. The ZIP includes the setup script, with the third-party executable downloaded separately.
+The Windows x64 development build passed 254 standard tests in each profile, formatting and Clippy. The release viewer and the earlier extracted portable build passed the native 48-step held-key check at 65, 100 and 150 ms, photo input and feature checks. Isolated installation and removal passed with and without the video folder. The ZIP includes the setup script, with the third-party executable downloaded separately.
 
 Run [Test-Video.ps1](../tools/Test-Video.ps1) after [video setup](../CONTRIBUTING.md#video-setup). It generates a silent gallery under `target`, opens each movie with the real embedded player, requests an exact seek to 1.75 seconds, checks for resumed decoding and expects a broken MP4 to fail. A sampled playback position after restart can be later than the target. The samples covered these combinations with mpv af4a2cd749 and FFmpeg 065ec55e1 on an RTX 4070.
 
@@ -52,6 +52,14 @@ All three pictures reached the last pointer position (16%) when checked after ho
 
 The playback decoder keeps only the latest pending target. If a seek takes at least 80 ms and the pointer has moved at least eight seconds, the next preview can use a keyframe. Holding still or releasing refines the result with an exact seek. The same drag on a 96-second 1080p AVC clip with ten-second keyframe intervals yielded seven distinct samples at `f5d0801` and nine with adaptive seeking. An eight-second 114 Mbps 4K60 AVC clip yielded four and five. Both held and released frames matched the FFmpeg center brightness within 0.02 on a 0–1 scale after settling. Fast pointer movement can still outrun decoding.
 
+### High-frame-rate 4K seeking
+
+On sources with at least 3,840 pixels on one axis and 50 fps, an exact seek that takes at least 80 ms can trigger keyframe previews while successive targets are at least 120 ms apart. The worker reads the presented time after a rough seek. A mismatch larger than a quarter of the duration, bounded to 2–10 seconds, disables this shortcut for that file selection. Small movements and release still request exact frames.
+
+Three alternating release trials per build compared the eight-second 114 Mbps 4K60 AVC clip against `be095ca`. A run overlapping compilation was discarded after the baseline started playing during the test. The isolated trials first verified pause and then sampled the center brightness 25 times during the same fast forward and reverse drag. Median mean absolute difference between the normalized pointer target and brightness fell from 0.276 to 0.146. Both builds showed a median six distinct levels. The change brought previews closer to the pointer without increasing the number of visible updates. All six held and released positions matched the reference frames. Combined private working set sampled at the end of each drag ranged from 367 to 390 MiB before and 366 to 383 MiB after.
+
+With an eight-second 4K60 AVC fixture containing only one keyframe, the first implementation repeatedly showed the opening image and took about two seconds to reach the held position. With the distance check, the held sample matched at 0.8 seconds in one run. Exact release still took more than half a second. Long intervals between keyframes can require decoding hundreds of frames.
+
 ### Timer, skip controls, volume and speed
 
 At 125% scaling, the release viewer displayed the light and dark panels in windows from 360 to 920 DIPs wide. With a three-second interval, **L** advanced from 0:01.033 to 0:04.033 and **J** returned to 0:01.033. Direct entry accepted 1.13× and 1.67×, the wheel raised 1.13× to 1.18× and the panel rejected 4.5×. Frame stepping showed milliseconds with the permanent option off. Scrubbing the three 12-second clips above still reached the held and released targets.
@@ -64,7 +72,13 @@ A separate offline test sent the same gain and limiter commands to mpv with PCM 
 
 An isolated release window saved a position at 6.3 seconds, reopened with 36% volume, unmuted and 1.75× speed on a silent file, and reached 7.47 seconds. Completion cleared the position. Stop, next and folder repeat followed the expected sequence with a photo between movies. Manual navigation still selected the photo.
 
-The mpv test captured the same paused 1280 × 720 source through the copy and save paths. Tests cover PNG transfer, truncated input, pixel conversion, file output and picture geometry. A separate check used colored quadrants and a rotated source, added a quarter turn and switched files to verify reset. The system clipboard and interactive Save As dialog still need a manual check.
+The mpv test captured the same paused 1280 × 720 source through the copy and save paths. Tests cover PNG transfer, truncated input, pixel conversion, file output and picture geometry. A separate check used colored quadrants and a rotated source, added a quarter turn and switched files to verify reset. A release run drove the native Save video frame dialog on a separate Windows desktop and confirmed a 1280 × 720 PNG. A regression test locks and reads the actual moveable Windows memory block and verifies the DIB header and pixel data. The existing system clipboard was left intact. Publication to it and pasting into another app remain manual checks.
+
+### Chapters, timing and compact playback
+
+A generated 30-second MKV included H.264, silent AAC, embedded SubRip and chapters at 0, 7 and 23 seconds. F7 and F6 moved between the first two starts. A 7–8 second segment still showed the expected position after more than three seconds of playback. A yellow 150% subtitle appeared, and delaying it by 3.25 seconds removed it at the earlier timestamp. F9 switched the information panel to software decoding. At 125% scaling, F8 floated a 600 × 338 pixel player, hid the controls after inactivity and restored the 1000 × 600 original window and pin state on Escape or navigation to a PNG.
+
+The [video integration test](../tools/Test-Video.ps1) explicitly starts software decoding, checks audio and subtitle offsets of +100 ms and −250 ms, checks subtitle scale, observes a 1–2 second loop wrap, then replaces the file and checks that repeat and timing clear. An independent audio test rendered a 10-second 440 Hz sine wave to PCM at 1×, 1.25×, 1.67× and 2×. Durations were 10, 8, 5.988 and 5 seconds. Rising zero crossings in the interior measured 439.7–440 Hz. Speaker quality and physical A/V timing were not measured.
 
 ### Native window and resources
 
@@ -76,7 +90,11 @@ A separate native run traversed 16 mixed entries in both directions with held ke
 - Reducing read-ahead did not consistently lower peaks. On the 4K60 clip, mpv alone used 257 MiB versus 252 MiB at 1.2 seconds and 423 MiB versus 426 MiB after pausing and jumping to 70%. For the 96-second clip those post-seek samples were 212 MiB versus 210 MiB. See [player retirement thresholds](architecture.md#local-video) for the limits applied between files.
 - A two-second 720p30 sample used 0.8% of one CPU core in the viewer and 6.2% in mpv. Both rounded to zero while paused. After twelve open, seek and return cycles the viewer went from 63.0 MiB and 529 handles at cycle three to 63.1 MiB and 530 handles at cycle twelve. After another 120 rapid steps, error recovery and five seconds on a still it used 63.2 MiB and 532 handles with no player child. These short runs cannot establish long-term memory behavior.
 
+An eight-minute hidden-window run during development played a 90-minute, 720p30 H.264 file with silent AAC. Ten-second samples showed 12 GDI objects, combined private working set of 97.6 MiB at one minute and 98.2 MiB at eight minutes, and 1,201 combined handles at the end. A second three-minute run with the playback options enabled measured 96.6 and 96.5 MiB at one and three minutes. Both saved the expected elapsed position on close. These runs did not play the entire file.
+
 ### Photo regression comparison
+
+A regression check against `be095ca` compared the same 4096 × 3072 JPEG at Fit and actual pixels. Both captures matched byte for byte, with no player launched. The optional release video test also passed 53 consecutive replacements and reported a 62 ms median time to playback restart.
 
 Four alternating trials per build compared the playback changes with `f5d0801` on the same six-JPEG round trip at 65 ms dwell. All 44 positions and dimensions per build matched. Medians across trials were 179.9 → 175.4 ms for first Fit, 1.52 → 1.53 ms for subsequent Fit and 155.8 → 155.9 MiB peak total working set. A 1090 × 695 region of the 4096 × 3072 photo matched byte for byte at Fit and again at actual size. At 4.5 seconds idle, total working set was 128.0 → 127.5 MiB and neither viewer started a video process.
 

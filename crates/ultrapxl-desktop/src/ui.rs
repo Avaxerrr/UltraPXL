@@ -12,6 +12,9 @@ mod layout;
 #[cfg(test)]
 mod tests;
 mod video;
+pub(crate) fn video_time(t: f64) -> String {
+    video::clock(t, false)
+}
 
 use draw::{Paint, Style, Text, rect};
 use layout::{Control, Layout};

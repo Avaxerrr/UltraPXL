@@ -64,7 +64,7 @@ Validate content during decoding. A recognized extension alone does not guarante
 
 **Mixed media.** In the development build, Right moves from JPEG to MP4 in the same window. Right again stops playback and shows the PNG. The player starts on demand and initially plays muted. [Video controls](interface.md#video-playback) replace the photo footer.
 
-**Video tools.** Hover to preview, drag to scrub and copy or save a frame. Picture controls adjust zoom, pan, rotation and aspect ratio for the current movie. Resume and automatic advance are optional. Verified HDR video output remains future work. The image viewer already includes linked comparison, pixel sampling and a histogram. Editing, catalog management, and a plugin system are outside the first release.
+**Video tools.** Hover to preview, drag to scrub and copy or save a frame. Picture controls adjust zoom, pan, rotation and aspect ratio for the current movie. Jump to chapters, repeat a section or float the video in a compact window. Subtitle appearance and decoder preferences persist. Audio and subtitle timing adjustments apply to one video. Resume and automatic advance are optional. Verified HDR video output remains future work. The image viewer already includes linked comparison, pixel sampling and a histogram. Editing, catalog management, and a plugin system are outside the first release.
 
 ## Delivery order
 

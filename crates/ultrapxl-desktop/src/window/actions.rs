@@ -129,6 +129,7 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
                 },
             );
         },
+        MiniPlayer => frame::mini(hwnd),
         Click(Fullscreen) => fullscreen(hwnd),
         Escape => {
             if with(|a| a.viewer.playing) {
@@ -366,7 +367,7 @@ fn apply(hwnd: HWND, prefs: Settings) {
         )
     });
     memory_timer(hwnd);
-    if repin {
+    if repin && !with(|a| a.viewer.mini) {
         pin(hwnd, prefs.topmost)
     }
     if resize {

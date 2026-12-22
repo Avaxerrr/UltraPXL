@@ -60,8 +60,42 @@ pub enum AfterVideo {
     RepeatFolder,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CaptionStyle {
+    #[default]
+    Original,
+    White,
+    Yellow,
+    Boxed,
+}
+impl CaptionStyle {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Original => "Original",
+            Self::White => "White outline",
+            Self::Yellow => "Yellow outline",
+            Self::Boxed => "White on black",
+        }
+    }
+    pub const ALL: [Self; 4] = [Self::Original, Self::White, Self::Yellow, Self::Boxed];
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CaptionPrefs {
+    pub size: u16,
+    pub style: CaptionStyle,
+}
+impl Default for CaptionPrefs {
+    fn default() -> Self {
+        Self {
+            size: 100,
+            style: CaptionStyle::Original,
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Playback {
+    pub software: bool,
+    pub captions: CaptionPrefs,
     pub volume: u8,
     pub muted: bool,
     pub rate: u16,
@@ -74,6 +108,8 @@ pub struct Playback {
 impl Default for Playback {
     fn default() -> Self {
         Self {
+            software: false,
+            captions: CaptionPrefs::default(),
             volume: 80,
             muted: true,
             rate: 100,
@@ -163,6 +199,17 @@ impl Settings {
         let mut follow = None;
         for line in text.lines() {
             match line.split_once('=') {
+                Some(("video_software", v)) => settings.playback.software = v == "true",
+                Some(("video_caption_size", v)) => {
+                    if let Ok(size @ 50..=200) = v.parse() {
+                        settings.playback.captions.size = size;
+                    }
+                }
+                Some(("video_caption_style", v)) => {
+                    if let Some(style) = CaptionStyle::ALL.into_iter().find(|s| s.name() == v) {
+                        settings.playback.captions.style = style;
+                    }
+                }
                 Some(("video_volume", v)) => {
                     if let Ok(volume @ 0..=100) = v.parse() {
                         settings.playback.volume = volume;
@@ -301,6 +348,12 @@ impl Settings {
         }
         let playback = self.playback;
         if playback != Playback::default() {
+            text.push_str(&format!(
+                "video_software={}\nvideo_caption_size={}\nvideo_caption_style={}\n",
+                playback.software,
+                playback.captions.size,
+                playback.captions.style.name()
+            ));
             let after = match playback.after {
                 AfterVideo::Stop => "stop",
                 AfterVideo::Next => "next",
@@ -336,6 +389,11 @@ mod tests {
         for after in [AfterVideo::Next, AfterVideo::Stop, AfterVideo::RepeatFolder] {
             let mut s = Settings::parse("", true);
             s.playback = Playback {
+                software: true,
+                captions: CaptionPrefs {
+                    size: 125,
+                    style: CaptionStyle::Boxed,
+                },
                 volume: 37,
                 muted: false,
                 rate: 167,
