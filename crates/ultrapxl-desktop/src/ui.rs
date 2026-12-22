@@ -30,6 +30,8 @@ pub enum Button {
     Zoom,
     ZoomIn,
     Previous,
+    Strip,
+    Details,
     Play,
     Next,
     Left,
@@ -51,6 +53,7 @@ pub struct Model<'a> {
     pub tiles: &'a [crate::runtime::extras::Tile],
     pub rows: &'a [(&'static str, String)],
     pub note: Option<&'a str>,
+    pub note_is_error: bool,
     pub w: f32,
     pub h: f32,
     pub dark: bool,
@@ -60,6 +63,9 @@ pub struct Model<'a> {
     pub title: &'a str,
     pub position: &'a str,
     pub details: &'a str,
+    pub file_size: &'a str,
+    pub memory: &'a str,
+    pub hovered_tile: Option<isize>,
     pub zoom: &'a str,
     pub can_zoom_out: bool,
     pub empty: bool,
@@ -78,53 +84,53 @@ pub struct Model<'a> {
 pub fn background(m: &Model<'_>) -> D2D1_COLOR_F {
     draw::color(
         m.contrast
-            .map_or(if m.dark { 0x161719 } else { 0xf3f5f8 }, |c| c.0.panel),
+            .map_or(if m.dark { 0x2e2e2e } else { 0xe2e2e2 }, |c| c.0.panel),
         m.linear.is_some(),
     )
 }
 
 #[derive(Clone, Copy, PartialEq)]
-struct Palette {
-    text: u32,
-    muted: u32,
-    disabled: u32,
-    title: u32,
-    panel: u32,
-    edge: u32,
-    hover: u32,
-    pressed: u32,
-    accent: u32,
-    on_accent: u32,
-    warning: u32,
+pub(crate) struct Palette {
+    pub(crate) text: u32,
+    pub(crate) muted: u32,
+    pub(crate) disabled: u32,
+    pub(crate) title: u32,
+    pub(crate) panel: u32,
+    pub(crate) edge: u32,
+    pub(crate) hover: u32,
+    pub(crate) pressed: u32,
+    pub(crate) accent: u32,
+    pub(crate) on_accent: u32,
+    pub(crate) warning: u32,
 }
 
 impl Palette {
-    fn new(dark: bool) -> Self {
+    pub(crate) fn new(dark: bool) -> Self {
         if dark {
             Self {
-                text: 0xf4f6f9,
-                muted: 0xadb4bf,
-                disabled: 0x727781,
-                title: 0x1d1e21,
-                panel: 0x292b30,
-                edge: 0x41444b,
-                hover: 0x3b3e45,
-                pressed: 0x464a53,
-                accent: 0x89beff,
-                on_accent: 0x081f43,
-                warning: 0xff8989,
+                text: 0xf6f6f6,
+                muted: 0xc6c6c6,
+                disabled: 0x939393,
+                title: 0x242424,
+                panel: 0x2a2a2a,
+                edge: 0x494949,
+                hover: 0x3d3d3d,
+                pressed: 0x484848,
+                accent: 0x82cbff,
+                on_accent: 0x09243d,
+                warning: 0xff9299,
             }
         } else {
             Self {
-                text: 0x19202b,
-                muted: 0x525d70,
-                disabled: 0x929bab,
-                title: 0xfdfdfe,
+                text: 0x202020,
+                muted: 0x555555,
+                disabled: 0x888888,
+                title: 0xf6f6f6,
                 panel: 0xffffff,
-                edge: 0xd6dae1,
-                hover: 0xe7ebf2,
-                pressed: 0xdbe2ec,
-                accent: 0x1658d7,
+                edge: 0xd2d2d2,
+                hover: 0xe6e6e6,
+                pressed: 0xd9d9d9,
+                accent: 0x076bb7,
                 on_accent: 0xffffff,
                 warning: 0xc42b33,
             }
@@ -185,48 +191,115 @@ impl Ui {
                 .unwrap_or_else(|| format!("Opening {}…", m.title));
             let visible = shorten(&content, m.w - 64., |s| p.text.width(s, Style::Caption));
             let width = p.text.width(&visible, Style::Caption) + 28.;
-            p.fill(rect((m.w - width) / 2., 18., width, 32.), 9., colors.panel);
-            p.center(&visible, Style::Caption, colors.text, m.w / 2., 34.);
+            p.fill(rect((m.w - width) / 2., 18., width, 32.), 8., colors.panel);
+            let ink = if m.note_is_error {
+                colors.warning
+            } else {
+                colors.text
+            };
+            p.center(&visible, Style::Caption, ink, m.w / 2., 34.);
         }
-        if let Some(bounds) = layout.bar {
-            p.fill(bounds, 15., colors.panel);
-            p.border(bounds, 15., colors.edge, 1.);
-            let cy = (bounds.top + bounds.bottom) / 2.;
-            for x in &layout.dividers {
-                p.fill(rect(*x, cy - 9., 1., 18.), 0., colors.edge);
-            }
-            if !m.fullscreen {
-                let free = bounds.left - 36.;
-                if free >= p.text.width(m.position, Style::Meta) {
-                    p.label(m.position, Style::Meta, colors.muted, 18., cy);
-                }
-                let details = if m.loading {
-                    "Opening image…"
-                } else {
-                    m.details
-                };
-                let width = p.text.width(details, Style::Meta);
-                if free >= width {
-                    p.label(details, Style::Meta, colors.muted, m.w - 18. - width, cy);
-                }
-            }
+        if let Some(status) = layout.status {
+            footer(&p, m, &colors, status, &layout.controls);
         }
-        for control in &layout.controls {
+        for control in layout.controls.iter().filter(|b| b.visible(m)) {
             button(&p, m, &colors, control)?;
             if control.enabled && m.focus == Some(control.id) {
                 access::outline(&p, control, &colors);
             }
         }
-        if let Some(bounds) = layout.bar
-            && let Some(active) = layout.controls.iter().find(|b| {
-                Some(b.id) == m.focus.or(m.hover) && b.enabled && b.bounds.top >= bounds.top
-            })
+        if let Some(active) = layout
+            .controls
+            .iter()
+            .find(|b| Some(b.id) == m.focus.or(m.hover) && b.enabled)
             && m.pressed.is_none()
+            && !matches!(
+                active.id,
+                Button::Minimize
+                    | Button::Maximize
+                    | Button::Close
+                    | Button::Retry
+                    | Button::Previous
+                    | Button::Next
+            )
+            && !m.empty
         {
-            let center = (active.bounds.left + active.bounds.right) / 2.;
-            hint(&p, m, &colors, active.id, center, bounds.top - 21.);
+            let bounds = active.bounds;
+            let center = (bounds.left + bounds.right) / 2.;
+            let y = if !m.fullscreen && bounds.top < TITLE_HEIGHT {
+                TITLE_HEIGHT + 20.
+            } else {
+                bounds.top - 21.
+            };
+            hint(&p, m, &colors, active.id, center, y);
         }
         Ok(())
+    }
+}
+
+fn footer(
+    p: &Paint<'_>,
+    m: &Model<'_>,
+    c: &Palette,
+    status: windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F,
+    controls: &[Control],
+) {
+    let y = (status.top + status.bottom) / 2.;
+    p.fill(rect(0., status.top, m.w, layout::FOOTER), 0., c.title);
+    p.fill(rect(0., status.top, m.w, 1.), 0., c.edge);
+    let bounds = |id| controls.iter().find(|b| b.id == id).map(|b| b.bounds);
+    if let (Some(minus), Some(plus)) = (bounds(Button::ZoomOut), bounds(Button::ZoomIn)) {
+        // Keep the zoom steps and readout together on the same track.
+        let track = rect(minus.left + 2., y - 14., plus.right - minus.left - 4., 28.);
+        p.fill(track, 7., c.panel);
+        p.border(track, 7., c.edge, 1.);
+    }
+    let mut x = status.left;
+    let mut right = status.right;
+    // Leave the navigation count visible first. Work from both ends so
+    // long formats, large page counts and memory readings cannot overlap.
+    let count = p.text.width(m.position, Style::Meta);
+    if count > 0. && x + count + 12. <= right {
+        p.fill(rect(x, y - 7., 1., 14.), 0., c.edge);
+        x += 12.;
+        p.label(m.position, Style::Meta, c.text, x, y);
+        x += count + 12.;
+    }
+    let mut memory_visible = false;
+    if !m.fullscreen && !m.memory.is_empty() {
+        let width = p.text.width(m.memory, Style::Meta);
+        if right - x >= width {
+            memory_visible = true;
+            right -= width;
+            p.label(m.memory, Style::Meta, c.muted, right, y);
+            right -= 12.;
+        }
+    }
+    let details = if m.loading {
+        "Opening image…"
+    } else if m.error.is_some() {
+        ""
+    } else {
+        m.details
+    };
+    for label in [details, m.file_size] {
+        if label.is_empty() {
+            break;
+        }
+        let width = p.text.width(label, Style::Meta);
+        if x + width + 12. > right {
+            break;
+        }
+        p.dot(x, y, 1.4, c.disabled);
+        x += 12.;
+        p.label(label, Style::Meta, c.muted, x, y);
+        x += width + 12.;
+        if m.loading {
+            break;
+        }
+    }
+    if memory_visible && right >= x + 16. {
+        icons::memory(p, right - 4., y, c.muted);
     }
 }
 
@@ -240,17 +313,38 @@ fn hint(p: &Paint<'_>, m: &Model<'_>, c: &Palette, id: Button, cx: f32, y: f32) 
     p.center(label, Style::Meta, c.text, x, y);
 }
 
+fn wordmark(p: &Paint<'_>, m: &Model<'_>, c: &Palette, style: Style, left: f32, y: f32) {
+    if m.contrast.is_some() {
+        p.label("UltraPXL", style, c.text, left, y);
+        return;
+    }
+    p.label("Ultra", style, c.text, left, y);
+    p.label(
+        "PXL",
+        style,
+        c.accent,
+        left + p.text.width("Ultra", style),
+        y,
+    );
+}
+
 fn title(p: &Paint<'_>, m: &Model<'_>, c: &Palette, l: &Layout) -> Result<()> {
     let y = TITLE_HEIGHT / 2.;
     p.fill(rect(0., 0., m.w, TITLE_HEIGHT), 0., c.title);
     p.fill(rect(0., TITLE_HEIGHT - 1., m.w, 1.), 0., c.edge);
     icons::logo(p, 24., y)?;
-    let brand = "UltraPXL";
-    p.label(brand, Style::Label, c.text, 45., y);
-    let start = 45. + p.text.width(brand, Style::Label) + 29.;
+    let branded = m.w >= 520. || m.title.is_empty();
+    let start = if branded {
+        wordmark(p, m, c, Style::Label, 42., y);
+        42. + p.text.width("UltraPXL", Style::Label) + 26.
+    } else {
+        44.
+    };
     let available = l.title_end - start - 10.;
     if !m.title.is_empty() && available > 28. {
-        p.fill(rect(start - 15., y - 7., 1., 14.), 0., c.edge);
+        if branded {
+            p.fill(rect(start - 13., y - 7., 1., 14.), 0., c.edge);
+        }
         // The viewer can retain the preceding image during a decode. Keep
         // the pending name visibly distinct until the matching frame arrives.
         let pending;
@@ -265,7 +359,16 @@ fn title(p: &Paint<'_>, m: &Model<'_>, c: &Palette, l: &Layout) -> Result<()> {
             m.title
         };
         let visible = shorten(title, available, |s| p.text.width(s, Style::Caption));
-        p.label(&visible, Style::Caption, c.muted, start, y);
+        p.label(
+            &visible,
+            Style::Caption,
+            if m.loading { c.muted } else { c.text },
+            start,
+            y,
+        );
+    }
+    if let Some(r) = l.controls.iter().find(|b| b.id == Button::Minimize) {
+        p.fill(rect(r.bounds.left - 4., y - 7., 1., 14.), 0., c.edge);
     }
     Ok(())
 }
@@ -279,12 +382,19 @@ fn empty(p: &Paint<'_>, m: &Model<'_>, c: &Palette, l: &Layout) -> Result<()> {
         p.center(&reason, Style::Body, c.muted, x, y + 3.);
     } else {
         if l.show_art {
-            icons::illustration(p, x, y - 78., m.dark)?;
+            icons::illustration(p, x, y - 78., c)?;
         }
         let heading = y + if l.show_art { 3. } else { -36. };
-        p.center("UltraPXL", Style::Heading, c.text, x, heading);
+        wordmark(
+            p,
+            m,
+            c,
+            Style::Heading,
+            x - p.text.width("UltraPXL", Style::Heading) / 2.,
+            heading,
+        );
         p.center(
-            "Drop an image here or choose Open image",
+            "Drop an image anywhere in this window",
             Style::Body,
             c.muted,
             x,
@@ -303,22 +413,12 @@ fn button(p: &Paint<'_>, m: &Model<'_>, c: &Palette, b: &Control) -> Result<()> 
     let over = b.enabled && m.hover == Some(id);
     let down = over && m.pressed == Some(id);
     let mut ink = if b.enabled { c.text } else { c.disabled };
-    let primary = if m.contrast.is_some() {
-        c.accent
-    } else if down {
-        0x2655a8
-    } else if over {
-        0x2768de
-    } else {
-        c.accent
-    };
     if id == Retry || (id == Open && m.empty) {
-        p.fill(r, 9., primary);
-        ink = if over && m.contrast.is_none() {
-            0xffffff
-        } else {
-            c.on_accent
-        };
+        p.fill(r, 8., c.accent);
+        if over && m.contrast.is_none() {
+            p.overlay(r, 8., c.on_accent, if down { 0.08 } else { 0.04 });
+        }
+        ink = c.on_accent;
         if id == Retry {
             p.center("Try again", Style::Label, ink, x, y);
         } else {
@@ -327,36 +427,74 @@ fn button(p: &Paint<'_>, m: &Model<'_>, c: &Palette, b: &Control) -> Result<()> 
         }
         return Ok(());
     }
-    if id == Play && b.enabled {
-        p.dot(x, y, 16., primary);
-        ink = if over && m.contrast.is_none() {
-            0xffffff
+    let active = (id == Details && m.info) || (id == Strip && m.strip) || (id == Play && m.playing);
+    if matches!(id, Previous | Next) {
+        let fill = if down {
+            c.pressed
+        } else if over {
+            c.hover
         } else {
-            c.on_accent
+            c.panel
         };
+        p.overlay(
+            r,
+            8.,
+            fill,
+            if over || m.contrast.is_some() {
+                1.
+            } else {
+                0.76
+            },
+        );
+        if m.contrast.is_some() && over {
+            ink = c.on_accent;
+        }
+        return icons::glyph(p, id, x, y, ink, fill, m);
+    }
+    let inset = if matches!(id, Close | Minimize | Maximize) {
+        5.
+    } else {
+        2.
+    };
+    let face = rect(
+        r.left + inset,
+        r.top + inset,
+        r.right - r.left - inset * 2.,
+        r.bottom - r.top - inset * 2.,
+    );
+    if (active || id == Open) && !over && m.contrast.is_none() {
+        p.overlay(face, 6., c.accent, 0.10);
+        ink = c.accent;
+    }
+    let fill = if down {
+        c.pressed
     } else if over {
-        let fill = if down { c.pressed } else { c.hover };
+        c.hover
+    } else {
+        c.title
+    };
+    if over {
         match id {
             Close if m.contrast.is_none() => {
-                p.fill(r, 0., if down { 0xba2530 } else { 0xca2635 });
+                p.fill(face, 6., if down { 0xba2530 } else { 0xca2635 });
                 ink = 0xffffff;
             }
-            Minimize | Maximize => p.fill(r, 0., fill),
             _ => {
-                p.fill(
-                    rect(
-                        r.left + 2.,
-                        r.top + 2.,
-                        r.right - r.left - 4.,
-                        r.bottom - r.top - 4.,
-                    ),
-                    8.,
-                    fill,
-                );
+                p.fill(face, 6., fill);
                 if id == Delete {
-                    ink = c.warning
+                    ink = c.warning;
+                } else if !matches!(id, Minimize | Maximize) {
+                    ink = c.accent;
                 }
             }
+        }
+    }
+    if active {
+        if m.contrast.is_some() {
+            p.border(face, 6., c.text, 2.);
+        } else {
+            ink = c.accent;
+            p.fill(rect(x - 6., r.bottom - 2., 12., 2.), 1., c.accent);
         }
     }
     if m.contrast.is_some() && over {
@@ -368,7 +506,7 @@ fn button(p: &Paint<'_>, m: &Model<'_>, c: &Palette, b: &Control) -> Result<()> 
             icons::folder(p, x - 22., y, ink);
             p.center("Open", Style::Label, ink, x + 12., y);
         }
-        _ => icons::glyph(p, id, x, y, ink, m)?,
+        _ => icons::glyph(p, id, x, y, ink, fill, m)?,
     }
     Ok(())
 }

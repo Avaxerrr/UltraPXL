@@ -2,7 +2,7 @@
 use super::*;
 
 #[derive(Clone, Copy, PartialEq)]
-pub struct Contrast(pub(super) Palette);
+pub struct Contrast(pub(crate) Palette);
 
 pub fn high_contrast() -> Option<Contrast> {
     use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
@@ -61,6 +61,10 @@ impl Model<'_> {
             ZoomOut => "Zoom out",
             ZoomIn => "Zoom in",
             Zoom => "Fit / actual size",
+            Strip if self.strip => "Hide thumbnails",
+            Strip => "Show thumbnails",
+            Details if self.info => "Hide image information",
+            Details => "Show image information",
             Previous => "Previous image",
             Next => "Next image",
             Play if self.playing => "Stop slideshow",

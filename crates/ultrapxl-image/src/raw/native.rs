@@ -108,6 +108,17 @@ struct Parallel {
     set: unsafe extern "C" fn(i32),
 }
 
+// Leave logical CPUs for rendering and I/O. The larger team also needs
+// extra scratch space during demosaic, particularly on X-Trans cameras.
+fn team_size(cpus: usize, previous: i32, headroom: impl Fn(u64) -> bool) -> Option<i32> {
+    let available = previous.min(cpus.min(8) as i32);
+    if available < 2 || !headroom(crate::MAX_BYTES) {
+        return None;
+    }
+    let wide = cpus >= 12 && available == 8 && headroom(crate::MAX_RASTER_BYTES);
+    Some(if wide { 8 } else { available.min(4) })
+}
+
 impl Parallel {
     fn load() -> Option<Self> {
         let api = Api::load("libraw-parallel.dll")?;
@@ -133,10 +144,7 @@ impl Parallel {
         let cpus = std::thread::available_parallelism().ok()?.get();
         // SAFETY: bound above. No process-wide environment overrides.
         let previous = unsafe { (self.get)() };
-        let workers = previous.min(cpus.min(4) as i32);
-        if workers < 2 || !crate::can_open_large(crate::MAX_BYTES) {
-            return None;
-        }
+        let workers = team_size(cpus, previous, crate::can_open_large)?;
         // SAFETY: positive team size, restored on this thread by Team.
         unsafe { (self.set)(workers) };
         Some(Team {
@@ -326,7 +334,19 @@ fn parallel_team_is_bounded_and_restored_if_installed() {
     let size = || unsafe { (runtime.get)() };
     let before = size();
     if let Some(_team) = runtime.enter() {
-        assert!((2..=before.min(4)).contains(&size()));
+        let cpus = std::thread::available_parallelism().unwrap().get();
+        let ceiling = team_size(cpus, before, |_| true).unwrap();
+        assert!((2..=ceiling).contains(&size()));
     }
     assert_eq!(size(), before);
+}
+
+#[test]
+fn raw_team_requires_processor_and_memory_headroom() {
+    assert_eq!(team_size(16, 16, |_| true), Some(8));
+    assert_eq!(team_size(8, 8, |_| true), Some(4));
+    assert_eq!(team_size(16, 3, |_| true), Some(3));
+    assert_eq!(team_size(16, 16, |size| size <= crate::MAX_BYTES), Some(4));
+    assert_eq!(team_size(16, 16, |_| false), None);
+    assert_eq!(team_size(1, 16, |_| true), None);
 }

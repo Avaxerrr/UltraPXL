@@ -23,6 +23,12 @@ impl CachePolicy {
         self.bytes >= 64 << 20
     }
 
+    /// Keep camera previews out of the reduced budget at 75% memory load.
+    /// A RAW development may be using substantial temporary storage.
+    pub fn camera_preview(self) -> bool {
+        self.bytes > 64 << 20
+    }
+
     /// For ordinary photos, prioritize preparing the next two over retaining
     /// a third 4K buffer. A large, costly-to-decode previous photo can use
     /// spare capacity but must still leave room for the nearest prediction.
@@ -38,6 +44,9 @@ fn pressure_reduces_the_cache_before_disabling_it() {
     assert!(ample.bytes >= 12316 * 4218 * 4 + 1280 * 845 * 4);
 
     assert!(ample.second_neighbor());
+    assert!(ample.camera_preview());
+    assert!(!CachePolicy::for_memory(Some((8 << 30, 75))).camera_preview());
+    assert!(!CachePolicy::for_memory(None).camera_preview());
     assert_eq!(
         CachePolicy::for_memory(Some((8 << 30, 60))).bytes,
         128 << 20

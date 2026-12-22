@@ -18,7 +18,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 pub struct Revision {
     pub(super) created: u64,
     written: u64,
-    pub(super) bytes: u64,
+    pub(crate) bytes: u64,
     identity: Option<(u32, u64)>,
     changed: i64,
 }

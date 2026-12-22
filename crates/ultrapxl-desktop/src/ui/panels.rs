@@ -7,7 +7,7 @@ use windows::Win32::Graphics::{
     Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
 };
 
-const STRIP: f32 = 68.;
+const STRIP: f32 = 64.;
 impl Model<'_> {
     pub fn canvas(&self) -> (f32, f32, f32, f32) {
         let (x, y, mut w, mut h) = canvas(self.w, self.h, self.fullscreen);
@@ -48,6 +48,18 @@ impl Model<'_> {
         let lines = ((self.canvas().3 - 40.) / 27.).floor().max(1.) as usize;
         self.rows.len().saturating_sub(lines)
     }
+    pub(super) fn info_thumb(&self) -> Option<D2D_RECT_F> {
+        let (_, top, _, height) = self.canvas();
+        let limit = self.info_limit();
+        let track = height - 50.;
+        if limit == 0 || track <= 0. {
+            return None;
+        }
+        let visible = (self.rows.len() - limit) as f32 / self.rows.len() as f32;
+        let thumb = (track * visible).max(16.).min(track);
+        let offset = (track - thumb) * self.offset.min(limit) as f32 / limit as f32;
+        Some(rect(self.w - 7., top + 45. + offset, 4., thumb))
+    }
     /// Keep an odd number of slots so the selection can stay centered.
     pub fn strip_capacity(&self) -> usize {
         if self.fullscreen || !self.strip {
@@ -75,13 +87,13 @@ impl Model<'_> {
         let step = ((self.w - 20.) / count).min(84.);
         rect(
             (self.w - count * step) / 2. + n as f32 * step + 3.,
-            top + h + 7.,
+            top + h + 8.,
             step - 6.,
-            54.,
+            48.,
         )
     }
     pub fn tile_at(&self, x: f32, y: f32) -> Option<isize> {
-        if self.fullscreen || !self.strip {
+        if self.fullscreen || !self.strip || self.tiles.is_empty() {
             return None;
         }
         self.tiles.iter().enumerate().find_map(|(i, t)| {
@@ -174,17 +186,17 @@ impl Resources {
             let width = m.w - w;
             p.fill(rect(w, y, width, h), 0., c.title);
             p.fill(rect(w, y, 1., h), 0., c.edge);
-            p.label("Image information", Style::Label, c.text, w + 14., y + 21.);
-            p.center("×", Style::Body, c.muted, m.w - 19., y + 21.);
+            let mut title_x = w + 14.;
+            if width >= 235. {
+                icons::glyph(p, Button::Details, w + 22., y + 21., c.accent, c.title, m)?;
+                title_x += 26.;
+            }
+            p.label("Image information", Style::Label, c.text, title_x, y + 21.);
+            icons::glyph(p, Button::Close, m.w - 19., y + 21., c.muted, c.title, m)?;
+            p.fill(rect(w + 14., y + 40., width - 28., 1.), 0., c.edge);
             let skip = m.offset.min(m.info_limit());
-            if m.info_limit() > 0 {
-                let length = h - 44.;
-                let bar = length / (1. + m.info_limit() as f32);
-                p.fill(
-                    rect(m.w - 6., y + 40. + skip as f32 * bar, 3., bar),
-                    1.,
-                    c.muted,
-                );
+            if let Some(bar) = m.info_thumb() {
+                p.fill(bar, 2., c.muted);
             }
             let mut cy = y + 55.;
             let label_width = if width < 235. { 0. } else { 97. };
@@ -206,18 +218,32 @@ impl Resources {
             }
         }
         if let Some(note) = m.note {
-            let line = shorten(note, w - 42., |s| p.text.width(s, Style::Meta));
-            p.fill(
-                rect(8., y + 7., p.text.width(&line, Style::Meta) + 20., 28.),
-                6.,
-                c.panel,
+            let line = shorten(note, w - 50., |s| p.text.width(s, Style::Meta));
+            let badge = rect(8., y + 7., p.text.width(&line, Style::Meta) + 32., 28.);
+            p.fill(badge, 6., c.panel);
+            p.border(badge, 6., c.edge, 1.);
+            if m.note_is_error {
+                p.center("!", Style::Label, c.warning, 20., y + 21.);
+            } else {
+                p.dot(20., y + 21., 3., c.accent);
+            }
+            p.label(
+                &line,
+                Style::Meta,
+                if m.note_is_error { c.warning } else { c.text },
+                30.,
+                y + 21.,
             );
-            p.label(&line, Style::Meta, c.warning, 18., y + 21.);
+        }
+        if m.strip && !m.empty {
+            p.fill(rect(0., y + h, m.w, STRIP), 0., c.title);
+            p.fill(rect(0., y + h, m.w, 1.), 0., c.edge);
         }
         for (i, t) in m.tiles.iter().enumerate() {
             let r = m.tile(i);
             let (cx, cy) = ((r.left + r.right) / 2., (r.top + r.bottom) / 2.);
-            p.fill(r, 6., c.panel);
+            let hovered = m.hovered_tile == Some(t.delta);
+            p.fill(r, 6., if hovered { c.hover } else { c.panel });
             if let Some(img) = &t.image {
                 let b = if let Some((_, b)) = self.tiles.iter().find(|(a, _)| Arc::ptr_eq(a, img)) {
                     b
@@ -239,8 +265,8 @@ impl Resources {
                     ));
                     &self.tiles.last().unwrap().1
                 };
-                let scale =
-                    ((r.right - r.left - 8.) / img.width as f32).min(46. / img.height as f32);
+                let scale = ((r.right - r.left - 6.) / img.width as f32)
+                    .min((r.bottom - r.top - 6.) / img.height as f32);
                 let (w, h) = (img.width as f32 * scale, img.height as f32 * scale);
                 // SAFETY: the cached bitmap is owned by this render target.
                 unsafe {
@@ -252,11 +278,21 @@ impl Resources {
                         None,
                     );
                 }
+            } else if t.pending {
+                for dx in [-6., 0., 6.] {
+                    p.dot(cx + dx, cy, 1.5, c.muted);
+                }
             } else {
-                p.center(&format!("{:+}", t.delta), Style::Meta, c.muted, cx, cy);
+                p.border(rect(cx - 9., cy - 7., 18., 14.), 2., c.muted, 1.);
+                p.dot(cx + 4., cy - 3., 1.5, c.muted);
+                p.segment((cx - 9., cy + 4.), (cx - 3., cy - 2.), c.muted, 1.);
+                p.segment((cx - 3., cy - 2.), (cx + 6., cy + 7.), c.muted, 1.);
             }
             if t.delta == 0 {
                 p.border(r, 6., c.accent, 2.);
+                p.fill(rect(cx - 8., r.bottom + 3., 16., 2.), 1., c.accent);
+            } else if hovered {
+                p.border(r, 6., c.muted, 1.);
             }
         }
         Ok(())

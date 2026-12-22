@@ -2,58 +2,62 @@
 
 [Project home](../README.md) · [Product](product.md) · [Architecture](architecture.md) · [Verification](verification.md)
 
-For the controls available in 0.1.16, see [input defaults](#input-defaults). The layout, frame contract, appearance and design review describe design goals. Accessibility, high contrast, Snap and multi-monitor behavior still need validation.
+See [input defaults](#input-defaults) for shortcuts. For manual checks on real displays, include high contrast, keyboard access, Snap and changes of monitor DPI.
 
-**Agreed direction.** A modern, minimalist custom Windows frame around the photograph. Keep the classic viewer's centered controls and direct access to common actions. Preserve normal Windows behavior.
+## Appearance and controls
 
-**Proposed design.** Use a compact title bar, a neutral canvas, and a floating control group in a narrow bottom area. In windowed Fit mode, reserve control space so the bottom of the photo stays visible. No permanent sidebar, library, thumbnail strip, or menu ribbon.
+The viewer, thumbnail strip, information panel, right-click menu, Settings and F1 guide use neutral gray surfaces. Blue accents, checkmarks and short bars identify active controls and selections. The logo, app icon and opening illustration retain their colors. A dot accompanies the temporary camera preview label while RAW development runs. Playback errors use an exclamation mark.
+
+Use **Ctrl+,** to preview a theme in Settings. Save applies the changes. Cancel, the close button or Escape discards them. Invalid slideshow intervals and conflicting shortcut assignments show feedback in the dialog. **F1** opens a scrollable list of the current bindings. Windows still handles menu tracking, common file and print dialogs, file properties and shell confirmations.
 
 ## Windowed layout
 
 ```text
-+-----------------------------------------------------------------------+
-| [mark]  Coast_012.jpg - UltraPXL                       ...   _  []  X |
-|-----------------------------------------------------------------------|
-|                                                                       |
-|                  +---------------------------------+                  |
-|                  |                                 |                  |
-|                  |          Oriented image         |                  |
-|                  |                                 |                  |
-|                  +---------------------------------+                  |
-|                                                                       |
-|         [ -  Fit  + | <  Slideshow  > | CCW  CW | Full | Bin ]        |
-| 12 / 158                                           4096 x 2160   JPEG |
-+-----------------------------------------------------------------------+
++------------------------------------------------------------------------------------+
+| UltraPXL   Coast_012.jpg                       Rotate L/R   Delete   Open   …  _ □ × |
++------------------------------------------------------------------------------------+
+|                                                                                    |
+|     ‹                            Centered photo                              ›     |
+|                                                                                    |
++------------------------------------------------------------------------------------+
+|                         Optional thumbnail strip                                   |
++------------------------------------------------------------------------------------+
+| Strip  Info  Slides | 12 / 158 | 4096 × 2160 · JPG | 3.2 MB     RAM   − Fit +  Full |
++------------------------------------------------------------------------------------+
 ```
 
-The diagram uses text in place of icons. Show the real zoom percentage in manual mode. The center zoom control offers Fit and 100%. Previous and Next remain at fixed positions as metadata changes. Keep destructive actions apart from navigation.
+The title bar uses 40 device-independent pixels (DIPs) and the footer uses 42. A visible filmstrip reserves another 64. Fit uses the remaining area so the bars never cover the bottom of the photo. Fullscreen keeps the full viewport and hides the controls after inactivity.
 
-| Region | Behavior |
-| --- | --- |
-| Title bar | Show the filename and app name. Truncate the middle of long names to retain the extension. Use the empty area for dragging. The overflow menu exposes Open, file operations, slideshow, appearance, shortcuts, and settings. |
-| Canvas | Center the oriented image. Preserve aspect ratio. Give transparent content a neutral background and offer a checkerboard. No transition, fade, or forced delay between files. |
-| Toolbar | Use vector icons with tooltips, explicit accessible names, focus indicators, and disabled states. Keep zoom, navigation, slideshow, rotate, fullscreen, and recycle within reach. |
-| Status | Position at left. Oriented pixel dimensions, format, and optionally file size at right. Hide unknown values. File details must never delay a first frame. |
-| Compact width | Drop optional metadata first. Move secondary actions into overflow before controls overlap. Keep Previous, Next, zoom, and overflow reachable at the minimum supported width. |
+- **Title bar** — Drag empty space to move the window. Long filenames retain their extensions. Narrow windows move rotation and deletion to the menu and hide the app name to leave room for the filename.
+- **Canvas** — Hover halfway up either edge of the photo area to reveal that side’s arrow. It disappears when the pointer leaves. Tab also reveals the focused arrow. Arrows appear only for available directions and follow the photo area when the information panel or thumbnails open.
+- **Filmstrip** — The first footer button toggles three to nine slots according to available width. The selected photo has an accent outline and a short mark below it. Thumbnails preserve the source aspect ratio. Click a preview or scroll over the strip to navigate.
+- **Footer** — The left group controls the filmstrip, information and slideshow. The right group controls zoom and fullscreen. The position, oriented dimensions, format and file size appear as space permits. Click the zoom label to switch between Fit and actual pixels. Small windows keep the full command set in the menu and keyboard shortcuts.
+- **Memory** — Open Settings with **Ctrl+,**, check **Show RAM usage** at the bottom left and select **Save**. Alternatively, right-click and choose **Window and input → Show RAM usage**. The readout appears just left of the zoom controls. The optional label shows the process's private working set rounded up to MiB. On systems that only provide the total working set, the label reads **WS**. This includes shared resident pages. An unavailable reading shows a dash. The label hides if the footer runs out of room. Sampling runs every two seconds while enabled in a window, pauses when minimized or fullscreen, and requests a repaint only when the reading changes.
 
 ### Custom frame contract
 
-Preserve drag, edge and corner resize, double-click title bar to maximize or restore, system menu, Alt+Space, Alt+F4, task switching, and keyboard snapping. Distinguish caption, buttons, client area, and resize hit targets. Verify maximize respects the taskbar and Snap Layouts work on supported Windows 11 configurations. Use system-provided corners and shadows where available.
+Click the square between Minimize and Close to maximize or restore. Releasing outside the square cancels the click. Fullscreen uses its own footer button or F11. Preserve drag, edge and corner resize, double-click title bar to maximize or restore, system menu, Alt+Space, Alt+F4, task switching, and keyboard snapping. Distinguish caption, buttons, client area, and resize hit targets. Verify maximize respects the taskbar and Snap Layouts work on supported Windows 11 configurations. Use system-provided corners and shadows where available.
 
 Scale controls and hit areas per monitor. At 100% zoom, one source pixel maps to one physical display pixel even when Windows scales controls to 150%. Recompute the layout when switching monitors. Keep the point under inspection visible.
 
 ### Appearance
 
-Start with opaque surfaces and follow the system theme. Offer manual dark and light modes. The palette below is a design starting point. Use system colors in high contrast. Keep status and focus legible over every canvas color.
+Turning on **Follow Windows theme** previews the current Windows app theme. Turning it off keeps the current colors. Choosing **Dark theme** manually turns off automatic switching. Settings repaints the controls together when the colors change.
+
+The frame supports light, dark and system themes. The side arrows use a translucent backing that becomes opaque on hover or in high contrast. High contrast uses Windows system colors. Photos, thumbnails, pixel samples and RGB histogram traces retain their colors. The gray canvas shows through transparent pixels unless you enable the transparency grid.
+
+Menus use the Windows menu font and its smoothing preference. Settings and F1 use the dialog font, and the viewer uses the default Direct2D text rendering mode. Text smoothing is independent of image scaling and control shapes.
+
+Settings uses antialiased corners and round switch knobs. Dropdowns use the menu selection marker, a matching scrollbar and a chevron that points up when open. Windows handles scrolling and keyboard input and draws the scrollbar in high contrast. A single right chevron marks each submenu. The window manager handles the outer corners where supported. File and print dialogs follow Windows.
 
 | Role | Dark | Light |
 | --- | --- | --- |
-| Canvas | `#161616` | `#F3F4F6` |
-| Title bar | `#1C1C1C` | `#FAFAFA` |
-| Toolbar | `#292929` | `#FFFFFF` |
-| Primary text | `#F5F5F5` | `#171717` |
-| Secondary text | `#B3B3B3` | `#4B5563` |
-| Focus and active state | `#60A5FA` | `#1D4ED8` |
+| Canvas | `#2E2E2E` | `#E2E2E2` |
+| Title bar | `#242424` | `#F6F6F6` |
+| Control surface | `#2A2A2A` | `#FFFFFF` |
+| Primary text | `#F6F6F6` | `#202020` |
+| Secondary text | `#C6C6C6` | `#555555` |
+| Focus and active state | `#82CBFF` | `#076BB7` |
 
 Show a keyboard focus outline and distinguish errors with text and icons. Respect reduced motion. Optional hover effects must never block the command. Defer blur, glass, custom colors, and other effects until measured on integrated graphics.
 
@@ -62,14 +66,16 @@ Show a keyboard focus outline and distinguish errors with text and icons. Respec
 | Input | Command |
 | --- | --- |
 | Ctrl+O or drop a file | Open an image. Only the first file in a drop is used. |
-| Left / Right or Page Up / Page Down | Previous / next file |
+| Left / Right or mouse Back / Forward | Previous / next file. When the image overflows the canvas, arrows pan unless Keep Zoom or comparison is active. |
+| Page Up / Page Down | Previous / next file at any zoom |
 | Home / End | First / last file |
-| Wheel / Ctrl+wheel | Zoom at pointer / navigate. **Wheel changes images** reverses the two actions. |
-| Drag with left button | Pan when zoomed |
+| Wheel over the photo | Zoom at pointer by default. **Wheel changes images** changes the unmodified wheel to navigation. Ctrl+wheel always zooms and Shift+wheel always browses. |
+| Drag or use the arrow keys | Pan a photo larger than the canvas. Ctrl+arrows also pan during comparison or with Keep Zoom enabled. |
 | Plus / Minus | Zoom in / out around the canvas center |
-| Ctrl+0 / Ctrl+1 | Fit / actual pixels |
-| Ctrl+R / Ctrl+Shift+R | Rotate clockwise / counterclockwise in the viewer |
-| F11 or double-click canvas | Toggle fullscreen |
+| Double-click the photo or Ctrl+0 | Fit and recenter without changing rotation or fullscreen. Double-click an empty canvas to open a file. |
+| Ctrl+1 | Actual pixels |
+| Ctrl+R or Ctrl+. / Ctrl+Shift+R | Rotate clockwise / counterclockwise in the viewer |
+| F11, F or Enter | Toggle fullscreen. Enter activates a focused button first. |
 | F5 or Space | Start or stop slideshow. The timer defaults to 3.5 seconds and waits while an image loads. Set it between 250 and 600,000 ms. Starting from the last file returns to the first. Optional looping stops after a full run of failed selections. |
 | Ctrl+, | Open Settings. Change the sort order, viewing preferences and shortcuts. Save to apply. |
 | A / . | Pause, resume or replay / advance one frame and remain paused |
@@ -77,8 +83,8 @@ Show a keyboard focus outline and distinguish errors with text and icons. Respec
 | P / H | Toggle the pixel readout on either pane / toggle the current RGB and luma histogram |
 | Ctrl+Page Up / Down | Previous / next page or embedded icon |
 | Tab / Shift+Tab | Focus the next / previous enabled control. Enter or Space activates it. Escape clears focus. |
-| I | Toggle the information panel. Scroll with the wheel over the panel and click × to close. |
-| T | Toggle the responsive thumbnail strip. Click a tile or use the wheel over the strip. The strip and information panel appear in windowed mode. |
+| I or Ctrl+I | Toggle the information panel. Scroll with the wheel over the panel and click × to close. |
+| T | Toggle the responsive thumbnail strip. Click a tile or use the wheel over the strip. Dots mark pending thumbnails. An image icon marks an unavailable preview. Each slot keeps its file and remains clickable. The strip and information panel appear in windowed mode. |
 | B / Ctrl+T | Toggle the checkerboard behind transparent pixels / toggle always on top |
 | Ctrl+P | Open the native print dialog for the current frame |
 | Ctrl+E / F2 | Show in folder / reload |
@@ -91,11 +97,11 @@ Show a keyboard focus outline and distinguish errors with text and icons. Respec
 
 See [key mappings](../crates/ultrapxl-desktop/src/commands/shortcuts.rs) and [action handlers](../crates/ultrapxl-desktop/src/window/actions.rs). Focused buttons have an outline and an accessible name. The frame uses Windows high-contrast colors when enabled. Check keyboard, Narrator and Snap behavior on the intended Windows configuration.
 
-The [settings dialog](../crates/ultrapxl-desktop/src/settings.rs) supports 21 editable actions with Ctrl and Shift modifiers. Duplicate assignments are rejected. Reset shortcuts restores the default bindings. The arrows, Page Up and Page Down, Home and End, + and −, Space, Escape, Delete, Alt+Enter, F1 and menu keys remain fixed.
+The [settings dialog](../crates/ultrapxl-desktop/src/settings.rs) supports 21 editable actions with Ctrl and Shift modifiers. Duplicate assignments are rejected. Alternative keys for fullscreen, image information and clockwise rotation follow the default bindings. Custom assignments take priority. Reset shortcuts restores the default bindings. The arrows, Page Up and Page Down, Home and End, + and −, Space, Escape, Delete, Alt+Enter, F1 and menu keys remain fixed.
 
 ### Continuous browsing
 
-**Implemented in 0.1.3.** Use Left / Right or Page Up / Page Down for a single step. When Windows starts repeating a held key, UltraPXL advances in order on its own timer. Right-click or open the title-bar menu and choose **Speed when holding arrow keys**. Fast (65 ms) is the default. Medium (100 ms) and Slow (150 ms) give each image more time. The setting persists on normal close and has no effect on individual taps, clicks or slideshow timing.
+**Implemented in 0.1.3.** Use Left / Right at Fit or Page Up / Page Down at any zoom for a single step. When Windows starts repeating a held key, UltraPXL advances in order on its own timer. Right-click or open the title-bar menu and choose **Speed when holding arrow keys**. Fast (65 ms) is the default. Medium (100 ms) and Slow (150 ms) give each image more time. The setting persists on normal close and has no effect on individual taps, clicks or slideshow timing.
 
 The time is a minimum after the first successful draw of each image or error. Decode, drawing and timer delays can extend it. The viewer never skips a photo to catch up. Releasing the key, minimizing, opening a menu or losing focus cancels the repeat timer. A step already requested can finish. Discrete presses remain queued in order until each gets its own draw.
 
@@ -112,7 +118,7 @@ For example, a 4000 × 2000 photo fits an 800 × 600 canvas at 20%. Scrolling ou
 - **Empty.** Offer Open and drag-and-drop. Hide unavailable metadata and disable commands that require an image.
 - **Opening.** Start immediately. Show progress only if a delay becomes perceptible. Keep it unobtrusive and indeterminate unless actual progress is known. During navigation, label any retained image correctly and indicate the pending target separately.
 - **Ready.** A new photo starts in Fit with the whole oriented image visible and full detail available. Ctrl+1 switches directly to actual pixels. Wheel zoom keeps the same source point under the cursor unless clamped at an edge. Panning across the photo should reveal detail immediately, without a blurry intermediate image or a loading flash.
-- **Camera preview.** With **RAW camera previews** enabled (the default), a RAW with an embedded JPEG can show a labeled temporary view. Clear this setting to wait for the full image on the next selection. The thumbnail strip can still use camera JPEGs. The previous picture may stay visible until the preview or developed frame arrives. A drawn preview lets you move to the next file. Image operations and slideshow advancement wait for the developed frame.
+- **Camera preview.** With **RAW camera previews** enabled (the default), a RAW with an embedded JPEG can show a labeled temporary view. Clear this setting to wait for the full image on the next selection. This also turns off camera preview preloading. The thumbnail strip can still use camera JPEGs. The previous picture may stay visible until the preview or developed frame arrives. A drawn preview lets you move to the next file. Image operations and slideshow advancement wait for the developed frame.
 - **Error.** Show the attempted filename, reason, and available recovery actions inline. Do not show a modal dialog for every damaged image during navigation.
 - **Fullscreen.** Remove window chrome and use the entire display. Overlay controls appear on input and hide after inactivity. Keep them visible during keyboard focus, active dragging, or an open menu. Restore the preceding placement and view mode on exit.
 - **Video, later.** Keep folder position and navigation. Replace photo-specific controls with a seek bar, elapsed time, duration, play/pause, volume, and fullscreen. Keep file navigation distinct from seeking.

@@ -73,6 +73,48 @@ const REPEAT: usize = 4;
 const PROGRESS: usize = 5;
 const ANIMATE: usize = 6;
 const SETTLE_FIT: usize = 16;
+const RAM_SAMPLE: usize = 17;
+
+fn sample_memory(hwnd: HWND) {
+    if with(|a| {
+        if !a.prefs.show_memory
+            || a.viewer.fullscreen
+            || a.viewer.gallery.is_empty()
+            || a.viewer.loading
+        {
+            return false;
+        }
+        let label = match runtime::memory_counters() {
+            Some(c) if c.PrivateWorkingSetSize > 0 => {
+                format!("RAM  {} MiB", c.PrivateWorkingSetSize.div_ceil(1 << 20))
+            }
+            Some(c) => format!("WS  {} MiB", c.WorkingSetSize.div_ceil(1 << 20)),
+            None => "RAM  —".into(),
+        };
+        a.viewer.update_memory(label)
+    }) {
+        repaint(hwnd);
+    }
+}
+
+fn memory_timer(hwnd: HWND) {
+    let enabled = with(|a| {
+        if !a.prefs.show_memory {
+            a.viewer.update_memory(String::new());
+        }
+        a.prefs.show_memory && !a.viewer.fullscreen
+    });
+    // SAFETY: window-local timer with no callback. No polling while
+    // minimized or in fullscreen, or when the readout is disabled.
+    unsafe {
+        if enabled && IsIconic(hwnd) == 0 {
+            SetTimer(hwnd, RAM_SAMPLE, 2000, None);
+            sample_memory(hwnd);
+        } else {
+            KillTimer(hwnd, RAM_SAMPLE);
+        }
+    }
+}
 const PRECISION_FAILED: u32 = WM_APP + 13;
 fn animate(hwnd: HWND) {
     let (changed, due) = with(|a| a.viewer.tick(Instant::now()));
@@ -244,6 +286,21 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 pointer::caption_hover(hwnd, false);
                 return DefWindowProcW(hwnd, msg, wp, lp);
             }
+            // Keep HTMAXBUTTON and native non-client hover for Snap. Track
+            // the custom button ourselves since the native caption is gone.
+            WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if wp == HTMAXBUTTON as usize => {
+                access::clear(hwnd);
+                hold::cancel(hwnd);
+                SetCapture(hwnd);
+                with(|a| {
+                    a.viewer.pressed = Some(Maximize);
+                    a.viewer.hover = Some(Maximize);
+                });
+                repaint(hwnd);
+            }
+            WM_NCLBUTTONUP if with(|a| a.viewer.pressed == Some(Maximize)) => {
+                pointer::release(hwnd, local(hwnd, lp));
+            }
             WM_NCLBUTTONDOWN => {
                 access::clear(hwnd);
                 return DefWindowProcW(hwnd, msg, wp, lp);
@@ -265,7 +322,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 repaint(hwnd);
             }
             WM_SIZE => {
-                with(|a| a.viewer.set_minimized(wp == SIZE_MINIMIZED as usize));
+                if with(|a| a.viewer.set_minimized(wp == SIZE_MINIMIZED as usize)) {
+                    memory_timer(hwnd);
+                }
                 if wp != SIZE_MINIMIZED as usize {
                     dimensions(hwnd);
                     animate(hwnd);
@@ -343,6 +402,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     repaint(hwnd);
                 }
             }
+            WM_TIMER if wp == RAM_SAMPLE => sample_memory(hwnd),
             WM_TIMER if wp == ANIMATE => animate(hwnd),
             runtime::extras::UPDATED => {
                 if with(|a| a.viewer.update_extras()) {
@@ -395,6 +455,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 }
             }
             WM_TIMER if wp == HIDE => {
+                if !with(|a| a.viewer.fullscreen) {
+                    KillTimer(hwnd, HIDE);
+                    return 0;
+                }
                 if with(|a| {
                     let v = &mut a.viewer;
                     if v.focus.is_none()
@@ -414,11 +478,21 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             WM_KEYDOWN if access::key(hwnd, wp as u16, lp & (1 << 30) != 0) => {}
             WM_KEYDOWN => {
-                if let Some(cmd) = with(|a| commands::key(wp as u16, &a.prefs.shortcuts)) {
+                if let Some(cmd) = with(|a| {
+                    let v = &a.viewer;
+                    commands::key(
+                        wp as u16,
+                        &a.prefs.shortcuts,
+                        v.view.can_pan() && v.can_interact(),
+                        a.prefs.keep_zoom || v.comparing(),
+                    )
+                }) {
                     access::clear(hwnd);
                     if let Click(b @ (Next | Previous)) = cmd {
                         hold::keydown(hwnd, wp as u16, b, lp & (1 << 30) != 0);
-                    } else if lp & (1 << 30) == 0 || matches!(cmd, Click(ZoomIn | ZoomOut)) {
+                    } else if lp & (1 << 30) == 0
+                        || matches!(cmd, Click(ZoomIn | ZoomOut) | Pan(..))
+                    {
                         dispatch(hwnd, cmd);
                     }
                 } else {
@@ -438,6 +512,15 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             WM_SYSKEYDOWN if wp == VK_RETURN as usize => dispatch(hwnd, Properties),
             WM_CONTEXTMENU => menu(hwnd),
+            WM_XBUTTONDOWN | WM_XBUTTONDBLCLK => {
+                access::clear(hwnd);
+                match (wp >> 16) as u16 {
+                    XBUTTON1 => dispatch(hwnd, Click(Previous)),
+                    XBUTTON2 => dispatch(hwnd, Click(Next)),
+                    _ => return DefWindowProcW(hwnd, msg, wp, lp),
+                }
+                return 1;
+            }
             WM_MOUSEWHEEL => {
                 access::clear(hwnd);
                 hold::cancel(hwnd);
@@ -447,7 +530,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     repaint(hwnd);
                     return 0;
                 }
-                let navigate = with(|a| a.prefs.wheel) != commands::down(VK_CONTROL);
+                let navigate = !commands::down(VK_CONTROL)
+                    && (commands::down(VK_SHIFT) || with(|a| a.prefs.wheel));
                 let strip = with(|a| {
                     let v = &a.viewer;
                     v.model().on_strip(point.0 / v.scale, point.1 / v.scale)
@@ -490,6 +574,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             MOUSE_LEAVE => {
                 with(|a| {
                     a.viewer.hover = None;
+                    a.viewer.hover_tile(None);
                     a.viewer.track_pixel(None);
                 });
                 repaint(hwnd);
@@ -528,7 +613,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     if with(|a| a.viewer.gallery.is_empty()) {
                         dispatch(hwnd, Click(Open));
                     } else {
-                        fullscreen(hwnd);
+                        dispatch(hwnd, Fit);
                     }
                 } else {
                     SetCapture(hwnd);
@@ -544,18 +629,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             WM_LBUTTONUP => {
                 let p = point(lp);
-                let clicked = with(|a| {
-                    let v = &mut a.viewer;
-                    v.drag = None;
-                    v.pressed
-                        .take()
-                        .filter(|b| Some(*b) == v.hit(p.x as f32, p.y as f32))
-                });
-                ReleaseCapture();
-                if let Some(b) = clicked {
-                    dispatch(hwnd, Click(b));
-                }
-                repaint(hwnd);
+                pointer::release(hwnd, (p.x as f32, p.y as f32));
             }
             WM_CAPTURECHANGED => {
                 with(|a| {
@@ -680,6 +754,7 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
             },
         );
         UpdateWindow(hwnd);
+        memory_timer(hwnd);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             TranslateMessage(&msg);

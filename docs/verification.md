@@ -8,6 +8,99 @@ For a fresh checkout, start with the [contributor commands](../CONTRIBUTING.md#s
 
 Manual checks on the development machine covered a 3840 × 2400 JPEG, a four-photo folder, keyboard navigation, rotation, actual pixels, fullscreen, slideshow advancement, and exit. Launch latency, frame pacing at 180 Hz, and empty-window memory targets remain unmeasured.
 
+## 0.1.24 Settings repaint
+
+Debug and release each passed 217 standard tests and the separate live repaint test. The portable build passed 48 ordered navigation steps, photo input, feature checks and isolated install and uninstall for 41 extensions.
+
+At 125% scaling, captures between input and paint messages in 0.1.23 showed a native checkbox drawn over the switch and the previous palette on child controls during a theme change. After the fix, repeated the captures and exercised 120 rapid mouse and Space key toggles. All five open dropdown captures matched 0.1.23. Windows buffers the Settings dialog during painting. The viewer's photo renderer is unchanged.
+
+Run `cargo test -p ultrapxl-desktop switches_defer_native_drawing_until_custom_paint -- --ignored` on an interactive Windows desktop. This opens an isolated Settings dialog briefly and samples the switch between mouse messages. It leaves saved preferences untouched.
+
+## 0.1.23 Settings dropdowns
+
+Debug and release each passed 217 tests with 10 opt-in tests skipped. The portable build passed the 48-step navigation check, photo input and feature checks, and isolated install and uninstall for 41 extensions.
+
+At 125% scaling, captures of the Action and Key lists reproduced the light scrollbar strip in 0.1.22. Checked all five dropdowns with the new dark palette and the Action list in light mode. Verified the thumb position after page and wheel scrolling and the selected rows after Home and End. A bitmap test covers the thumb and track in both themes at 100%, 125%, 150% and 200%. High-contrast scrollbars stay under Windows control.
+
+## 0.1.22 text and dark theme
+
+Debug and release each passed 216 tests with 10 opt-in tests skipped. The portable build passed 48 ordered navigation steps across three browsing speeds, photo input, Settings, and isolated install and uninstall for 41 extensions.
+
+The 0.1.21 menu capture at 125% scaling reproduced uneven strokes on small letters. With ClearType enabled, the old menu forced grayscale smoothing. The revised capture showed the system subpixel rendering on the same label. A regression test compares the menu font quality to the Windows non-client metrics for that DPI. The Settings test verifies that buttons, selectors and the interval editor retain the dialog font.
+
+The dark canvas changed from `#343434` to `#262626`. Sampled opaque photo regions in the 360 × 300, 700 × 500, 1000 × 720 and 1020 × 744 captures matched 0.1.21 byte for byte. The alpha test checks transparent pixels against the new canvas. Text appearance can vary with the Windows smoothing setting and the display.
+
+## 0.1.21 color accents on neutral surfaces
+
+The theme test checks gray backgrounds separately from the blue accent. At 125% scaling the flip readback checks the empty canvas, the colored title icon and the sky in the welcome illustration in both themes. The app icon extracted from the release executable matched the color icon from 0.1.19. Settings retained the smoothed switches and chevrons.
+
+Compared with 0.1.20, the sampled opaque photo regions matched byte for byte in captures at 360 × 300, 700 × 500, 1000 × 720 and 1020 × 744. The dark canvas changed from `#414141` to `#343434`. The alpha blending test checks partially transparent pixels against the darker background. The extracted portable build passed 48 native navigation steps, the photo and feature checks and the isolated installer test for 41 extensions.
+
+## 0.1.20 neutral controls and canvas
+
+The earlier Settings capture showed stair-stepped switch knobs and cut-off corners. The popup painted a circular background under the native submenu triangle. Checked the revised light and dark dialogs at 125% scaling. The captured Settings and popup surfaces had equal red, green and blue components throughout. Keyboard navigation highlighted a submenu row with a single chevron. Windows composition determines the outer window corners.
+
+An offscreen control test checks for intermediate edge pixels on the switch and chevron at 96, 120, 144 and 192 DPI. A Direct2D readback test checks the entire empty view for neutral pixels at 125% on the flip backend. In a comparison with 0.1.19, the sampled opaque photo regions matched byte for byte at 1000 × 720, 700 × 500 and 360 × 300. A separate test checks alpha blending against the new canvas. Transparent areas naturally show the new background.
+
+Formatting and Clippy passed. Debug and release each passed 215 tests. The extracted package passed the 41-extension installer check, 48 native navigation steps and the feature checks. Opening and closing Settings and F1 twice in the packaged viewer left the same GDI object count after both pairs. Moving the dialog between physical displays and high-contrast themes still need manual verification.
+
+## 0.1.19 RAW browsing and interface
+
+Two release runs per build on the same Ryzen 7 7700 desktop used the same six local camera files, forward then backward with a 65 ms dwell. Reversing build order for the second pair reduced the effect of warm caches. A trial that overlapped packaging and native tests was repeated separately. All 11 positions and dimensions matched on each run. The folder benchmark waits for developed frames and submits Fit and actual-pixel draws. The totals below sum the worker wait column, excluding dwell and rendering.
+
+| Measure | 0.1.18 | 0.1.19 |
+| --- | ---: | ---: |
+| Total wait for 11 final frames, first pair | 12.07 s | 9.14 s |
+| Total wait for 11 final frames, second pair | 11.79 s | 8.94 s |
+| X-T2 final frame wait across both runs | 2.73–2.88 s | 1.82–1.91 s |
+| Highest total working set, rounded | 772 MiB | 889 MiB |
+
+The mean total fell by about 24%. The higher peak includes the extra working space for eight-thread development. In a separate worker-only test, private resident memory five seconds after returning to the first photo was 117 MiB before and 118 MiB after. That single idle check excludes GPU rendering and cannot predict idle memory for other files or systems.
+
+**Preview delivery.** The [RAW worker check](../CONTRIBUTING.md#raw-browsing-and-reversals) measured first available pixels separately from the final frame. On the initial forward leg, preparing one camera JPEG reduced the D750 wait from about 104 ms to 0.54 ms with the same four-thread developer. Opening the first EOS R still took about 140 ms. On the reverse leg, immediately advancing from a history hit left too little time to prepare the D750, which took about 105 ms. The viewer can still wait on a cold file, a reversal or a missing preview.
+
+With eight threads and a simulated advance 65 ms after a preview, three six-camera round trips per implementation yielded 30 transitions each, excluding initial opens. Allowing a free worker to deliver the prepared preview while a canceled development finished reduced median first-frame delivery from 85.26 to 0.76 ms. The slowest transition still took 131 ms. These measurements include polling and exclude display latency. The two rapid routes covered 32 positions across 17 files. The Sigma fp DNG opened directly without an embedded JPEG. All 17 developed frames matched stock LibRaw pixel for pixel.
+
+**Interface checks.** Reviewed light and dark UI captures, the empty view, the information panel, a 360 × 300 window, Settings, submenus and keyboard help. Tests cover menu labels and mnemonics, keyboard traversal, shortcut conflicts, invalid intervals, hover visibility and the information scrollbar. Check high contrast and moving between monitors with different DPI on a physical desktop.
+
+**Release checks.** Formatting and Clippy passed. Debug and release each passed 212 tests. Separate runs exercised 11,000 mixed worker transitions and a 100,001-path gallery. The extracted package passed isolated installation and removal for 41 extensions, 48 ordered native steps, the photo and feature checks and ten RAW steps with a reversal in each preview mode.
+
+## 0.1.18 caption and hover regression checks
+
+An isolated Windows test reproduced the inactive maximize square in 0.1.17. The title bar returned `HTMAXBUTTON`, but releasing over the square left the window at its original size. In 0.1.18 the same input maximized the window, a second click restored it, and releasing outside canceled the press. Both client and non-client releases were exercised. Window hit tests cover the resize border and 100% and 200% DPI. Check the Windows 11 Snap flyout separately on a visible desktop.
+
+The GPU readback test samples the two arrow locations before hover, while targeting each one, and after moving to the middle. The opposite edge stays clear. The layout test also checks keyboard focus in windowed and fullscreen modes.
+
+## 0.1.17 photo controls and resource monitoring
+
+The desktop tests check photo controls from 360 to 2560 DIPs wide. They cover the side arrows with and without panels, an idle canvas, unavailable directions, keyboard focus, metadata, and the RAM toggle. GPU readback was inspected at 1000 × 720, 700 × 500 and 360 × 300 with local photos. The [native test](../tools/Test-UltraPXL.ps1) with `-Features` clicks the arrows before and after toggling the strip. The extracted package also passed these checks and the isolated installer test for 41 extensions.
+
+Six hidden-window runs per build compared the previous local build with the thumbnail and input fixes against the new layout. Both had the strip enabled and RAM reporting off. Each run used the same nine mixed-size JPEGs, 16 held-key steps with a reversal and 150 ms pacing. The first three pairs ran the old build first and the rest reversed the order. All selections arrived in order.
+
+| Measure | Before layout change | 0.1.17 |
+| --- | ---: | ---: |
+| Median elapsed time for 16 steps | 2556.5 ms | 2598.5 ms |
+| Initial settled private commit | 169.7–172.5 MiB | 170.5–172.3 MiB |
+| Peak working set | 375.0–403.6 MiB | 388.2–418.5 MiB |
+
+The median route was 42 ms longer. The time includes pacing, hidden-window message handling and decoding. It does not isolate drawing cost or measure visible frame latency. Peak memory includes concurrent decoded frames and varies between runs.
+
+The [endurance harness](../CONTRIBUTING.md#optional-endurance-run) sampled every five seconds for 65 seconds of browsing with the strip and memory readout enabled, followed by five seconds at rest. Over 787 selections, current GDI objects stayed at 12 and the process peak reached 14. The final working set was 59.11 MiB. System paged pool went from 601.48 to 601.00 MiB and nonpaged pool from 1010.10 to 1008.09 MiB. These are machine-wide pool allocations. Run the longer test to look for gradual growth.
+
+## Thumbnail and input regression checks
+
+With memory load above 85%, the old worker left all eight neighbors empty. At the ordinary 64 MiB decode ceiling, three of those JPEGs also exceeded the full-frame limit. A release run with native JPEG reduction filled all nine slots in 253 ms after requesting the strip. This measures worker replies, excluding the first photo's load and screen presentation. Oversized or inaccessible files can still show a clickable placeholder.
+
+To repeat the check, set `ULTRAPXL_STRIP_DIR` to a local folder with at least nine JPEGs. Include a neighbor whose full BGRA size exceeds 64 MiB. The test uses the first nine filenames in lexical order.
+
+```powershell
+cargo test --release --locked -p ultrapxl-desktop jpeg_strip -- --ignored --nocapture
+```
+
+Two hidden-window runs per build used the same nine images, the strip enabled, and 16 held-key steps forward and back at the 150 ms setting. Both builds visited every file in order. Initial private commit after settling was 138.9–139.6 MiB before and 139.3–139.8 MiB after. Peak working set varied from 306.9–326.5 MiB before and 305.1–341.3 MiB after. These samples include full photo decodes. They do not establish a speed or memory improvement.
+
+The native `-Features` test checks that Right pans a zoomed image, double-click restores browsing without entering fullscreen, and mouse Back and Forward select the expected files. The viewport test checks recentering and preservation of rotation. For a visible check, zoom off-center, rotate, pan and double-click in both windowed and fullscreen modes. Confirm the photo stays rotated, returns to Fit and follows window resizes.
+
 ## 0.1.1 memory and navigation regression check
 
 Both release builds started at the first file of the same 16-JPEG folder made from Windows wallpapers. Run the slideshow to the end, leave the window open, and sample the dedicated process using the Windows `WorkingSetPrivate` performance counter. Report values in MiB (bytes divided by 1,048,576). This compares resident private pages after browsing. It does not measure the peak, graphics memory or total allocations.

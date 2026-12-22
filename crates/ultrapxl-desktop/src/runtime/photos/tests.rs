@@ -41,8 +41,8 @@ fn nearest_reserves_first_and_both_decoders_share_one_budget() {
         small + large,
         "in-flight allocations remain charged"
     );
-    q.finish(far.into(), Some(fake()), AMPLE);
-    q.finish(near.into(), Some(fake()), AMPLE);
+    q.finish(far.into(), Some(Prepared::Final(fake())), AMPLE);
+    q.finish(near.into(), Some(Prepared::Final(fake())), AMPLE);
     assert_eq!(
         q.occupied(),
         0,
@@ -63,10 +63,10 @@ fn selecting_an_in_flight_prediction_reuses_the_result_even_when_minimized() {
     assert!(cancel.current(), "minimizing keeps the promoted decode");
     assert!(q.reserve(path, 4, 0), "selected images are exempt");
     let photo = fake();
-    q.finish(path.into(), Some(photo.clone()), AMPLE);
+    q.finish(path.into(), Some(Prepared::Final(photo.clone())), AMPLE);
     let loaded = q.selection().unwrap();
     assert_eq!(loaded.id, 7);
-    assert!(Arc::ptr_eq(&loaded.hit.unwrap(), &photo));
+    assert!(matches!(loaded.hit, Some(Prepared::Final(hit)) if Arc::ptr_eq(&hit, &photo)));
     assert_eq!(q.occupied(), 0);
 }
 
@@ -127,7 +127,7 @@ fn reverse_uses_shared_pixels_and_checks_the_file_revision() {
         &q.selection().unwrap().load(&mut decoder).unwrap(),
         &actual
     ));
-    q.ready.push((path.clone(), fake()));
+    q.ready.push((path.clone(), Prepared::Final(fake())));
     q.select(3, &path, None, NONE, AMPLE);
     let refreshed = q.selection().unwrap().load(&mut decoder).unwrap();
     assert_eq!(refreshed.image.as_bgra(), actual.image.as_bgra());
@@ -153,7 +153,7 @@ fn back_and_second_neighbor_expire_early_then_idle_drops_the_last_frame() {
     for path in [near, far] {
         assert_eq!(q.prediction().unwrap().0, path);
         assert!(q.reserve(path, 4, AMPLE.bytes));
-        q.finish(path.into(), Some(fake()), AMPLE);
+        q.finish(path.into(), Some(Prepared::Final(fake())), AMPLE);
     }
     assert_eq!(q.occupied(), 12);
     q.expire(q.thin_at.unwrap());
@@ -182,7 +182,7 @@ fn nearest_can_displace_history_and_pressure_releases_all_predictions() {
     assert_eq!(q.prediction().unwrap().0, near);
     assert!(q.reserve(near, 4, tiny.bytes));
     assert!(q.history.is_none());
-    q.finish(near.into(), Some(fake()), tiny);
+    q.finish(near.into(), Some(Prepared::Final(fake())), tiny);
     assert_eq!(q.occupied(), 4);
     assert!(q.prediction().is_none());
     q.predict([Some(near), None], CachePolicy { bytes: 0 });
@@ -200,7 +200,7 @@ fn repeating_a_prediction_preserves_ready_pixels_until_pressure_cancels_it() {
     assert!(q.reserve(&job, 4, AMPLE.bytes));
     let frame = fake();
     let weak = Arc::downgrade(&frame);
-    q.finish(job, Some(frame), AMPLE);
+    q.finish(job, Some(Prepared::Final(frame)), AMPLE);
     q.predict(neighbors, AMPLE);
     assert!(q.prediction().is_none());
     assert!(weak.upgrade().is_some());
@@ -218,13 +218,13 @@ fn profile_distinguishes_history_ready_and_promoted_decodes() {
     q.history = Some((path.to_owned(), fake()));
     q.select(1, path, None, NONE, AMPLE);
     assert_eq!(q.selection().unwrap().profile.unwrap().source, "history");
-    q.ready.push((path.to_owned(), fake()));
+    q.ready.push((path.to_owned(), Prepared::Final(fake())));
     q.select(2, path, None, NONE, AMPLE);
     assert_eq!(q.selection().unwrap().profile.unwrap().source, "ready");
     q.predict([Some(path), None], AMPLE);
     let (job, _) = q.prediction().unwrap();
     q.select(3, path, None, NONE, AMPLE);
-    q.finish(job, Some(fake()), AMPLE);
+    q.finish(job, Some(Prepared::Final(fake())), AMPLE);
     assert_eq!(q.selection().unwrap().profile.unwrap().source, "in_flight");
 }
 
@@ -240,7 +240,7 @@ fn startup_hint_never_restores_canceled_or_replaced_work() {
     q.prime(4, near, AMPLE);
     assert_eq!(q.prediction().unwrap().0, near);
     q.discard();
-    q.finish(near.into(), Some(fake()), AMPLE);
+    q.finish(near.into(), Some(Prepared::Final(fake())), AMPLE);
     assert_eq!(q.occupied(), 0);
     q.opening = Some(5);
     q.discard();
@@ -363,4 +363,104 @@ fn packed_history_is_charged_by_expanded_size() {
     assert_eq!(q.occupied(), 64);
     q.trim(32);
     assert!(q.history.is_none());
+}
+
+#[test]
+fn camera_prediction_only_prepares_the_nearest_preview_and_expires() {
+    let mut q = Queue::default();
+    let near = Path::new("one.raf");
+    let plan = [Some(near), Some(Path::new("two.cr3"))];
+    let low = CachePolicy { bytes: 64 << 20 };
+    q.predict(plan, low);
+    assert!(q.prediction().is_none());
+    q.predict(plan, AMPLE);
+    let (path, _) = q.prediction().unwrap();
+    assert_eq!(path, near);
+    assert!(q.reserve(near, ultrapxl_image::MAX_PREVIEW_BYTES, AMPLE.bytes));
+    assert_eq!(q.reserved(), 32 << 20);
+    assert!(q.prediction().is_none());
+    q.finish(path, Some(Prepared::Preview(fake())), low);
+    assert_eq!(q.occupied(), 0);
+    assert!(q.prediction().is_none());
+    q.predict(plan, AMPLE);
+    let (path, _) = q.prediction().unwrap();
+    q.finish(path, Some(Prepared::Preview(fake())), AMPLE);
+    assert_eq!(q.occupied(), 4);
+    q.expire(q.expiry.unwrap());
+    assert_eq!(q.occupied(), 0);
+}
+
+#[test]
+fn disabling_previews_drops_ready_pixels_and_cancels_speculative_work() {
+    let photos = Photos(Arc::new(Shared::default()));
+    let path = Path::new("one.raf");
+    let cancel = {
+        let mut q = photos.0.queue.lock().unwrap();
+        q.predict([Some(path), None], AMPLE);
+        let (job, _) = q.prediction().unwrap();
+        q.finish(job, Some(Prepared::Preview(fake())), AMPLE);
+        assert_eq!(q.occupied(), 4);
+        drop(q);
+        photos.set_raw_previews(false);
+        assert_eq!(photos.profile().cached_bytes, 0);
+        photos.set_raw_previews(true);
+        let mut q = photos.0.queue.lock().unwrap();
+        q.predict([Some(path), None], AMPLE);
+        q.prediction().unwrap().1
+    };
+    photos.set_raw_previews(false);
+    assert!(!cancel.current());
+    let mut q = photos.0.queue.lock().unwrap();
+    q.finish(path.into(), None, AMPLE);
+    q.predict([Some(path), None], AMPLE);
+    assert!(q.prediction().is_none());
+}
+
+#[test]
+fn in_flight_camera_preview_never_satisfies_the_full_decode() {
+    let mut q = Queue::default();
+    let path = std::env::temp_dir().join(format!("ultrapxl-{}-preview.raf", std::process::id()));
+    let file = std::fs::File::create_new(&path).unwrap();
+    let mut photo = fake();
+    Arc::get_mut(&mut photo).unwrap().revision = revision(&path).unwrap();
+    q.predict([Some(&path), None], AMPLE);
+    let (job, _) = q.prediction().unwrap();
+    q.select(1, &path, None, NONE, AMPLE);
+    assert!(q.selection().is_none());
+    q.finish(job, Some(Prepared::Preview(photo.clone())), AMPLE);
+    let mut selected = q.selection().unwrap();
+    assert!(Arc::ptr_eq(&selected.preview().unwrap(), &photo));
+    assert!(selected.hit.is_none());
+    q.ready.push((path.clone(), Prepared::Preview(photo)));
+    q.select(2, &path, None, NONE, AMPLE);
+    file.set_len(1).unwrap();
+    drop(file);
+    let mut stale = q.selection().unwrap();
+    assert!(stale.preview().is_none());
+    std::fs::remove_file(&path).unwrap();
+    assert!(stale.load(&mut Decoder::default()).is_err());
+}
+
+#[test]
+fn assisted_preview_cannot_race_the_final_or_displace_a_new_selection() {
+    let path = Path::new("one.cr3");
+    let mut q = Queue::default();
+    q.ready.push((path.into(), Prepared::Preview(fake())));
+    q.select(1, path, None, NONE, AMPLE);
+    let first = q.assist_preview().unwrap();
+    assert!(q.selection().is_none());
+    assert!(q.assist_preview().is_none());
+    q.resume(first);
+    assert!(q.assist_preview().is_none());
+    let full = q.selection().unwrap();
+    assert!(!full.raw_preview);
+    assert_eq!(full.id, 1);
+
+    q.ready.push((path.into(), Prepared::Preview(fake())));
+    q.select(2, path, None, NONE, AMPLE);
+    let obsolete = q.assist_preview().unwrap();
+    q.select(3, Path::new("two.jpg"), None, NONE, AMPLE);
+    assert!(!obsolete.cancel.current());
+    q.resume(obsolete);
+    assert_eq!(q.selection().unwrap().id, 3);
 }

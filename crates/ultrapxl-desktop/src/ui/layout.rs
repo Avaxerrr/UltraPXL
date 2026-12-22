@@ -1,8 +1,10 @@
 use super::{Button, Model, draw::rect};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
-pub const TITLE_HEIGHT: f32 = 44.;
-const FOOTER: f32 = 72.;
+pub const TITLE_HEIGHT: f32 = 40.;
+pub(super) const FOOTER: f32 = 42.;
+const SIDE: f32 = 32.;
+const INSET: f32 = 10.;
 
 pub fn canvas(w: f32, h: f32, fullscreen: bool) -> (f32, f32, f32, f32) {
     if fullscreen {
@@ -13,10 +15,15 @@ pub fn canvas(w: f32, h: f32, fullscreen: bool) -> (f32, f32, f32, f32) {
 }
 
 pub fn hit(m: &Model<'_>, x: f32, y: f32) -> Option<Button> {
-    // Panning in the canvas is a high frequency path. Only lay out controls
-    // when there can actually be a button under the pointer.
+    // Pointer motion over the photo normally needs no control allocation.
     if !m.empty && m.error.is_none() && y < m.h - FOOTER && (m.fullscreen || y >= TITLE_HEIGHT) {
-        return None;
+        let (_, top, width, height) = m.canvas();
+        if !m.chrome
+            || (y - top - height / 2.).abs() > 23.
+            || (x > SIDE + INSET && x < width - SIDE - INSET)
+        {
+            return None;
+        }
     }
     Layout::new(m).controls.iter().find_map(|b| {
         let r = b.bounds;
@@ -30,23 +37,37 @@ pub(super) struct Control {
     pub enabled: bool,
 }
 
-/// Single source of truth for pointer interaction and painting. Avoid
-/// hiding navigation when an unreadable image is selected.
+impl Control {
+    // Keep the hit area and tab stop available even before an arrow is drawn.
+    pub(super) fn visible(&self, m: &Model<'_>) -> bool {
+        !matches!(self.id, Button::Previous | Button::Next)
+            || m.hover == Some(self.id)
+            || m.focus == Some(self.id)
+    }
+}
+
+/// Shared bounds for drawing, hit testing and keyboard focus. The footer
+/// reserves space in windowed mode and overlays the photo in fullscreen.
 pub(super) struct Layout {
     pub controls: Vec<Control>,
     pub title_end: f32,
     pub content_y: f32,
     pub show_art: bool,
-    pub bar: Option<D2D_RECT_F>,
-    pub dividers: Vec<f32>,
+    pub status: Option<D2D_RECT_F>,
 }
 
 impl Layout {
     pub fn new(m: &Model<'_>) -> Self {
         use Button::*;
-        let (_, top, _, height) = m.canvas();
+        let (_, top, width, height) = if m.empty {
+            canvas(m.w, m.h, m.fullscreen)
+        } else {
+            m.canvas()
+        };
+        // Failed selections have no information panel.
+        let width = if m.error.is_some() { m.w } else { width };
         let mut l = Self {
-            controls: Vec::with_capacity(16),
+            controls: Vec::with_capacity(18),
             title_end: m.w,
             content_y: top
                 + height / 2.
@@ -56,32 +77,34 @@ impl Layout {
                     0.
                 },
             show_art: height >= 285.,
-            bar: None,
-            dividers: Vec::with_capacity(4),
+            status: None,
         };
+        let ready = m.has_image && !m.loading && m.error.is_none();
         if !m.fullscreen {
-            for id in [Close, Maximize, Minimize, Menu, Open] {
-                if id == Open && m.empty {
+            for id in [Close, Maximize, Minimize, Menu, Open, Delete, Right, Left] {
+                if (m.empty && matches!(id, Open | Delete | Left | Right))
+                    || (m.w < 620. && matches!(id, Delete | Left | Right))
+                {
                     continue;
                 }
                 let width = match id {
-                    Open if m.w >= 560. => 80.,
-                    Menu | Open => 40.,
+                    Open if m.w >= 560. => 78.,
+                    Menu | Open | Delete | Right | Left => 36.,
                     _ => 46.,
                 };
                 l.title_end -= width;
-                let bounds = if matches!(id, Open | Menu) {
-                    rect(l.title_end, 4., width, TITLE_HEIGHT - 8.)
-                } else {
+                let bounds = if matches!(id, Close | Minimize | Maximize) {
                     rect(l.title_end, 0., width, TITLE_HEIGHT)
+                } else {
+                    rect(l.title_end, 3., width, TITLE_HEIGHT - 6.)
                 };
                 l.controls.push(Control {
                     id,
                     bounds,
-                    enabled: true,
+                    enabled: ready || !matches!(id, Delete | Right | Left),
                 });
-                if id == Minimize {
-                    l.title_end -= 7.;
+                if matches!(id, Minimize | Open) {
+                    l.title_end -= 8.;
                 }
             }
         }
@@ -94,66 +117,74 @@ impl Layout {
                 enabled: true,
             });
         }
+        if !m.empty && m.chrome && height >= 64. && width >= 2. * (SIDE + INSET) {
+            for (id, left, enabled) in [
+                (Previous, INSET, m.can_prev),
+                (Next, width - SIDE - INSET, m.can_next),
+            ] {
+                if enabled {
+                    l.controls.push(Control {
+                        id,
+                        bounds: rect(left, top + height / 2. - 23., SIDE, 46.),
+                        enabled,
+                    });
+                }
+            }
+        }
         if !m.empty && (!m.fullscreen || m.chrome) {
-            l.toolbar(m);
+            l.footer(m, ready);
         }
         l
     }
 
-    fn toolbar(&mut self, m: &Model<'_>) {
+    fn footer(&mut self, m: &Model<'_>, ready: bool) {
         use Button::*;
-        let y = (m.h - FOOTER / 2.).round();
-        let compact = m.w < 552.;
-        let unit = if compact { 32. } else { 40. };
-        let mut x = 6.;
-        let start = self.controls.len();
-        let mut add = |id, divider: bool, enabled| {
-            if divider {
-                x += 5.;
-                self.dividers.push(x);
-                x += 6.;
-            }
-            let width = if id == Zoom { 62. } else { unit };
+        let y = m.h - FOOTER / 2.;
+        let unit = if m.w < 480. { 32. } else { 36. };
+        let mut left = 8.;
+        let mut right = m.w - 8.;
+        let mut add = |id, x, width, enabled| {
             self.controls.push(Control {
                 id,
-                bounds: rect(x, y - 19., width, 38.),
+                bounds: rect(x, y - 16., width, 32.),
                 enabled,
             });
-            x += width;
         };
-        let ready = m.has_image && !m.loading && m.error.is_none();
-        add(ZoomOut, false, ready && m.can_zoom_out);
-        add(Zoom, false, ready);
-        add(ZoomIn, false, ready);
-        add(Previous, true, m.can_prev);
-        if m.w >= 400. {
+        if !m.fullscreen {
+            add(Strip, left, unit, true);
+            left += unit;
+            add(Details, left, unit, ready || m.info);
+            left += unit;
+        } else {
+            add(Menu, left, unit, true);
+            left += unit;
+        }
+        if m.w >= 440. || m.playing {
             add(
                 Play,
-                false,
+                left,
+                unit,
                 m.playing || (ready && (m.can_prev || m.can_next)),
             );
+            left += unit;
         }
-        add(Next, false, m.can_next);
-        if m.w >= 450. {
-            add(Left, true, ready);
-            add(Right, false, ready);
+        for (id, width, enabled) in [
+            (Fullscreen, unit, true),
+            (ZoomIn, unit, ready),
+            (Zoom, 64., ready),
+            (ZoomOut, unit, ready && m.can_zoom_out),
+        ] {
+            right -= width;
+            add(id, right, width, enabled);
+            if id == Fullscreen {
+                right -= 8.;
+            }
         }
-        add(Fullscreen, true, true);
-        if !compact {
-            add(Delete, true, ready);
-        }
-        if m.fullscreen {
-            add(Menu, false, true);
-        }
-        let width = x + 6.;
-        let left = ((m.w - width) / 2.).floor();
-        self.bar = Some(rect(left, y - 24., width, 48.));
-        for b in &mut self.controls[start..] {
-            b.bounds.left += left;
-            b.bounds.right += left;
-        }
-        for x in &mut self.dividers {
-            *x += left;
-        }
+        self.status = Some(rect(
+            left + 10.,
+            m.h - FOOTER,
+            (right - left - 20.).max(0.),
+            FOOTER,
+        ));
     }
 }

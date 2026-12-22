@@ -8,6 +8,7 @@ pub type Rows = Vec<(&'static str, String)>;
 pub struct Tile {
     pub delta: isize,
     pub image: Option<Arc<Image>>,
+    pub pending: bool,
 }
 /// Exact 8-bit working-space counts. Fully transparent samples have
 /// no recoverable color. The last channel is Rec. 709 luma.
@@ -38,6 +39,7 @@ enum Reply {
     Histogram(Box<Histogram>),
     Info(Rows),
     Thumbnail(isize, Arc<Image>),
+    StripFinished,
 }
 struct Job {
     window: usize,
@@ -128,10 +130,11 @@ fn thumbnail(src: &ultrapxl_image::Frame) -> Arc<Image> {
     })
 }
 // Decode one neighbor at a time. Leave most headroom for navigation
-// when the scheduler reduces its budget, and stop entirely under pressure.
+// when the scheduler reduces its budget. A visible strip can still use
+// small local files and the separately bounded native JPEG reduction.
 fn thumbnail_limit(policy: CachePolicy) -> usize {
     if policy.bytes <= 64 << 20 {
-        policy.bytes / 4
+        (policy.bytes / 4).max(1 << 20)
     } else {
         (policy.bytes / 2).min(64 << 20)
     }
@@ -173,9 +176,6 @@ fn spawn() -> Mailbox<Job> {
                 continue;
             }
             let limit = thumbnail_limit(budget());
-            if limit == 0 {
-                break;
-            }
             let Some(rev) = speculative_revision(path) else {
                 continue;
             };
@@ -184,19 +184,14 @@ fn spawn() -> Mailbox<Job> {
             {
                 cached.clone()
             } else {
-                if rev.bytes > limit as u64 {
-                    continue;
-                }
                 let image = if ultrapxl_image::camera_raw(path) {
                     // The camera preview decoder can allocate up to 32 MiB.
-                    if limit < 32 << 20 {
+                    if limit < ultrapxl_image::MAX_PREVIEW_BYTES || rev.bytes > limit as u64 {
                         continue;
                     }
-                    ultrapxl_image::raw_preview(path, &job.cancel)
+                    ultrapxl_image::raw_preview(path, &job.cancel).map(Into::into)
                 } else {
-                    decoder
-                        .decode_while(path, |size| size <= limit, &job.cancel)
-                        .ok()
+                    decoder.decode_for_thumbnail(path, rev.bytes, limit, &job.cancel)
                 };
                 let Some(image) = image else {
                     continue;
@@ -204,7 +199,7 @@ fn spawn() -> Mailbox<Job> {
                 if revision(path) != Some(rev) {
                     continue;
                 }
-                let tile = thumbnail(&image.into());
+                let tile = thumbnail(&image);
                 if cache.len() == 12 {
                     cache.pop_front();
                 }
@@ -212,6 +207,9 @@ fn spawn() -> Mailbox<Job> {
                 tile
             };
             send(Reply::Thumbnail(*delta, tile));
+        }
+        if !job.tiles.is_empty() && job.cancel.current() {
+            send(Reply::StripFinished);
         }
     })
 }
@@ -248,9 +246,9 @@ impl Extras {
         let Some(path) = gallery.current() else {
             return;
         };
-        // One reply per tile plus metadata and histogram, even when the UI
+        // One reply per tile plus metadata, histogram and completion, even when the UI
         // thread has not consumed any of the completed work yet.
-        let (reply, rx) = mpsc::sync_channel(capacity + 2);
+        let (reply, rx) = mpsc::sync_channel(capacity + 3);
         self.rx = Some(rx);
         self.cancel = Cancellation::default();
         let mut tiles = Vec::new();
@@ -264,7 +262,11 @@ impl Extras {
                 let delta = index as isize - i as isize;
                 if let Some(item) = gallery.neighbor(delta) {
                     tiles.push((delta, item.to_owned()));
-                    self.tiles.push(Tile { delta, image: None });
+                    self.tiles.push(Tile {
+                        delta,
+                        image: None,
+                        pending: true,
+                    });
                 }
             }
             tiles.sort_by_key(|(d, _)| d.unsigned_abs());
@@ -309,6 +311,11 @@ impl Extras {
             match reply {
                 Reply::Histogram(bins) => self.histogram = Some(bins),
                 Reply::Info(rows) => self.rows.extend(rows),
+                Reply::StripFinished => {
+                    for tile in &mut self.tiles {
+                        tile.pending = false;
+                    }
+                }
                 Reply::Thumbnail(delta, image) => {
                     if let Some(tile) = self.tiles.iter_mut().find(|t| t.delta == delta) {
                         tile.image = Some(image)
@@ -391,7 +398,7 @@ fn histogram_counts_opaque_and_unpremultiplied_samples_and_honors_cancel() {
 
 #[test]
 fn thumbnail_workspace_scales_down_with_preload_headroom() {
-    for (mib, allowed) in [(224, 64), (128, 64), (64, 16), (8, 2), (0, 0)] {
+    for (mib, allowed) in [(224, 64), (128, 64), (64, 16), (8, 2), (0, 1)] {
         assert_eq!(
             thumbnail_limit(CachePolicy { bytes: mib << 20 }),
             allowed << 20

@@ -70,6 +70,9 @@ pub struct Viewer {
     title: String,
     position: String,
     details: String,
+    file_size: String,
+    memory: String,
+    hovered_tile: Option<isize>,
     zoom: String,
 }
 impl Viewer {
@@ -118,6 +121,9 @@ impl Viewer {
             tap_armed: false,
             title: String::new(),
             details: String::new(),
+            file_size: String::new(),
+            memory: String::new(),
+            hovered_tile: None,
             position: String::new(),
             zoom: "Fit".into(),
         }
@@ -129,6 +135,18 @@ impl Viewer {
         v
     }
     pub fn model(&self) -> Model<'_> {
+        let (note, note_is_error) = if self.precision.active() {
+            let status = if self.precision.frame.is_some() {
+                "High precision · Esc for SDR"
+            } else {
+                "Loading high precision…"
+            };
+            (Some(status), false)
+        } else if self.showing_preview() {
+            (Some("Camera preview · Developing RAW…"), false)
+        } else {
+            (self.player.note.as_deref(), self.player.note.is_some())
+        };
         Model {
             linear: self
                 .precision
@@ -144,17 +162,8 @@ impl Viewer {
             info: self.info,
             rows: &self.extras.rows,
             offset: self.info_scroll,
-            note: if self.precision.active() {
-                Some(if self.precision.frame.is_some() {
-                    "High precision · Esc for SDR"
-                } else {
-                    "Loading high precision…"
-                })
-            } else if self.showing_preview() {
-                Some("Camera preview · Developing RAW…")
-            } else {
-                self.player.note.as_deref()
-            },
+            note,
+            note_is_error,
             w: self.w,
             h: self.h,
             dark: self.dark,
@@ -164,6 +173,9 @@ impl Viewer {
             title: &self.title,
             position: &self.position,
             details: &self.details,
+            file_size: &self.file_size,
+            memory: &self.memory,
+            hovered_tile: self.hovered_tile,
             zoom: &self.zoom,
             empty: self.gallery.is_empty(),
             error: self.error.as_deref(),
@@ -178,6 +190,16 @@ impl Viewer {
             hover: self.hover,
             pressed: self.pressed,
         }
+    }
+    pub fn hover_tile(&mut self, tile: Option<isize>) -> bool {
+        std::mem::replace(&mut self.hovered_tile, tile) != tile
+    }
+    pub fn update_memory(&mut self, next: String) -> bool {
+        if self.memory == next {
+            return false;
+        }
+        self.memory = next;
+        true
     }
     pub fn hit(&self, x: f32, y: f32) -> Option<Button> {
         ui::hit(&self.model(), x / self.scale, y / self.scale)
@@ -203,7 +225,7 @@ impl Viewer {
             self.refresh_extras();
         }
     }
-    pub fn set_minimized(&mut self, minimized: bool) {
+    pub fn set_minimized(&mut self, minimized: bool) -> bool {
         if minimized != self.minimized {
             self.minimized = minimized;
             if minimized {
@@ -213,7 +235,9 @@ impl Viewer {
                 self.prepare();
                 self.refresh_extras();
             }
+            return true;
         }
+        false
     }
     fn update_zoom_label(&mut self) {
         self.zoom.clear();
@@ -226,8 +250,17 @@ impl Viewer {
     pub fn update_labels(&mut self) {
         self.update_zoom_label();
         self.details.clear();
+        self.file_size.clear();
         if let Some((_, photo)) = self.displayed() {
             let (mut w, mut h) = (photo.image.width, photo.image.height);
+            let bytes = photo.revision.bytes;
+            if bytes >= 1_000_000 {
+                write!(self.file_size, "{:.1} MB", bytes as f64 / 1_000_000.).unwrap();
+            } else if bytes >= 1000 {
+                write!(self.file_size, "{:.1} KB", bytes as f64 / 1000.).unwrap();
+            } else {
+                write!(self.file_size, "{bytes} B").unwrap();
+            }
             if self.view.turns() % 2 == 1 {
                 std::mem::swap(&mut w, &mut h);
             }
@@ -237,7 +270,7 @@ impl Viewer {
                 .and_then(Path::extension)
                 .and_then(|x| x.to_str())
                 .unwrap_or("");
-            write!(self.details, "{w} × {h}    {ext}").unwrap();
+            write!(self.details, "{w} × {h}   ·   {ext}").unwrap();
             self.details.make_ascii_uppercase();
             if let Some((page, _)) = self.page {
                 let name = if page.icon { "Icon" } else { "Page" };
@@ -553,6 +586,8 @@ impl Viewer {
                     if !self.loading {
                         self.refresh_extras();
                         self.prepare();
+                    } else if self.showing_preview() {
+                        self.prepare_camera_neighbor();
                     }
                 }
             }
@@ -564,6 +599,7 @@ impl Viewer {
                     self.workers.release(old);
                 }
                 self.update_labels();
+                self.prepare_camera_neighbor();
             }
             Event::Loaded(id, result) if id == self.gallery.generation() => {
                 self.loading = false;
@@ -621,6 +657,15 @@ impl Viewer {
             None
         };
         [near, far]
+    }
+    // While LibRaw is busy, only overlap a bounded camera JPEG with it.
+    fn prepare_camera_neighbor(&self) {
+        if let Some(path) = self
+            .predicted_neighbor()
+            .filter(|p| ultrapxl_image::camera_raw(p))
+        {
+            self.workers.prepare([Some(path), None]);
+        }
     }
     fn prepare(&self) {
         self.workers.prepare(self.neighbors());
@@ -686,6 +731,7 @@ impl Viewer {
         None
     }
     fn refresh_extras(&mut self) {
+        self.hovered_tile = None;
         self.info_scroll = 0;
         self.extras.clear();
         let histogram = self.inspection.histogram && (!self.animated || self.paused);

@@ -4,8 +4,46 @@
 
 These are development previews. The version numbers identify builds used in testing. The repository history groups 0.1.2 through 0.1.4 in one commit.
 
-## Unreleased
+## 0.1.24
 
+- Fix the flash of stock checkboxes, dotted focus outlines and mismatched backgrounds in Settings. Switching **Follow Windows theme** only repaints the full dialog when its colors change.
+
+## 0.1.23
+
+- Brighten the dark theme's neutral canvas, title bar and panels for better separation from dark desktop backgrounds.
+- Match Settings dropdowns to the menu highlight and replace the bright scrollbar strip with a slim themed thumb. Keep Windows scrolling, keyboard input and high-contrast scrollbars.
+
+## 0.1.22
+
+- Darken the neutral canvas, panels and title bar in the dark theme. Keep the blue accents and light theme colors.
+- Restore Windows font smoothing for menus and dialogs and the default Direct2D text mode for the viewer. Switches and chevrons retain their smooth edges.
+
+## 0.1.21
+
+- Restore the blue accent, color app icon, landscape illustration and warning colors. Darken the neutral canvas, title bar and panels in the dark theme. Keep the smoothed Settings controls and menu chevrons.
+
+## 0.1.20
+
+- Use neutral grayscale themes, a brighter dark canvas and grayscale text smoothing around photos. Keep the original image colors and the RGB histogram channels.
+- Smooth Settings switches, buttons, focus borders and dropdowns across display scales. Replace the circles behind submenu arrows with single chevrons. Apply the same corner treatment to selected items in dropdowns and the F1 guide.
+
+## 0.1.19
+
+- Give the viewer, filmstrip, information panel, menus, Settings and F1 shortcut guide a shared light and dark design. Settings previews the selected theme and keeps validation errors in the dialog.
+- Prepare the nearest local RAW file's embedded JPEG when memory permits. Preview pixels stay separate from the developed image. Full development still runs only for the selection.
+- Allow the optional LibRaw runtime to use eight threads on systems with sufficient processor and memory headroom. This reduces some development times at the cost of higher peak memory.
+
+## 0.1.18
+
+- Fixed maximize and restore on the custom title bar. Dragging off the button before releasing cancels the click.
+- Show each side arrow only while its own target is hovered or keyboard-focused. Moving across the middle of a photo keeps both arrows hidden.
+
+## 0.1.17
+
+- Moved browsing to auto-hiding side arrows, rotation and deletion to the title bar, and photo details, zoom and fullscreen to a slimmer footer. The optional filmstrip has a hover state and selection marker.
+- Added an opt-in RAM readout in Settings and the Window and input menu. The endurance report now includes process GDI and USER object counts and system-wide paged and nonpaged pool usage.
+- Replaced numbered thumbnail placeholders with loading dots and an unavailable-image icon. The visible strip uses reduced JPEG decoding and keeps file order under memory pressure.
+- Double-clicking a photo now restores Fit and recenters the view. Added keyboard panning, mouse Back/Forward navigation and alternate keys for fullscreen, image information and clockwise rotation. Ctrl+wheel zooms and Shift+wheel browses on the canvas.
 - Adopted the [MIT License](LICENSE) for UltraPXL and included it in portable archives and per-user installations.
 
 ## 0.1.16

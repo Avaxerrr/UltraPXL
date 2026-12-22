@@ -133,14 +133,10 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
                 }
             }
         }
-        Help => unsafe {
-            MessageBoxW(
-                hwnd,
-                wide(with(|a| commands::help(&a.prefs.shortcuts))).as_ptr(),
-                w!("UltraPXL shortcuts"),
-                MB_OK,
-            );
-        },
+        Help => {
+            let (bindings, dark) = with(|a| (a.prefs.shortcuts, a.viewer.dark));
+            commands::show_help(hwnd, &bindings, dark);
+        }
         HighPrecision => {
             slides(hwnd, false);
             if with(|a| a.viewer.precision.active()) {
@@ -180,7 +176,7 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
             a.viewer.precision.clear();
             a.viewer.toggle_readout()
         }),
-        Info => {
+        Info | Click(Details) => {
             with(|a| a.viewer.toggle_info());
             dimensions(hwnd);
         }
@@ -202,7 +198,7 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
             }
         }
         Theme | SystemTheme | LoopSlides | Wheel | Speed(_) | Topmost | Checkerboard
-        | Thumbnails | KeepZoom => {
+        | Thumbnails | Click(Strip) | KeepZoom | Memory => {
             if let Some(mut prefs) = with(|a| Some(a.prefs)) {
                 match cmd {
                     LoopSlides => prefs.loop_slides = !prefs.loop_slides,
@@ -220,8 +216,9 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
                     Speed(speed) => prefs.speed = speed,
                     Topmost => prefs.topmost = !prefs.topmost,
                     Checkerboard => prefs.checkerboard = !prefs.checkerboard,
+                    Memory => prefs.show_memory = !prefs.show_memory,
                     KeepZoom => prefs.keep_zoom = !prefs.keep_zoom,
-                    Thumbnails => prefs.thumbnails = !prefs.thumbnails,
+                    Thumbnails | Click(Strip) => prefs.thumbnails = !prefs.thumbnails,
                     _ => unreachable!(),
                 }
                 apply(hwnd, prefs);
@@ -233,6 +230,10 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
                 return;
             }
             match cmd {
+                Pan(x, y) => {
+                    let step = 48. * v.scale;
+                    v.view.pan(f32::from(x) * step, f32::from(y) * step);
+                }
                 Click(ZoomIn) => return v.zoom(1.25, None),
                 Click(ZoomOut) => return v.zoom(0.8, None),
                 Click(Zoom) if v.view.is_fit() => {
@@ -290,6 +291,7 @@ fn apply(hwnd: HWND, prefs: Settings) {
             reopen,
         )
     });
+    memory_timer(hwnd);
     if repin {
         pin(hwnd, prefs.topmost)
     }

@@ -124,6 +124,12 @@ impl Viewport {
         self.constrain();
     }
 
+    pub fn can_pan(&self) -> bool {
+        let scale = self.scale();
+        !self.is_fit()
+            && (self.image.0 * scale > self.canvas.0 || self.image.1 * scale > self.canvas.1)
+    }
+
     pub fn pan(&mut self, dx: f32, dy: f32) {
         if !self.is_fit() && dx.is_finite() && dy.is_finite() {
             self.offset.0 += dx;
@@ -152,6 +158,25 @@ impl Viewport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fit_recenters_a_rotated_pan_and_restores_browsing() {
+        let mut v = Viewport::default();
+        v.resize(800., 600.);
+        v.set_image(320, 240);
+        v.actual();
+        assert!(!v.can_pan());
+        v.set_image(1920, 1080);
+        v.rotate(true);
+        v.actual();
+        assert!(v.can_pan());
+        v.pan(-80., 60.);
+        assert_eq!(v.center(), (320., 360.));
+        v.fit();
+        assert!(v.is_fit() && !v.can_pan());
+        assert_eq!(v.turns(), 1);
+        assert_eq!(v.center(), (400., 300.));
+    }
 
     #[test]
     fn linked_views_follow_relative_center_and_physical_zoom() {

@@ -2,9 +2,9 @@
 
 **A native photo viewer for Windows, written in Rust.** Open a file from Explorer, move through a folder with the arrow keys, and zoom into detail without losing your place.
 
-**0.1.16 preview · Windows x64 · Photos and animated images**
+**0.1.24 preview · Windows x64 · Photos and animated images**
 
-Browse a folder in filename order, pin two photos side by side with **C**, or press **Ctrl+1** to inspect individual pixels. Viewing and rotating leave the source files untouched.
+Both themes use neutral gray backgrounds around the photo and blue accents for controls. Browse a folder in filename order, pin two photos side by side with **C**, or press **Ctrl+1** to inspect individual pixels. Viewing and rotating leave the source files untouched.
 
 [Build from source](#build-on-windows) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
 
@@ -12,16 +12,18 @@ Browse a folder in filename order, pin two photos side by side with **C**, or pr
 
 Launch `UltraPXL.exe`, then choose **Open image** or drop a picture onto the window. In Explorer, **Open with** can also point to the executable. No installer or default-app change is required. Press **F1** for shortcuts or right-click for the menu.
 
+Hover halfway up the left or right edge of the photo area to reveal that side’s navigation arrow. The bottom-left buttons toggle thumbnails, image information and slideshow. Zoom and fullscreen are at the bottom right. For RAM usage, press **Ctrl+,**, check **Show RAM usage** at the bottom left, and save. The reading appears beside the zoom controls when space permits. [See the interface guide](docs/interface.md#windowed-layout).
+
 | Action | Input |
 | --- | --- |
 | Open / reload | Ctrl+O or drop a file / right-click → Reload file |
-| Browse the folder | Left / Right or Page Up / Page Down, Home / End |
+| Browse the folder | Left / Right at Fit, Page Up / Page Down at any zoom, Home / End or mouse Back / Forward |
 | Adjust continuous browsing | Right-click → Speed when holding arrow keys → Fast (65 ms), Medium (100 ms) or Slow (150 ms) |
-| Zoom and pan | Wheel at the pointer or + / − at the center. Drag to pan. Zooming out stops at Fit. |
-| Switch wheel action | Hold Ctrl, or change the default from the menu |
-| Fit / actual pixels | Ctrl+0 / Ctrl+1, or click the zoom value |
-| Rotate right / left, view only | Ctrl+R / Ctrl+Shift+R |
-| Fullscreen | Double-click the photo or press F11 |
+| Zoom and pan | Wheel at the pointer or + / − at the center. Drag or use the arrow keys to pan when the photo extends beyond the canvas. Zooming out stops at Fit. |
+| Wheel shortcuts | Ctrl+wheel zooms and Shift+wheel browses over the canvas. Set the plain wheel action in the menu. |
+| Fit / actual pixels | Double-click the photo or press Ctrl+0 to fit and recenter. Ctrl+1 shows actual pixels. |
+| Rotate right / left, view only | Ctrl+R or Ctrl+. / Ctrl+Shift+R |
+| Fullscreen | F11, F or Enter when no control has focus |
 | Start / stop slideshow | F5 or Space, 3.5 seconds per picture by default |
 | Pause, resume or replay an animation | A |
 | Pause and advance one frame | Period (.) |
@@ -30,7 +32,7 @@ Launch `UltraPXL.exe`, then choose **Open image** or drop a picture onto the win
 | Toggle the RGB and luma histogram | H |
 | Previous / next TIFF page or ICO entry | Ctrl+Page Up / Ctrl+Page Down |
 | Focus toolbar buttons, activate, dismiss | Tab or Shift+Tab, Enter or Space, Esc |
-| Show image details and EXIF / thumbnail strip | I / T in windowed mode |
+| Show image details and EXIF / thumbnail strip | I or Ctrl+I / T in windowed mode |
 | Transparency grid / always on top | B / Ctrl+T |
 | Print the current image | Ctrl+P |
 | Settings and shortcut editor | Ctrl+, |
@@ -83,7 +85,7 @@ Playback has a separate limit of 48 MiB per decoded canvas. Larger animations ke
 
 - **Copy image** puts the full image on the Windows clipboard, including rotation, with transparency flattened over white. **File actions → Copy with transparency** supplies a 32-bit DIBV5 for compatible editors. **Copy file path** copies text. Neither command saves an edited file.
 - **Delete** asks for confirmation and rechecks the local file identity, size and timestamps before requesting recycling through Windows. Cancel if the path is unexpected or Windows warns about permanent deletion. While a new selection loads, file actions are unavailable.
-- **Image information** shows dimensions, file size, decoder and available EXIF tags. Scroll over the panel for more rows. **Thumbnail strip** shows three to nine slots depending on window width. Click a tile or turn the wheel over the strip to navigate. Numbered tiles remain usable when a preview is unavailable.
+- **Image information** shows dimensions, file size, decoder and available EXIF tags. Scroll over the panel for more rows. **Thumbnail strip** shows three to nine slots depending on window width. Click a tile or turn the wheel over the strip to navigate. Dots indicate a pending preview. An image icon marks an unavailable preview and remains clickable.
 - **Print** opens the Windows printer dialog and fits the whole oriented frame on one page. Transparent areas print over white. For an animation, pause on the desired frame first.
 - **Settings** lets you change the theme, wheel behavior, arrow speed, slideshow interval, sorting and 21 shortcuts. You can follow the Windows theme, loop slideshows, keep zoom and pan between photos, and set the wheel zoom step to 10%, 20% or 40%. Choose name, date modified, file size or file type and optionally reverse the order. Changing sort reopens the selected file. **F1** lists your current keys.
 - On normal close, window placement and preferences are saved in `%LOCALAPPDATA%\UltraPXL\window.ini`. To reset them, close all viewer windows and rename that file.
@@ -102,7 +104,7 @@ Supported [ICC profiles](docs/color-management.md) are converted to 8-bit sRGB. 
 
 Single taps and clicks start as soon as the current image has been drawn. Navigation keeps the current photo on screen while the next one loads. A 75 ms timer controls when the progress label appears during keyboard browsing. A ready image displays immediately. Hold an arrow key to browse in order. Once Windows starts repeating, UltraPXL allows at least **65 ms per drawn photo** by default. Slower files can take longer. Releasing the key cancels further repeats. A step already in progress can finish.
 
-When memory permits, UltraPXL prepares one full-resolution neighbor on open. For quick steps within 350 ms of a draw, it can prepare a second photo ahead. It briefly keeps the previous photo for reversals when memory permits. Zooming in from Fit or switching to actual pixels releases the extra predictions. This trades more memory during active browsing for shorter waits. The [shared cache budget](docs/architecture.md#current-implementation) adapts to available memory and tops out at 224 MiB. The displayed photo, foreground decoding, codec scratch space and graphics memory are separate. The cache shrinks after one second without navigation and clears after four seconds or on minimize. A photo too large to preload can still open at full detail within the viewer's image limits.
+When memory permits, UltraPXL prepares one neighbor on open. Ordinary photos use full resolution. RAW files use only an embedded preview for this step. For quick steps within 350 ms of a draw, it can prepare a second photo ahead. It briefly keeps the previous photo for reversals when memory permits. Zooming in from Fit or switching to actual pixels releases the extra predictions. This trades more memory during active browsing for shorter waits. The [shared cache budget](docs/architecture.md#current-implementation) adapts to available memory and tops out at 224 MiB. The displayed photo, foreground decoding, codec scratch space and graphics memory are separate. The cache shrinks after one second without navigation and clears after four seconds or on minimize. A photo too large to preload can still open at full detail within the viewer's image limits.
 
 For example, a 12,316 × 4,218 JPEG expands to about 198 MiB in memory (width × height × 4 bytes), regardless of its compressed file size. That buffer stays available while the photo is on screen. To compare idle memory across viewers, open the same photo, let preloading settle and measure the same [memory counter](docs/verification.md#benchmark-mode) in each process.
 
@@ -127,11 +129,11 @@ For the optional Windows x64 decoder, run the [setup script](tools/Install-LibRa
 pwsh -NoProfile -File .\tools\Install-LibRaw.ps1
 ```
 
-For faster development, add `-Parallel` to the setup command. This also builds `libraw-parallel.dll` from the same source using Visual Studio x64 C++ tools. UltraPXL uses up to four threads on machines with memory to spare. Parallel development can temporarily use more RAM. Without the optional DLL or the Microsoft OpenMP runtime, UltraPXL uses the stock DLL. To switch back to the stock implementation, close UltraPXL and move `libraw-parallel.dll` out of `raw`.
+For faster development, add `-Parallel` to the setup command. This also builds `libraw-parallel.dll` from the same source using Visual Studio x64 C++ tools. UltraPXL normally uses up to four threads. It can use eight with at least 12 available logical processors, 8 GiB each of available RAM and commit headroom, and memory load below 75%. Parallel development can temporarily use more RAM. Without the optional DLL or the Microsoft OpenMP runtime, UltraPXL uses the stock DLL. To switch back to the stock implementation, close UltraPXL and move `libraw-parallel.dll` out of `raw`.
 
 Keep the `raw` directory beside `UltraPXL.exe` when copying the viewer. LibRaw loads on demand and needs the Microsoft Visual C++ runtime. The app also works without it. In that case Windows handles camera formats where a suitable codec is installed.
 
-An embedded camera JPEG can appear with a **Camera preview** label while the worker develops the full RAW. Clear **Settings → RAW camera previews** to wait for the developed photo on subsequent selections. The final image can differ from the preview in crop, white balance and contrast. Inspection, copying and printing become available when development finishes. Cameras without a usable preview open directly to the developed image. LibRaw input is capped at 512 MiB and the sensor at 67,108,864 pixels.
+For RAW files, only the selected photo undergoes full development. With room in the cache, UltraPXL can prepare the next local file's embedded JPEG in advance. An embedded camera JPEG can appear with a **Camera preview** label while the worker develops the full RAW. Clear **Settings → RAW camera previews** to wait for the developed photo on subsequent selections. The final image can differ from the preview in crop, white balance and contrast. Inspection, copying and printing become available when development finishes. Cameras without a usable preview open directly to the developed image. LibRaw input is capped at 512 MiB and the sensor at 67,108,864 pixels.
 
 ### Development checks
 

@@ -140,6 +140,15 @@ impl<'a> Paint<'a> {
         };
         unsafe { self.target.FillRoundedRectangle(&rr, self.ink(color)) }
     }
+    pub fn overlay(&self, bounds: D2D_RECT_F, radius: f32, color: u32, opacity: f32) {
+        // SAFETY: the live brush belongs to this render target. Restore
+        // opacity before any subsequent glyphs or image controls draw.
+        unsafe {
+            self.brush.SetOpacity(opacity);
+            self.fill(bounds, radius, color);
+            self.brush.SetOpacity(1.);
+        }
+    }
     pub fn border(&self, r: D2D_RECT_F, radius: f32, color: u32, thickness: f32) {
         let rr = D2D1_ROUNDED_RECT {
             rect: r,

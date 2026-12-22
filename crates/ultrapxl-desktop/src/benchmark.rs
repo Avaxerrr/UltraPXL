@@ -14,11 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 use windows_sys::{
-    Win32::{
-        Foundation::HWND,
-        System::{ProcessStatus::*, Threading::GetCurrentProcess},
-        UI::WindowsAndMessaging::*,
-    },
+    Win32::{Foundation::HWND, UI::WindowsAndMessaging::*},
     core::w,
 };
 
@@ -122,15 +118,7 @@ fn sample(out: &mut impl Write, phase: &str, v: &Viewer, frame: &Frame) -> Resul
     if *id != v.gallery.generation() {
         return Err("Stale frame".into());
     }
-    let mut counters = PROCESS_MEMORY_COUNTERS_EX2 {
-        cb: size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: valid pseudo-handle and full output size. Leave unavailable
-    // fields blank on Windows versions without extended counters.
-    let ok = unsafe {
-        K32GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut counters).cast(), counters.cb)
-    };
+    let counters = crate::runtime::memory_counters();
     let img = &photo.image;
     write!(
         out,
@@ -146,9 +134,7 @@ fn sample(out: &mut impl Write, phase: &str, v: &Viewer, frame: &Frame) -> Resul
         write!(out, "{actual}")?;
     }
     write!(out, ",")?;
-    if ok == 0 {
-        write!(out, ",,")?;
-    } else {
+    if let Some(counters) = counters {
         if counters.PrivateWorkingSetSize > 0 {
             write!(out, "{}", counters.PrivateWorkingSetSize)?;
         }
@@ -157,6 +143,8 @@ fn sample(out: &mut impl Write, phase: &str, v: &Viewer, frame: &Frame) -> Resul
             ",{},{}",
             counters.PrivateUsage, counters.PeakWorkingSetSize
         )?;
+    } else {
+        write!(out, ",,")?;
     }
     let p = &frame.paint;
     write!(

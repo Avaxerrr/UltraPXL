@@ -78,5 +78,6 @@ pub(super) fn fullscreen(hwnd: HWND) {
         }
     }
     dimensions(hwnd);
+    memory_timer(hwnd);
     repaint(hwnd);
 }

@@ -129,6 +129,22 @@ impl<T: Send + 'static> Mailbox<T> {
     }
 }
 
+/// Private resident RAM is distinct from private commit and shared pages.
+pub(crate) fn memory_counters()
+-> Option<windows_sys::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS_EX2> {
+    use windows_sys::Win32::System::{ProcessStatus::*, Threading::GetCurrentProcess};
+    let mut counters = PROCESS_MEMORY_COUNTERS_EX2 {
+        cb: size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: the process pseudo-handle needs no close, and the buffer
+    // is initialized and sized for the extended structure.
+    let ok = unsafe {
+        K32GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut counters).cast(), counters.cb)
+    };
+    (ok != 0).then_some(counters)
+}
+
 fn budget() -> CachePolicy {
     let mut status = MEMORYSTATUSEX {
         dwLength: size_of::<MEMORYSTATUSEX>() as u32,

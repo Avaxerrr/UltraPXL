@@ -2,6 +2,29 @@ use super::*;
 use std::path::PathBuf;
 
 #[test]
+fn thumbnail_fallback_respects_cancellation_budget_and_small_image_dimensions() {
+    let mut decoder = Decoder::default();
+    let cancel = Cancellation::default();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/grid.jpeg");
+    let len = path.metadata().unwrap().len();
+    assert!(
+        decoder
+            .decode_for_thumbnail(&path, len, 1, &cancel)
+            .is_none()
+    );
+    let frame = decoder
+        .decode_for_thumbnail(&path, len, 1024, &cancel)
+        .unwrap();
+    assert_eq!((frame.width, frame.height), (3, 2));
+    cancel.cancel();
+    assert!(
+        decoder
+            .decode_for_thumbnail(&path, len, 1024, &cancel)
+            .is_none()
+    );
+}
+
+#[test]
 fn fallback_shares_one_reservation_and_cannot_change_shape() {
     let mut calls = 0;
     let cancel = Cancellation::default();

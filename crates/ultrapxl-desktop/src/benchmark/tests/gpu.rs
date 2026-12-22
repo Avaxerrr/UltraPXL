@@ -16,6 +16,39 @@ fn capture(surface: &Surface, renderer: &mut Renderer, v: &Viewer) -> Result<Pai
 }
 
 #[test]
+fn only_the_hovered_arrow_changes_the_photo_area() -> Result<()> {
+    let surface = Surface::new(false)?;
+    let mut renderer = Renderer::new()?;
+    let mut v = Viewer::new(surface.hwnd, true);
+    v.resize(800, 480, 96, false);
+    v.open(fixtures().join("grid.png"));
+    wait_for_frame(&mut v)?;
+    let first = capture(&surface, &mut renderer, &v)?;
+    if first.backend != "flip" {
+        eprintln!("No hardware flip chain available. Skipping GPU readback.");
+        return Ok(());
+    }
+    let original = first.capture.unwrap();
+    let (_, top, width, height) = v.model().canvas();
+    let mid = top + height / 2.;
+    let sample = |bytes: &[u8], x: f32| {
+        let i = (mid as usize * 800 + x as usize) * 4;
+        <[u8; 3]>::try_from(&bytes[i..i + 3]).unwrap()
+    };
+    for x in [26., width - 26.] {
+        assert_eq!(sample(&original, x), sample(&original, 100.));
+        v.hover = v.hit(x, mid);
+        let over = capture(&surface, &mut renderer, &v)?.capture.unwrap();
+        assert_ne!(sample(&over, x), sample(&original, x));
+        assert_eq!(sample(&over, width - x), sample(&original, width - x));
+        v.hover = v.hit(width / 2., mid);
+        let away = capture(&surface, &mut renderer, &v)?.capture.unwrap();
+        assert_eq!(sample(&away, x), sample(&original, x));
+    }
+    Ok(())
+}
+
+#[test]
 fn flip_actual_pixels_survive_rotation_resize_and_dpi_changes() -> Result<()> {
     let surface = Surface::new(false)?;
     let mut renderer = Renderer::new()?;
@@ -74,8 +107,8 @@ fn flip_actual_pixels_survive_rotation_resize_and_dpi_changes() -> Result<()> {
     assert_eq!(p.upload, "reuse");
     let bytes = p.capture.unwrap();
     let start = (89 * 240 + 119) * 4;
-    // Dark background BGRA (25, 23, 22, 255). Allow one unit of blend rounding.
-    for (value, expected) in bytes[start..start + 3].iter().zip([37, 61, 138]) {
+    // Dark background BGRA (46, 46, 46, 255). Allow one unit of blend rounding.
+    for (value, expected) in bytes[start..start + 3].iter().zip([48, 73, 150]) {
         assert!(value.abs_diff(expected) <= 1);
     }
     Ok(())
@@ -570,6 +603,33 @@ fn reduced_fit_has_no_internal_dark_lines() -> Result<()> {
             for x in 2..w - 2 {
                 let b = bytes[((y * w + x) * 4) as usize];
                 assert_eq!(b, 255, "{w}x{h} at {x},{y}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn neutral_canvas_and_color_artwork_coexist_at_fractional_scale() -> Result<()> {
+    let surface = Surface::new(false)?;
+    let mut renderer = Renderer::new()?;
+    let mut v = Viewer::new(surface.hwnd, true);
+    v.resize(850, 620, 120, false);
+    for dark in [true, false] {
+        v.dark = dark;
+        let frame = capture(&surface, &mut renderer, &v)?;
+        if frame.backend == "flip" {
+            let pixels = frame.capture.unwrap();
+            let rows = pixels.as_chunks::<4>().0.as_chunks::<850>().0;
+            // BGRA readback at 125%. Sample flat areas away from artwork,
+            // then check the logo and the blue sky in the empty state.
+            let blue = |pixel: &[u8; 4]| pixel[0] > pixel[1] && pixel[1] > pixel[2];
+            assert!(rows[15..35].iter().any(|r| r[20..40].iter().any(blue)));
+            assert!(rows[130..300].iter().any(|r| r[350..500].iter().any(blue)));
+            for row in &rows[60..600] {
+                for &[b, g, r, _] in &row[20..160] {
+                    assert_eq!([b, g, r], [r; 3]);
+                }
             }
         }
     }

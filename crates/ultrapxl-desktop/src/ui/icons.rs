@@ -6,82 +6,110 @@ use super::{
 use windows::core::Result;
 
 pub(super) fn logo(p: &Paint<'_>, x: f32, y: f32) -> Result<()> {
-    p.fill(rect(x - 10., y - 10., 20., 20.), 5., 0x2464e4);
-    p.dot(x + 4., y - 4., 2., 0xa6f6fc);
+    p.fill(rect(x - 10., y - 10., 20., 20.), 5., 0x1067c8);
+    p.dot(x + 4.5, y - 4.5, 1.8, 0xc7f3ff);
     p.polygon(
-        &[(x - 8., y + 5.), (x - 2., y - 5.), (x + 4., y + 5.)],
+        &[(x - 8., y + 5.), (x - 2., y - 6.), (x + 4., y + 5.)],
         0xffffff,
     )?;
     p.polygon(
-        &[(x - 1., y + 5.), (x + 4., y - 1.), (x + 8., y + 5.)],
-        0x94e5fb,
+        &[
+            (x - 2., y - 6.),
+            (x + 2., y + 1.),
+            (x + 4., y - 2.),
+            (x + 8., y + 5.),
+            (x - 4., y + 5.),
+        ],
+        0x72ceff,
     )
 }
 
-/// A small landscape that expands the two peaks from the app mark.
-pub(super) fn illustration(p: &Paint<'_>, x: f32, y: f32, dark: bool) -> Result<()> {
-    let edge = if dark { 0x50617c } else { 0xb3c9ed };
-    p.border(rect(x - 49., y - 46., 110., 76.), 9., edge, 1.5);
-    p.fill(
-        rect(x - 60., y - 36., 110., 76.),
-        9.,
-        if dark { 0x28374d } else { 0xffffff },
-    );
-    p.border(rect(x - 60., y - 36., 110., 76.), 9., edge, 1.);
-    p.fill(rect(x - 54., y - 30., 98., 64.), 5., 0x96dcfc);
-    p.dot(x + 20., y - 12., 10., 0xffebad);
+/// A framed alpine dusk with the same two ridgelines as the app mark.
+pub(super) fn illustration(p: &Paint<'_>, x: f32, y: f32, c: &super::Palette) -> Result<()> {
+    let at = |u: f32, v: f32| (x + u, y + v);
+    let card = rect(x - 72., y - 40., 144., 80.);
+    p.fill(card, 8., c.panel);
+    p.border(card, 8., c.edge, 1.);
+    p.fill(rect(x - 66., y - 34., 132., 68.), 4., 0x245289);
+    for (u, v) in [(-52., -15.), (-12., -27.), (5., -18.), (49., -24.)] {
+        p.dot(x + u, y + v, 1., 0x98d7ff);
+    }
+    p.dot(x + 29., y - 11., 12., 0xffdeb0);
     p.polygon(
         &[
-            (x - 54., y + 5.),
-            (x - 35., y - 14.),
-            (x - 8., y + 10.),
-            (x + 2., y + 2.),
-            (x + 16., y + 19.),
-            (x - 54., y + 22.),
+            at(-66., 4.),
+            at(-50., -5.),
+            at(-43., 0.),
+            at(-20., -23.),
+            at(10., 7.),
+            at(27., -5.),
+            at(42., 3.),
+            at(57., -10.),
+            at(66., -3.),
+            at(66., 19.),
+            at(-66., 19.),
         ],
-        0x4188eb,
+        0x78c8f4,
     )?;
     p.polygon(
         &[
-            (x - 45., y - 4.),
-            (x - 35., y - 14.),
-            (x - 24., y - 4.),
-            (x - 33., y - 7.),
-            (x - 37., y - 4.),
-            (x - 39., y - 7.),
+            at(-43., 0.),
+            at(-20., -23.),
+            at(-7., -10.),
+            at(-19., -14.),
+            at(-25., -7.),
+            at(-27., -10.),
         ],
-        0xecf9ff,
+        0xf4fbff,
     )?;
     p.polygon(
         &[
-            (x - 35., y + 21.),
-            (x + 10., y - 1.),
-            (x + 20., y + 6.),
-            (x + 33., y - 7.),
-            (x + 44., y + 1.),
-            (x + 44., y + 28.),
-            (x - 35., y + 26.),
+            at(-26., 16.),
+            at(-20., -23.),
+            at(10., 7.),
+            at(27., -5.),
+            at(42., 3.),
+            at(57., -10.),
+            at(50., 7.),
+            at(66., 1.),
+            at(66., 16.),
         ],
-        0x1859b5,
+        0x347fca,
     )?;
-    p.fill(rect(x - 54., y + 14., 98., 20.), 5., 0x21467b);
-    p.fill(rect(x - 54., y + 14., 98., 7.), 0., 0x21467b);
-    p.fill(rect(x + 3., y + 17., 31., 2.), 1., 0x78bcfa);
-    p.fill(rect(x + 12., y + 22., 15., 2.), 1., 0x78bcfa);
-    p.fill(rect(x + 10., y + 27., 8., 2.), 1., 0x78bcfa);
+    p.polygon(
+        &[
+            at(-66., -1.),
+            at(-33., 11.),
+            at(-17., 7.),
+            at(6., 14.),
+            at(36., 9.),
+            at(66., 3.),
+            at(66., 20.),
+            at(-66., 20.),
+        ],
+        0x173961,
+    )?;
+    p.fill(rect(x - 66., y + 15., 132., 19.), 4., 0x21588a);
+    p.fill(rect(x - 66., y + 15., 132., 5.), 0., 0x21588a);
+    for (u, v, w) in [(9., 17., 36.), (18., 22., 20.), (24., 27., 7.)] {
+        p.fill(rect(x + u, y + v, w, 2.), 1., 0x9bd8ff);
+    }
     Ok(())
 }
 
 pub(super) fn folder(p: &Paint<'_>, x: f32, y: f32, ink: u32) {
-    p.segment((x - 8., y - 6.), (x - 3., y - 6.), ink, 1.5);
-    p.segment((x - 3.5, y - 6.), (x - 1., y - 4.), ink, 1.5);
-    p.segment((x - 1.5, y - 4.), (x + 6., y - 4.), ink, 1.5);
-    p.segment((x - 7.5, y - 6.), (x - 7.5, y + 6.), ink, 1.5);
-    p.segment((x + 5.5, y - 4.), (x + 5.5, y - 1.), ink, 1.5);
-    p.segment((x - 5.5, y - 1.), (x + 8., y - 1.), ink, 1.5);
-    p.segment((x + 8., y - 1.6), (x + 6., y + 6.), ink, 1.5);
-    p.segment((x - 5., y - 1.), (x - 7., y + 6.), ink, 1.5);
-    p.segment((x - 8., y + 6.), (x + 6.5, y + 6.), ink, 1.5);
+    p.border(rect(x - 7.5, y - 4., 15., 10.), 2., ink, 1.5);
+    p.segment((x - 7.5, y - 2.), (x - 7.5, y - 6.5), ink, 1.5);
+    p.segment((x - 8., y - 6.5), (x - 3., y - 6.5), ink, 1.5);
+    p.segment((x - 3.5, y - 6.7), (x, y - 4.), ink, 1.5);
+}
+
+pub(super) fn memory(p: &Paint<'_>, x: f32, y: f32, ink: u32) {
+    p.border(rect(x - 7., y - 4.5, 14., 8.), 1.5, ink, 1.3);
+    for dx in [-4., 0., 4.] {
+        p.fill(rect(x + dx - 1., y - 2., 2., 3.), 0.5, ink);
+        p.fill(rect(x + dx - 1., y + 4., 2., 2.), 0.5, ink);
+    }
 }
 
 pub(super) fn glyph(
@@ -90,6 +118,7 @@ pub(super) fn glyph(
     x: f32,
     y: f32,
     ink: u32,
+    fill: u32,
     m: &Model<'_>,
 ) -> Result<()> {
     use Button::*;
@@ -129,24 +158,34 @@ pub(super) fn glyph(
             line(-3. * d, -6., 3.5 * d, 0.5);
             line(3.5 * d, -0.5, -3. * d, 6.);
         }
+        Strip => {
+            p.border(rect(x - 4.5, y - 6., 9., 12.), 1.5, ink, 1.5);
+            for dx in [-8., 8.] {
+                p.fill(rect(x + dx - 0.8, y - 4.5, 1.6, 9.), 0.8, ink);
+            }
+        }
+        Details => {
+            p.border(rect(x - 7.5, y - 7.5, 15., 15.), 7.5, ink, 1.5);
+            p.dot(x, y - 3.5, 1., ink);
+            line(0., -1., 0., 4.);
+        }
         Play if m.playing => {
             for dx in [-4.5, 1.5] {
                 p.fill(rect(x + dx, y - 6., 3., 12.), 1., ink);
             }
         }
-        Play => p.polygon(&[point(-3.8, -6.5), point(7., 0.), point(-3.8, 6.5)], ink)?,
+        Play => {
+            p.border(rect(x - 8., y - 6., 16., 12.), 2., ink, 1.5);
+            p.polygon(&[point(-1.8, -3.4), point(3.6, 0.), point(-1.8, 3.4)], ink)?;
+        }
         Left | Right => {
             let d = if id == Left { -1. } else { 1. };
-            let mut previous = point(6.6 * d, 2.);
-            for i in 1..=24 {
-                let angle = (17. + i as f32 * 12.).to_radians();
-                let next = point(angle.cos() * 7. * d, angle.sin() * 7.);
-                p.segment(previous, next, ink, 1.6);
-                previous = next;
-            }
-            line(3. * d, -6.5, 7. * d, -2.5);
-            line(7. * d, -8., 7. * d, -2.);
-            line(7.8 * d, -2.5, 2. * d, -2.5);
+            // The title bar is opaque, so a quarter cutout leaves a smooth
+            // arc without constructing geometry for every paint.
+            p.border(rect(x - 6.5, y - 6.5, 13., 13.), 6.5, ink, 1.6);
+            p.fill(rect(x + if d < 0. { -8. } else { 0. }, y, 8., 8.), 0., fill);
+            line(2.8 * d, -2.8, 6.8 * d, 0.8);
+            line(6. * d, 0.8, 9. * d, -3.5);
         }
         Fullscreen => {
             for dx in [-1., 1.] {
@@ -154,6 +193,7 @@ pub(super) fn glyph(
                     let (a, b) = if m.fullscreen { (3., 8.) } else { (7., 2.) };
                     line(a * dx, a * dy, b * dx, a * dy);
                     line(a * dx, a * dy, a * dx, b * dy);
+                    p.dot(x + a * dx, y + a * dy, 0.8, ink);
                 }
             }
         }

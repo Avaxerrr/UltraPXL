@@ -125,6 +125,68 @@ impl Context {
         }
     }
 
+    /// Ask the JPEG codec for native reduction. A generic scaler could
+    /// materialize the entire source before scaling it down.
+    pub(super) fn reduced_jpeg(&self, file: &File) -> Option<Frame> {
+        use windows::core::Interface;
+        // SAFETY: the handle lives through CopyPixels on this COM thread.
+        // The negotiated dimensions and pixel layout bound the output slice.
+        unsafe {
+            let decoder = self
+                .factory
+                .CreateDecoderFromFileHandle(
+                    file.as_raw_handle() as usize,
+                    ptr::null(),
+                    WICDecodeMetadataCacheOnDemand,
+                )
+                .ok()?;
+            if decoder.GetContainerFormat().ok()? != GUID_ContainerFormatJpeg {
+                return None;
+            }
+            let source = decoder.GetFrame(0).ok()?;
+            let (w, h) = size(&source).ok()?;
+            Image::byte_len(w, h).ok()?;
+            let transform = source.cast::<IWICBitmapSourceTransform>().ok()?;
+            // Keep enough samples for the strip even on smaller photos.
+            let divisor = [8, 4, 2].into_iter().find(|d| w.max(h) / d >= 128)?;
+            let (mut width, mut height) = (w.div_ceil(divisor), h.div_ceil(divisor));
+            transform.GetClosestSize(&mut width, &mut height).ok()?;
+            if Image::byte_len(width, height).ok()? > 4 << 20 || (width, height) == (w, h) {
+                return None;
+            }
+            let mut format = GUID_WICPixelFormat24bppBGR;
+            transform.GetClosestPixelFormat(&mut format).ok()?;
+            let channels = if format == GUID_WICPixelFormat24bppBGR {
+                3
+            } else if format == GUID_WICPixelFormat8bppGray {
+                1
+            } else {
+                return None;
+            };
+            let stride = width * channels;
+            let len = (stride * height) as usize;
+            let mut pixels = Vec::new();
+            pixels.try_reserve_exact(len).ok()?;
+            pixels.resize(len, 0);
+            transform
+                .CopyPixels(
+                    ptr::null(),
+                    width,
+                    height,
+                    &format,
+                    WICBitmapTransformRotate0,
+                    stride,
+                    &mut pixels,
+                )
+                .ok()?;
+            if channels == 3 {
+                Frame::from_bgr(width, height, pixels).ok()
+            } else {
+                Frame::from_gray(width, height, pixels).ok()
+            }
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn decode(
         &self,

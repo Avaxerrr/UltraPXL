@@ -101,7 +101,12 @@ pub(super) fn draw(p: &Paint<'_>, m: &Model<'_>, c: &Palette) {
             }
         }
     }
-    let bottom = y + h - if m.fullscreen && m.chrome { 85. } else { 10. };
+    let bottom = y + h
+        - if m.fullscreen && m.chrome {
+            layout::FOOTER + 10.
+        } else {
+            10.
+        };
     if let Some(probe) = &m.probe
         && w >= 140.
         && bottom > y + 40.

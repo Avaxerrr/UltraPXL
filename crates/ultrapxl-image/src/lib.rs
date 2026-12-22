@@ -12,7 +12,7 @@ mod jpeg;
 mod orientation;
 mod png;
 mod raw;
-pub use raw::raw_preview;
+pub use raw::{MAX_PREVIEW_BYTES, raw_preview};
 mod still;
 mod webp;
 mod wic;

@@ -12,7 +12,8 @@ mod native;
 // LibRaw also needs temporary sensor, demosaic and RGB storage. This limit
 // applies before unpacking, independently of the viewer's BGRA budget.
 const MAX_SENSOR_PIXELS: u64 = 64 * 1024 * 1024;
-const MAX_PREVIEW_BYTES: usize = 32 << 20;
+/// Upper bound for one decoded camera JPEG, used by the preload budget.
+pub const MAX_PREVIEW_BYTES: usize = 32 << 20;
 
 fn open<'a>(
     path: &Path,

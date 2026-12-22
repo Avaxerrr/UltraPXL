@@ -126,6 +126,73 @@ impl Decoder {
         self.run(path, admit, cancel, false, None)?.into_image()
     }
 
+    /// Only for the visible strip. Keep reduced pixels out of the selection
+    /// and prediction caches, even if the file fits their regular budgets.
+    pub fn decode_for_thumbnail(
+        &mut self,
+        path: &Path,
+        encoded_len: u64,
+        fallback_limit: usize,
+        cancel: &Cancellation,
+    ) -> Option<Frame> {
+        if !cancel.current() {
+            return None;
+        }
+        if encoded_len <= 64 << 20
+            && path.extension().is_some_and(|ext| {
+                ["jpg", "jpeg", "jpe", "jfif"]
+                    .iter()
+                    .any(|s| ext.eq_ignore_ascii_case(s))
+            })
+            && let Some(frame) = self.reduced_jpeg(path, cancel)
+        {
+            return Some(frame);
+        }
+        if encoded_len > fallback_limit as u64 {
+            return None;
+        }
+        self.decode_while(path, |size| size <= fallback_limit, cancel)
+            .ok()
+            .map(Frame::from)
+    }
+
+    fn reduced_jpeg(&mut self, path: &Path, cancel: &Cancellation) -> Option<Frame> {
+        let mut reader = BufReader::with_capacity(64 * 1024, File::open(path).ok()?);
+        if !reader.fill_buf().ok()?.starts_with(b"\xff\xd8") {
+            return None;
+        }
+        let color = super::color::embedded(&mut reader);
+        let tag = orientation::read(&mut reader).unwrap_or(1);
+        let mut file = reader.into_inner();
+        file.rewind().ok()?;
+        if !cancel.current() {
+            return None;
+        }
+        let context = self.context().ok()?;
+        let frame = context.reduced_jpeg(&file)?;
+        if !cancel.current() {
+            return None;
+        }
+        if tag == 1 && color.is_none() {
+            return Some(frame);
+        }
+        let mut image = Image::blank(frame.width, frame.height).ok()?;
+        frame.copy_region(0, 0, frame.width, &mut image.pixels);
+        drop(frame);
+        let mut image = orientation::apply(image, tag).ok()?;
+        if let Some(transform) = color {
+            transform.apply(&mut image.pixels, cancel).ok()?;
+        }
+        Some(image.into())
+    }
+
+    fn context(&mut self) -> Result<&wic::Context, String> {
+        Ok(match &mut self.wic {
+            Some(context) => context,
+            slot @ None => slot.insert(wic::Context::new()?),
+        })
+    }
+
     /// Keep large opaque stills in their native layout where possible.
     /// Admission always uses the expanded BGRA size, including for predictions.
     pub fn decode_for_display(
@@ -226,10 +293,7 @@ impl Decoder {
                 request.check()?;
                 let mut file = reader.into_inner();
                 file.rewind().map_err(|e| e.to_string())?;
-                let context = match &self.wic {
-                    Some(context) => context,
-                    None => self.wic.insert(wic::Context::new()?),
-                };
+                let context = self.context()?;
                 match context.decode_path(&file, tag, &mut request, path, compact, page) {
                     Ok(decoded) => (decoded, "wic"),
                     // Some encoders put RGB-only PNGs into an icon. WIC

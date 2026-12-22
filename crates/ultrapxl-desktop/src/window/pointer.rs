@@ -59,7 +59,7 @@ pub(super) fn hit_test(v: &Viewer, x: f32, y: f32) -> u32 {
     }
 }
 
-// Leave non-client clicks and the Windows 11 Snap flyout to DefWindowProc.
+// Preserve non-client hover notifications for the Windows 11 Snap flyout.
 pub(super) fn caption_hover(hwnd: HWND, over: bool) {
     if over {
         let mut track = TRACKMOUSEEVENT {
@@ -86,12 +86,43 @@ pub(super) fn caption_hover(hwnd: HWND, over: bool) {
     }
 }
 
+fn finish_press(v: &mut Viewer, (x, y): (f32, f32)) -> Option<ui::Button> {
+    v.drag = None;
+    let pressed = v.pressed.take()?;
+    let inside = if pressed == Maximize {
+        hit_test(v, x, y) == HTMAXBUTTON
+    } else {
+        v.hit(x, y) == Some(pressed)
+    };
+    inside.then_some(pressed)
+}
+
+/// Capture normally sends a client release even when the press began on
+/// the caption. Both message paths consume the same press exactly once.
+pub(super) fn release(hwnd: HWND, point: (f32, f32)) {
+    let clicked = with(|a| finish_press(&mut a.viewer, point));
+    // SAFETY: release only our capture, outside the borrow. This can
+    // synchronously deliver WM_CAPTURECHANGED before dispatch.
+    unsafe {
+        if GetCapture() == hwnd {
+            ReleaseCapture();
+        }
+    }
+    if let Some(id) = clicked {
+        dispatch(hwnd, Click(id));
+    }
+    repaint(hwnd);
+}
+
 pub(super) fn pointer_move(hwnd: HWND, p: POINT) {
     let (x, y) = (p.x as f32, p.y as f32);
     let changed = with(|a| {
         let v = &mut a.viewer;
-        let mut changed = v.track_pixel(Some((x, y))) || !v.chrome;
+        let mut changed = v.track_pixel(Some((x, y)));
+        let tile = v.model().tile_at(x / v.scale, y / v.scale);
+        changed |= v.hover_tile(tile);
         if v.fullscreen {
+            changed |= !v.chrome;
             v.chrome = true;
             unsafe {
                 SetTimer(hwnd, HIDE, 1900, None);
@@ -103,7 +134,7 @@ pub(super) fn pointer_move(hwnd: HWND, p: POINT) {
             v.drag = Some((x, y));
             changed |= v.view.center() != before;
         }
-        let hover = v.hit(x, y);
+        let hover = if v.drag.is_some() { None } else { v.hit(x, y) };
         if hover != v.hover {
             changed = true;
             v.hover = hover;
@@ -137,4 +168,21 @@ fn maximize_hit_test_keeps_resize_edges_and_fullscreen_client() {
     }
     v.fullscreen = true;
     assert_eq!(hit_test(&v, 1662., 44.), HTCLIENT);
+}
+
+#[test]
+fn caption_click_requires_release_on_the_same_button() {
+    let mut v = Viewer::new(std::ptr::null_mut(), true);
+    for maximized in [false, true] {
+        for scale in [1, 2] {
+            v.resize(900 * scale, 600 * scale, 96 * scale as u32, maximized);
+            let center = (831. * v.scale, 20. * v.scale);
+            v.pressed = Some(Maximize);
+            assert_eq!(finish_press(&mut v, center), Some(Maximize));
+            assert_eq!(finish_press(&mut v, center), None);
+            v.pressed = Some(Maximize);
+            assert_eq!(finish_press(&mut v, (center.0, center.1 + 120.)), None);
+            assert_eq!(finish_press(&mut v, center), None);
+        }
+    }
 }

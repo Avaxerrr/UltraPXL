@@ -1,3 +1,5 @@
+mod guide;
+mod popup;
 pub(crate) mod shortcuts;
 use crate::{
     prefs::{BrowseSpeed, Settings},
@@ -5,7 +7,8 @@ use crate::{
     ui::Button::{self, *},
     viewer::Viewer,
 };
-pub use shortcuts::{Shortcuts, help, key};
+pub use guide::show_help;
+pub use shortcuts::{Shortcuts, key};
 use windows_sys::Win32::{
     Foundation::HWND,
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
@@ -15,6 +18,7 @@ use windows_sys::Win32::{
 pub enum Command {
     Click(Button),
     Page(i32),
+    Pan(i8, i8),
     Fit,
     Actual,
     Home,
@@ -46,6 +50,7 @@ pub enum Command {
     Topmost,
     Checkerboard,
     Thumbnails,
+    Memory,
 }
 
 pub fn down(key: u16) -> bool {
@@ -60,6 +65,7 @@ pub struct Options {
     precision_active: bool,
     playing: bool,
     dark: bool,
+    high_contrast: bool,
     prefs: Settings,
     animated: bool,
     paused: bool,
@@ -129,6 +135,7 @@ impl Options {
             can_play: v.can_interact() && v.gallery.len() > 1,
             playing: v.playing,
             dark: v.dark,
+            high_contrast: v.contrast.is_some(),
             prefs: *prefs,
             animated: v.animation_state().0,
             paused: v.animation_state().1,
@@ -299,6 +306,7 @@ impl Options {
                 item(play, "Next animation frame\t.", FrameStep, ok, false);
             }
             let view = group(menu, "&Window and input");
+            item(view, "Show RAM usage", Memory, true, self.prefs.show_memory);
             item(view, "Always on top", Topmost, true, self.prefs.topmost);
             item(
                 view,
@@ -321,16 +329,7 @@ impl Options {
             }
             item(menu, "&Settings…", Preferences, true, false);
             item(menu, "Keyboard shortcuts\tF1", Help, true, false);
-            let chosen = TrackPopupMenu(
-                menu,
-                TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-                x,
-                y,
-                0,
-                hwnd,
-                std::ptr::null(),
-            );
-            DestroyMenu(menu);
+            let chosen = popup::track(hwnd, menu, x, y, (!self.high_contrast).then_some(self.dark));
             cmds.get((chosen as usize).wrapping_sub(1)).copied()
         }
     }

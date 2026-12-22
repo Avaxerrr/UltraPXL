@@ -19,11 +19,11 @@ cargo build --release --locked
 .\tools\Test-UltraPXL.ps1 -Executable .\target\release\UltraPXL.exe -Rounds 1
 ```
 
-Add `-Features` to the last command to exercise the mixed animation gallery, shortcut remapping, thumbnail and information toggles, and slideshow. The last command runs the [native navigation test](tools/Test-UltraPXL.ps1) with isolated settings. Expect 16 ordered steps at each of 65, 100 and 150 ms. The test uses a hidden window. Check visible pacing, focus, DPI transitions and fullscreen on a real display separately.
+Add `-Features` to the last command to exercise the mixed animation gallery, shortcut remapping, side arrows, double-click Fit, thumbnail and information toggles, and slideshow. The last command runs the [native navigation test](tools/Test-UltraPXL.ps1) with isolated settings. Expect 16 ordered steps at each of 65, 100 and 150 ms. The test uses a hidden window. Check visible pacing, focus, DPI transitions and fullscreen on a real display separately.
 
 ### Optional endurance run
 
-Run the native navigation harness in a hidden window with isolated preferences. The default endurance run browses eight still and animated fixtures forward and backward for eight hours. It checks the window title at each step and closes the test process on failure. The CSV records elapsed seconds, selection count, interval CPU usage as a percentage of total logical CPU capacity, current and peak working set, private commit, handles and threads. A final sample follows five seconds on the first still. Supply a new report filename or omit `-Report` to generate a unique name in the working directory.
+Run the native navigation harness in a hidden window with isolated preferences. The default endurance run browses eight still and animated fixtures forward and backward for eight hours. It checks the window title at each step and closes the test process on failure. The CSV records elapsed seconds, selection count, interval CPU usage as a percentage of total logical CPU capacity, current and peak working set, private commit, handles, threads, current and peak GDI objects, USER objects and system-wide kernel pool sizes. The hidden test window uses the thumbnail strip and RAM display. System pools include other applications and drivers. Correlate changes with per-process counts and a repeat run before attributing any increase to UltraPXL. A final sample follows five seconds on the first still. Supply a new report filename or omit `-Report` to generate a unique name in the working directory.
 
 ```powershell
 .\tools\Test-UltraPXL.ps1 -Executable .\target\release\UltraPXL.exe -Endurance -Report .\target\endurance.csv
@@ -126,6 +126,25 @@ cargo test --release --locked -p ultrapxl-image --lib camera_corpus -- --ignored
 ```
 
 For a byte comparison against the stock LibRaw DLL, set `$env:ULTRAPXL_RAW_PARITY = '1'` before the test. This extra pass holds the first frame while developing the second one. Clear the variable after testing.
+
+### RAW browsing and reversals
+
+The desktop worker test needs an absolute path to a local folder containing only supported LibRaw files, at least three. It follows the default natural sort and checks the selected file on both legs. Use a dedicated directory for the test binary and a copy of the same `raw` directory used by the release viewer. This keeps DLL loading relative to the executable.
+
+```powershell
+$env:ULTRAPXL_RAW_ROUTE = 'D:\Photos\Camera samples'
+$testDir = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
+$artifacts = cargo test --release --locked -p ultrapxl-desktop --no-run --message-format=json |
+    ForEach-Object { ConvertFrom-Json $_ } | Where-Object { $_.executable -and $_.profile.test }
+Copy-Item -LiteralPath $artifacts.executable -Destination "$testDir\viewer-test.exe"
+Copy-Item -LiteralPath .\target\release\raw -Destination $testDir -Recurse
+& "$testDir\viewer-test.exe" camera_route_timings --ignored --nocapture
+$env:ULTRAPXL_RAW_RAPID = '1'
+& "$testDir\viewer-test.exe" camera_route_timings --ignored --nocapture
+Remove-Item Env:ULTRAPXL_RAW_RAPID
+```
+
+The first run waits for full development on each file. The second simulates an advance 65 ms after receiving a preview and waits for the full image at the end. The timings include worker delivery and test polling. They exclude rendering and display latency.
 
 ## Report a problem
 

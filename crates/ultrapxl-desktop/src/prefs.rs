@@ -60,6 +60,7 @@ pub struct Settings {
     pub keep_zoom: bool,
     pub topmost: bool,
     pub thumbnails: bool,
+    pub show_memory: bool,
     pub slide_ms: u32,
     pub zoom_percent: u8,
     pub loop_slides: bool,
@@ -111,6 +112,7 @@ impl Settings {
             keep_zoom: false,
             topmost: false,
             thumbnails: false,
+            show_memory: false,
             slide_ms: 3500,
             zoom_percent: 20,
             loop_slides: false,
@@ -135,6 +137,7 @@ impl Settings {
                 Some(("keep_zoom", v)) => settings.keep_zoom = v == "true",
                 Some(("checkerboard", v)) => settings.checkerboard = v == "true",
                 Some(("topmost", v)) => settings.topmost = v == "true",
+                Some(("show_memory", v)) => settings.show_memory = v == "true",
                 Some(("thumbnails", v)) => settings.thumbnails = v == "true",
                 Some(("descending", v)) => settings.descending = v == "true",
                 Some(("zoom_percent", v)) => {
@@ -227,6 +230,9 @@ impl Settings {
             self.sort.label(),
             self.descending
         ));
+        if self.show_memory {
+            text.push_str("show_memory=true\n");
+        }
         if self.keep_zoom {
             text.push_str("keep_zoom=true\n");
         }
@@ -279,8 +285,9 @@ mod tests {
             );
             s.sort = sort;
             s.keep_zoom = true;
+            s.show_memory = true;
             let loaded = Settings::parse(&s.serialize(RECT::default()), true);
-            assert!(!loaded.raw_preview && loaded.keep_zoom);
+            assert!(!loaded.raw_preview && loaded.keep_zoom && loaded.show_memory);
             assert_eq!(loaded.slide_ms, 6750);
             assert_eq!(loaded.sort, sort);
             assert!(

@@ -188,6 +188,15 @@ impl Shortcuts {
             .position(|c| c.key != 0 && *c == Chord { key, ctrl, shift })?;
         Some(ACTIONS[i].command)
     }
+    // Alternate Windows keys follow the defaults. Explicit assignments
+    // always win, and removing or remapping a command removes its aliases.
+    fn alias(&self, command: Command) -> Option<Command> {
+        ACTIONS
+            .iter()
+            .zip(self.0)
+            .any(|(a, c)| a.command == command && a.default == c)
+            .then_some(command)
+    }
     pub(super) fn menu_label(&self, command: Command, text: &str) -> String {
         if let Some(i) = ACTIONS.iter().position(|a| a.command == command)
             && self.0[i].key != 0
@@ -198,12 +207,32 @@ impl Shortcuts {
     }
 }
 
-pub fn key(key: u16, bindings: &Shortcuts) -> Option<Command> {
+pub fn key(
+    key: u16,
+    bindings: &Shortcuts,
+    can_pan: bool,
+    preserve_browse: bool,
+) -> Option<Command> {
+    let ctrl = down(VK_CONTROL);
+    resolve(
+        key,
+        bindings,
+        ctrl,
+        down(VK_SHIFT),
+        can_pan && (ctrl || !preserve_browse),
+    )
+}
+
+fn resolve(key: u16, bindings: &Shortcuts, ctrl: bool, shift: bool, pan: bool) -> Option<Command> {
     Some(match key {
+        VK_LEFT if pan => Pan(1, 0),
+        VK_RIGHT if pan => Pan(-1, 0),
+        VK_UP if pan => Pan(0, 1),
+        VK_DOWN if pan => Pan(0, -1),
         VK_ADD | VK_OEM_PLUS => Click(ZoomIn),
         VK_SUBTRACT | VK_OEM_MINUS => Click(ZoomOut),
-        VK_PRIOR if down(VK_CONTROL) => Page(-1),
-        VK_NEXT if down(VK_CONTROL) => Page(1),
+        VK_PRIOR if ctrl => Page(-1),
+        VK_NEXT if ctrl => Page(1),
         VK_LEFT | VK_PRIOR => Click(Previous),
         VK_RIGHT | VK_NEXT => Click(Next),
         VK_HOME => Home,
@@ -211,20 +240,43 @@ pub fn key(key: u16, bindings: &Shortcuts) -> Option<Command> {
         VK_ESCAPE => Escape,
         VK_DELETE => Click(Delete),
         VK_SPACE => Click(Play),
-        VK_OEM_PERIOD => FrameStep,
+        VK_OEM_PERIOD if ctrl && !shift => return bindings.alias(Click(Right)),
+        VK_OEM_PERIOD if !ctrl => FrameStep,
         VK_F1 => Help,
         VK_APPS => Click(Menu),
-        VK_F10 if down(VK_SHIFT) => Click(Menu),
-        _ => return bindings.lookup(key, down(VK_CONTROL), down(VK_SHIFT)),
+        VK_F10 if shift => Click(Menu),
+        _ => {
+            return bindings
+                .lookup(key, ctrl, shift)
+                .or_else(|| match (key, ctrl, shift) {
+                    (VK_I, true, false) => bindings.alias(Info),
+                    (VK_RETURN | VK_F, false, false) => bindings.alias(Click(Fullscreen)),
+                    _ => None,
+                });
+        }
     })
 }
 
 pub fn help(bindings: &Shortcuts) -> String {
     let mut text = String::from(
-        "Previous / next\tLeft / Right or Page Up / Down\nTIFF page / icon\tCtrl+Page Up / Down\nFirst / last\tHome / End\nZoom\tWheel or + / −\nSwap wheel action\tHold Ctrl\nPan\tDrag the image\nControls\tTab / Shift+Tab, Enter or Space\nLeave controls\tEsc\nStop / exit fullscreen\tEsc\nSlideshow\tSpace\nNext animation frame\t.\nProperties\tAlt+Enter\nMore options\tRight-click or Shift+F10\n\nCustomizable in Settings\n",
+        "Previous / next\tLeft / Right or Page Up / Down\nTIFF page / icon\tCtrl+Page Up / Down\nFirst / last\tHome / End\nZoom\tCtrl+wheel or + / −\nBrowse\tShift+wheel or mouse Back / Forward\nFit and center\tDouble-click photo\nPan when zoomed\tDrag or arrows (Ctrl+arrows if locked)\nControls\tTab / Shift+Tab, Enter or Space\nLeave controls\tEsc\nStop / exit fullscreen\tEsc\nSlideshow\tSpace\nNext animation frame\t.\nProperties\tAlt+Enter\nMore options\tRight-click or Shift+F10\n\nCustomizable in Settings\n",
     );
     for (a, c) in ACTIONS.iter().zip(bindings.0) {
-        let _ = writeln!(text, "{}\t{}", a.name, c.label());
+        let extra = match a.command {
+            Info if resolve(VK_I, bindings, true, false, false) == Some(Info) && c == a.default => {
+                " or Ctrl+I"
+            }
+            Click(Right) if c == a.default => " or Ctrl+.",
+            Click(Fullscreen) if c == a.default => {
+                if bindings.lookup(VK_F, false, false).is_none() {
+                    " or F or Enter"
+                } else {
+                    " or Enter"
+                }
+            }
+            _ => "",
+        };
+        let _ = writeln!(text, "{}\t{}{extra}", a.name, c.label());
     }
     text
 }
@@ -262,6 +314,41 @@ mod tests {
     }
 
     #[test]
+    fn windows_aliases_respect_rebinding_and_pan_context() {
+        let mut s = Shortcuts::default();
+        for (code, ctrl, cmd) in [
+            (VK_I, true, Info),
+            (VK_RETURN, false, Click(Fullscreen)),
+            (VK_F, false, Click(Fullscreen)),
+            (VK_OEM_PERIOD, true, Click(Right)),
+            (VK_OEM_PERIOD, false, FrameStep),
+            (VK_0, true, Fit),
+            (VK_1, true, Actual),
+            (VK_OEM_PLUS, true, Click(ZoomIn)),
+            (VK_OEM_MINUS, true, Click(ZoomOut)),
+            (VK_NEXT, false, Click(Next)),
+            (VK_PRIOR, true, Page(-1)),
+        ] {
+            assert_eq!(resolve(code, &s, ctrl, false, true), Some(cmd));
+        }
+        for (key, command) in [
+            (VK_LEFT, Pan(1, 0)),
+            (VK_RIGHT, Pan(-1, 0)),
+            (VK_UP, Pan(0, 1)),
+            (VK_DOWN, Pan(0, -1)),
+        ] {
+            assert_eq!(resolve(key, &s, false, false, true), Some(command));
+        }
+        s.read("pixel", "Ctrl+I");
+        assert_eq!(resolve(VK_I, &s, true, false, false), Some(Pixel));
+        s.read("fullscreen", "None");
+        assert_eq!(resolve(VK_RETURN, &s, false, false, false), None);
+        s.read("right", "F");
+        assert_eq!(resolve(VK_F, &s, false, false, false), Some(Click(Right)));
+        assert_eq!(resolve(VK_OEM_PERIOD, &s, true, false, false), None);
+    }
+
+    #[test]
     fn rebind_disable_and_restore_navigation_without_duplicates() {
         let mut s = Shortcuts::default();
         s.read("open", "Ctrl+C");
@@ -272,9 +359,21 @@ mod tests {
         assert_eq!(s.lookup(VK_O, true, false), None);
         assert_eq!(s.lookup(VK_C, true, false), Some(Click(Open)));
         assert_eq!(s.menu_label(Click(Open), "Open"), "Open\tCtrl+C");
-        assert_eq!(key(VK_RIGHT, &s), Some(Click(Next)));
-        assert_eq!(key(VK_PRIOR, &s), Some(Click(Previous)));
-        assert_eq!(key(VK_SPACE, &s), Some(Click(Play)));
-        assert_eq!(key(VK_DELETE, &s), Some(Click(Delete)));
+        assert_eq!(
+            resolve(VK_RIGHT, &s, false, false, false),
+            Some(Click(Next))
+        );
+        assert_eq!(
+            resolve(VK_PRIOR, &s, false, false, false),
+            Some(Click(Previous))
+        );
+        assert_eq!(
+            resolve(VK_SPACE, &s, false, false, false),
+            Some(Click(Play))
+        );
+        assert_eq!(
+            resolve(VK_DELETE, &s, false, false, false),
+            Some(Click(Delete))
+        );
     }
 }

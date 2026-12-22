@@ -29,6 +29,23 @@ public static class UltraPxlInputTest {
     struct IO { public ulong reads, writes, other, bytesRead, bytesWritten, otherBytes; }
     [DllImport("kernel32", SetLastError=true)]
     static extern bool GetProcessIoCounters(IntPtr handle, out IO counters);
+    [DllImport("user32.dll")] public static extern uint GetGuiResources(IntPtr process, uint flags);
+    [StructLayout(LayoutKind.Sequential)]
+    struct PerformanceInfo {
+        public uint size;
+        public UIntPtr commit, limit, peak, total, available, cache, kernel, paged, nonpaged, pageSize;
+        public uint handles, processes, threads;
+    }
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool K32GetPerformanceInfo(out PerformanceInfo info, uint size);
+    public static double[] SystemPoolMiB() {
+        PerformanceInfo info;
+        if (!K32GetPerformanceInfo(out info, (uint)Marshal.SizeOf(typeof(PerformanceInfo))))
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        double scale = info.pageSize.ToUInt64() / 1048576.0;
+        return new double[] { Math.Round(info.paged.ToUInt64()*scale, 2),
+                              Math.Round(info.nonpaged.ToUInt64()*scale, 2) };
+    }
     public static ulong Reads(IntPtr process) {
         IO counters;
         if (!GetProcessIoCounters(process, out counters))
@@ -40,6 +57,23 @@ public static class UltraPxlInputTest {
     [DllImport("user32", CharSet=CharSet.Unicode)]
     static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg, IntPtr wp, IntPtr lp,
                                             uint flags, uint timeout, out IntPtr result);
+    [StructLayout(LayoutKind.Sequential)]
+    struct Rect { public int left, top, right, bottom; }
+    [DllImport("user32")] static extern bool GetClientRect(IntPtr hwnd, out Rect rect);
+    [DllImport("user32")] static extern uint GetDpiForWindow(IntPtr hwnd);
+    public static void ClickPhotoControl(IntPtr hwnd, int pid, int x, int y, bool footer) {
+        Rect r;
+        if (!GetClientRect(hwnd, out r)) throw new Exception("Missing client area");
+        double dpi = GetDpiForWindow(hwnd) / 96.0;
+        int px = (int)Math.Round(x*dpi) + (x < 0 ? r.right : 0);
+        int py = footer ? r.bottom + (int)Math.Round(y*dpi)
+                        : (int)Math.Round((r.bottom + y*dpi)/2);
+        int point = (py << 16) | px;
+        Send(hwnd, pid, 0x200, 0, point);
+        Send(hwnd, pid, 0x201, 1, point);
+        Send(hwnd, pid, 0x202, 0, point);
+        Send(hwnd, pid, 0x0f);
+    }
     public static IntPtr Find(int pid) {
         IntPtr hwnd = IntPtr.Zero;
         int owner;
@@ -155,7 +189,60 @@ function Wait-UltraPxlAnimation {
     }
 }
 
+function Test-UltraPxlPhotoInput {
+    # A fixture larger than the canvas lets us tell panning from navigation
+    # by checking which filename is selected after the same Right key.
+    Add-Type -AssemblyName System.Drawing
+    $folder = New-Item -ItemType Directory -Path (Join-Path $temp.FullName 'photo-input')
+    $first = Join-Path $folder.FullName '1.png'
+    $bitmap = [System.Drawing.Bitmap]::new(2400, 1800)
+    try {
+        $bitmap.Save($first, [System.Drawing.Imaging.ImageFormat]::Png)
+    } finally {
+        $bitmap.Dispose()
+    }
+    Copy-Item -LiteralPath $fixture -Destination (Join-Path $folder.FullName '2.png')
+    Set-Content -LiteralPath $ini -Value @('bounds=100,100,800,620','show_memory=true') -Encoding ASCII
+    Invoke-UltraPxlSession $first {
+        Wait-UltraPxlSelection 0 1
+        [UltraPxlInputTest]::Send($window, $child.Id, 0x0f)
+        Send-UltraPxlTap 0x6b # keypad Plus
+        Send-UltraPxlTap 0x27 # Right pans
+        [UltraPxlInputTest]::Send($window, $child.Id, 0x0f)
+        if (![UltraPxlInputTest]::Title($window).StartsWith('1.png ')) {
+            throw 'Right changed images during zoom'
+        }
+        # Double-click the canvas. Right should now navigate.
+        [UltraPxlInputTest]::Send($window, $child.Id, 0x203, 1, ((200 -shl 16) + 200))
+        [UltraPxlInputTest]::Send($window, $child.Id, 0x202, 0, ((200 -shl 16) + 200))
+        if (![UltraPxlInputTest]::Find($child.Id)) { throw 'Double-click changed fullscreen' }
+        Send-UltraPxlTap 0x27
+        Wait-UltraPxlSelection 1 2
+        [UltraPxlInputTest]::Send($window, $child.Id, 0x0f)
+        [UltraPxlInputTest]::Send($window, $child.Id, 0x20b, (1 -shl 16))
+        Wait-UltraPxlSelection 2 1
+        [UltraPxlInputTest]::Send($window, $child.Id, 0x0f)
+        [UltraPxlInputTest]::Send($window, $child.Id, 0x20b, (2 -shl 16))
+        Wait-UltraPxlSelection 1 2
+        [UltraPxlInputTest]::Send($window, $child.Id, 0x0f)
+        # Arrows are centered between the 40 DIP title and 42 DIP footer.
+        [UltraPxlInputTest]::ClickPhotoControl($window, $child.Id, 26, -2, $false)
+        Wait-UltraPxlSelection 2 1
+        [UltraPxlInputTest]::Send($window, $child.Id, 0x0f)
+        [UltraPxlInputTest]::ClickPhotoControl($window, $child.Id, 26, -21, $true)
+        # Opening the strip reserves 64 DIPs above the footer.
+        [UltraPxlInputTest]::ClickPhotoControl($window, $child.Id, -26, -66, $false)
+        Wait-UltraPxlSelection 1 2
+    }
+    $saved = Get-Content -LiteralPath $ini
+    if ('thumbnails=true' -notin $saved -or 'show_memory=true' -notin $saved) {
+        throw 'Filmstrip click or RAM preference did not persist'
+    }
+    [pscustomobject]@{ PhotoInput = 'Passed' }
+}
+
 function Test-UltraPxlFeatures {
+    Test-UltraPxlPhotoInput
     $clips = Join-Path $PSScriptRoot '..\crates\ultrapxl-image\src\animation\fixtures'
     $folder = New-Item -ItemType Directory -Path (Join-Path $temp.FullName 'mixed')
     foreach ($ext in 'gif','webp','apng') {
@@ -212,6 +299,9 @@ function Write-UltraPxlSample([string]$Stage) {
     }
     $previous.Time = $now
     $previous.Cpu = $cpu
+    # The kernel pools cover the entire machine. Keep them distinct from
+    # the viewer's private bytes and per-process graphics handles.
+    $pool = [UltraPxlInputTest]::SystemPoolMiB()
     $row = [pscustomobject]@{
         Stage = $Stage
         ElapsedSec = [math]::Round($now, 2)
@@ -222,6 +312,11 @@ function Write-UltraPxlSample([string]$Stage) {
         PrivateCommitMiB = [math]::Round($child.PrivateMemorySize64 / 1MB, 2)
         Handles = $child.HandleCount
         Threads = $child.Threads.Count
+        GdiObjects = [UltraPxlInputTest]::GetGuiResources($child.Handle, 0)
+        PeakGdiObjects = [UltraPxlInputTest]::GetGuiResources($child.Handle, 2)
+        UserObjects = [UltraPxlInputTest]::GetGuiResources($child.Handle, 1)
+        SystemPagedPoolMiB = $pool[0]
+        SystemNonpagedPoolMiB = $pool[1]
     }
     $options = @{}
     if ($PSVersionTable.PSVersion.Major -lt 6) { $options.NoTypeInformation = $true }
@@ -245,7 +340,7 @@ function Test-UltraPxlEndurance {
         Copy-Item -LiteralPath (Join-Path $root $source) -Destination (Join-Path $folder.FullName $name)
         $names += $name
     }
-    Set-Content -LiteralPath $ini -Encoding ASCII -Value @('browse_ms=65','bounds=100,100,800,620')
+    Set-Content -LiteralPath $ini -Encoding ASCII -Value @('browse_ms=65','bounds=100,100,800,620','thumbnails=true','show_memory=true')
     Invoke-UltraPxlSession (Join-Path $folder.FullName $names[0]) {
         Wait-UltraPxlImage '' $names[0]
         $steps = 0

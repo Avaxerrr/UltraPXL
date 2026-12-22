@@ -13,6 +13,7 @@ fn model() -> Model<'static> {
         tiles: &[],
         rows: &[],
         note: None,
+        note_is_error: false,
         w: 800.,
         h: 480.,
         dark: false,
@@ -22,6 +23,9 @@ fn model() -> Model<'static> {
         title: "test.png",
         position: "2 / 3",
         details: "800 × 480",
+        file_size: "1.2 MB",
+        memory: "",
+        hovered_tile: None,
         zoom: "Fit",
         can_zoom_out: false,
         empty: false,
@@ -36,6 +40,26 @@ fn model() -> Model<'static> {
         hover: None,
         pressed: None,
     }
+}
+
+#[test]
+fn info_thumb_scales_with_the_visible_rows_and_reaches_both_ends() {
+    let rows = vec![("Key", String::new()); 48];
+    let mut m = Model {
+        info: true,
+        rows: &rows,
+        ..model()
+    };
+    let first = m.info_thumb().unwrap();
+    assert_eq!(first.top, TITLE_HEIGHT + 45.);
+    m.offset = usize::MAX;
+    let last = m.info_thumb().unwrap();
+    assert!((last.bottom - (m.h - layout::FOOTER - 5.)).abs() < 0.01);
+    m.strip = true;
+    let shorter = m.info_thumb().unwrap();
+    assert!(shorter.bottom - shorter.top < first.bottom - first.top);
+    m.rows = &rows[..2];
+    assert!(m.info_thumb().is_none());
 }
 
 #[test]
@@ -133,7 +157,7 @@ fn directwrite_measures_actual_labels_for_the_smallest_layout() {
     let text = Text::new().unwrap();
     for (label, style, available) in [
         ("UltraPXL", Style::Label, 84.),
-        ("Drop an image here or choose Open image", Style::Body, 320.),
+        ("Drop an image anywhere in this window", Style::Body, 320.),
         ("Open image", Style::Label, 110.),
         ("1600%", Style::Label, 58.),
     ] {
@@ -210,6 +234,29 @@ fn control_names_and_focus_follow_live_state() {
 }
 
 #[test]
+fn viewer_labels_keep_contrast_on_both_themes() {
+    let luminance = |rgb| {
+        let c = draw::color(rgb, true);
+        0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+    };
+    let check = |fg, bg| {
+        let a = luminance(fg);
+        let b = luminance(bg);
+        let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+        assert!(ratio >= 4.5, "{fg:06x} on {bg:06x} has contrast {ratio}");
+    };
+    for dark in [false, true] {
+        let c = Palette::new(dark);
+        for surface in [c.title, c.panel] {
+            for ink in [c.text, c.muted, c.accent, c.warning] {
+                check(ink, surface);
+            }
+        }
+        check(c.on_accent, c.accent);
+    }
+}
+
+#[test]
 fn system_palette_changes_the_canvas_without_changing_the_saved_theme() {
     let mut m = model();
     let mut contrast = Palette::new(true);
@@ -217,4 +264,134 @@ fn system_palette_changes_the_canvas_without_changing_the_saved_theme() {
     m.contrast = Some(Contrast(contrast));
     assert_eq!(background(&m), draw::color(0x102030, false));
     assert!(!m.dark);
+}
+
+#[test]
+fn photo_actions_and_arrows_track_the_visible_canvas() {
+    use Button::*;
+    for width in [
+        360., 439., 440., 479., 480., 519., 520., 559., 560., 619., 620., 760., 1280., 2560.,
+    ] {
+        for (strip, info) in [(false, false), (true, false), (false, true), (true, true)] {
+            let m = Model {
+                w: width,
+                h: 300.,
+                strip,
+                info,
+                ..model()
+            };
+            let l = Layout::new(&m);
+            let bounds = |id| l.controls.iter().find(|b| b.id == id).unwrap().bounds;
+            let (_, top, w, h) = m.canvas();
+            assert_eq!(
+                top + h,
+                l.status.unwrap().top - if strip { 64. } else { 0. }
+            );
+            assert_eq!(hit(&m, 26., top + h / 2.), Some(Previous));
+            assert_eq!(hit(&m, w - 26., top + h / 2.), Some(Next));
+            assert_eq!(hit(&m, w / 2., top + h / 2.), None);
+            if info {
+                assert_eq!(hit(&m, width - 26., top + h / 2.), None);
+            }
+            for id in [Strip, Details, Zoom, Fullscreen] {
+                assert!(bounds(id).top >= l.status.unwrap().top);
+            }
+            if width >= 620. {
+                for id in [Left, Right, Delete] {
+                    assert!(bounds(id).bottom <= TITLE_HEIGHT);
+                }
+            }
+            for (i, first) in l.controls.iter().enumerate() {
+                for other in &l.controls[..i] {
+                    let (a, b) = (first.bounds, other.bounds);
+                    assert!(
+                        a.left >= b.right
+                            || a.right <= b.left
+                            || a.bottom <= b.top
+                            || a.top >= b.bottom,
+                        "overlap at {width}: {:?} {:?}",
+                        first.id,
+                        other.id
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn hidden_arrows_leave_the_canvas_interactive_and_windowed_footer_available() {
+    let mut m = Model {
+        can_prev: false,
+        ..model()
+    };
+    let mid = m.canvas().1 + m.canvas().3 * 0.5;
+    assert_eq!(hit(&m, 26., mid), None);
+    assert_eq!(hit(&m, m.w - 26., mid), Some(Button::Next));
+    m.chrome = false;
+    assert_eq!(hit(&m, m.w - 26., mid), None);
+    assert_eq!(hit(&m, 26., m.h - 21.), Some(Button::Strip));
+    assert_eq!(hit(&m, 62., m.h - 21.), Some(Button::Details));
+    assert_eq!(hit(&m, m.w - 26., m.h - 21.), Some(Button::Fullscreen));
+    assert!(
+        !Layout::new(&m)
+            .controls
+            .iter()
+            .any(|b| matches!(b.id, Button::Previous | Button::Next))
+    );
+}
+
+#[test]
+fn only_the_targeted_side_arrow_is_drawn() {
+    use Button::*;
+    for fullscreen in [false, true] {
+        let mut m = Model {
+            fullscreen,
+            ..model()
+        };
+        let layout = Layout::new(&m);
+        let shown = |m: &Model<'_>| {
+            layout
+                .controls
+                .iter()
+                .filter(|b| matches!(b.id, Previous | Next) && b.visible(m))
+                .map(|b| b.id)
+                .collect::<Vec<_>>()
+        };
+        let (_, top, width, h) = m.canvas();
+        assert!(shown(&m).is_empty());
+        for (x, id) in [(26., Previous), (width - 26., Next)] {
+            m.hover = hit(&m, x, top + h / 2.);
+            assert_eq!(shown(&m), [id]);
+            m.hover = hit(&m, width / 2., top + h / 2.);
+            assert!(shown(&m).is_empty());
+            m.focus = Some(id);
+            assert_eq!(shown(&m), [id]);
+            m.focus = None;
+        }
+    }
+}
+
+#[test]
+fn both_builtin_themes_have_a_neutral_surround() {
+    let mut m = model();
+    for dark in [false, true] {
+        m.dark = dark;
+        let p = Palette::new(dark);
+        for color in [
+            p.title, p.panel, p.text, p.muted, p.disabled, p.hover, p.pressed, p.edge,
+        ] {
+            let [_, r, g, b] = color.to_be_bytes();
+            assert_eq!([r, g, b], [r; 3]);
+        }
+        let [_, r, g, b] = p.accent.to_be_bytes();
+        assert!(b > g && g > r, "active controls keep the blue accent");
+        let canvas = background(&m);
+        assert_eq!(canvas.r, canvas.g);
+        assert_eq!(canvas.g, canvas.b);
+        if dark {
+            assert!(p.title > 0x202020 && p.title < p.panel);
+            assert!(canvas.r > draw::color(p.panel, false).r && canvas.r < 0.2);
+        }
+    }
 }

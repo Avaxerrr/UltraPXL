@@ -754,6 +754,82 @@ fn inspection_overlays_reject_stale_data_and_resample_current_photo() {
 }
 
 #[test]
+#[ignore = "set ULTRAPXL_STRIP_DIR to a folder of at least nine local JPEGs, including large images"]
+fn jpeg_strip_populates_all_nine_slots() {
+    let path = PathBuf::from(std::env::var_os("ULTRAPXL_STRIP_DIR").unwrap());
+    let mut files: Vec<_> = std::fs::read_dir(path)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension().is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg")
+            })
+        })
+        .collect();
+    files.sort();
+    files.truncate(9);
+    assert_eq!(files.len(), 9);
+    let mut v = Viewer::new(null_mut(), false);
+    v.thumbnails = true;
+    v.resize(1200, 800, 96, false);
+    v.open(files[0].clone());
+    settle(&mut v);
+    v.gallery.set_custom_order(files);
+    v.refresh_extras();
+    assert_eq!(v.extras.tiles.len(), 9);
+    let start = Instant::now();
+    loop {
+        v.extras.drain();
+        let missing: Vec<_> = v
+            .extras
+            .tiles
+            .iter()
+            .filter(|t| t.image.is_none())
+            .map(|t| t.delta)
+            .collect();
+        if v.extras.tiles.iter().all(|t| !t.pending) {
+            assert!(missing.is_empty(), "Missing offsets {missing:?}");
+            eprintln!("All nine thumbnails ready after {:?}", start.elapsed());
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "Missing offsets {missing:?}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn unavailable_strip_slot_finishes_without_displacing_its_neighbors() {
+    let mut v = Viewer::new(null_mut(), false);
+    v.thumbnails = true;
+    v.resize(1200, 800, 96, false);
+    v.open(sample("grid.png"));
+    settle(&mut v);
+    v.gallery.set_custom_order(vec![
+        sample("grid.png"),
+        sample("missing.jpeg"),
+        sample("grid.bmp"),
+    ]);
+    v.refresh_extras();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while v.extras.tiles.iter().any(|t| t.pending) {
+        v.extras.drain();
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    let tiles = &v.extras.tiles;
+    assert_eq!(tiles.len(), 3);
+    assert!(tiles[0].image.is_some() && tiles[2].image.is_some());
+    assert!(tiles[1].image.is_none());
+    let m = v.model();
+    let (_, top, _, height) = m.canvas();
+    assert_eq!(m.tile_at(m.w / 2., top + height + 34.), Some(1));
+}
+
+#[test]
 fn strip_refits_visible_slots_and_receives_every_worker_reply() {
     let mut v = Viewer::new(null_mut(), false);
     v.info = true;
@@ -797,4 +873,21 @@ fn strip_refits_visible_slots_and_receives_every_worker_reply() {
     v.resize(1200, 800, 96, false);
     assert!(v.extras.tiles.is_empty());
     assert!(!v.model().on_strip(600., 750.));
+}
+
+#[test]
+fn footer_uses_cached_file_size_and_only_updates_changed_ram_labels() {
+    let mut v = Viewer::new(null_mut(), true);
+    v.resize(1200, 800, 96, false);
+    v.open(sample("grid.bmp"));
+    settle(&mut v);
+    let before = v.model().canvas();
+    assert_eq!(v.model().file_size, "78 B");
+    assert!(v.model().memory.is_empty());
+    assert!(v.update_memory("RAM  123 MiB".into()));
+    assert!(!v.update_memory("RAM  123 MiB".into()));
+    assert_eq!(v.model().memory, "RAM  123 MiB");
+    assert!(v.update_memory(String::new()));
+    assert!(v.model().memory.is_empty());
+    assert_eq!(v.model().canvas(), before);
 }
