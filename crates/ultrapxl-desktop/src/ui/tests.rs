@@ -160,11 +160,7 @@ fn directwrite_measures_actual_labels_for_the_smallest_layout() {
     let text = Text::new().unwrap();
     for (label, style, available) in [
         ("UltraPXL", Style::Label, 84.),
-        (
-            "Drop a photo or video anywhere in this window",
-            Style::Body,
-            320.,
-        ),
+        ("Drop a photo, video or audio file here", Style::Body, 320.),
         ("Open file", Style::Label, 110.),
         ("1600%", Style::Label, 58.),
     ] {

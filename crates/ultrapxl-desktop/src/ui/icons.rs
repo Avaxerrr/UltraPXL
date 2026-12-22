@@ -24,7 +24,7 @@ pub(super) fn logo(p: &Paint<'_>, x: f32, y: f32) -> Result<()> {
     )
 }
 
-/// A framed alpine dusk with the same two ridgelines as the app mark.
+/// The app mark's ridgelines, a play symbol in the sun and a waveform reflected in the lake.
 pub(super) fn illustration(p: &Paint<'_>, x: f32, y: f32, c: &super::Palette) -> Result<()> {
     let at = |u: f32, v: f32| (x + u, y + v);
     let card = rect(x - 72., y - 40., 144., 80.);
@@ -34,7 +34,9 @@ pub(super) fn illustration(p: &Paint<'_>, x: f32, y: f32, c: &super::Palette) ->
     for (u, v) in [(-52., -15.), (-12., -27.), (5., -18.), (49., -24.)] {
         p.dot(x + u, y + v, 1., 0x98d7ff);
     }
-    p.dot(x + 29., y - 11., 12., 0xffdeb0);
+    let sun_x = x + 29.;
+    p.dot(sun_x, y - 14., 12., 0xffdeb0);
+    p.polygon(&[at(26., -20.), at(35.5, -14.5), at(26., -9.)], 0x173961)?;
     p.polygon(
         &[
             at(-66., 4.),
@@ -91,8 +93,14 @@ pub(super) fn illustration(p: &Paint<'_>, x: f32, y: f32, c: &super::Palette) ->
     )?;
     p.fill(rect(x - 66., y + 15., 132., 19.), 4., 0x21588a);
     p.fill(rect(x - 66., y + 15., 132., 5.), 0., 0x21588a);
-    for (u, v, w) in [(9., 17., 36.), (18., 22., 20.), (24., 27., 7.)] {
-        p.fill(rect(x + u, y + v, w, 2.), 1., 0x9bd8ff);
+    let reflection = [2., 4., 8., 5., 10., 6., 15., 9., 4., 8., 11., 5., 2.];
+    for (i, height) in reflection.into_iter().enumerate() {
+        let cx = sun_x + (i as f32 - 6.) * 4.;
+        p.fill(
+            rect(cx - 1.2, y + 24.5 - height / 2., 2.4, height),
+            1.2,
+            0x9bd8ff,
+        );
     }
     Ok(())
 }

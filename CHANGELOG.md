@@ -6,6 +6,7 @@ These are development previews. The version numbers identify builds used in test
 
 ## Unreleased
 
+- Updated the welcome illustration with a play symbol in the sun and a waveform in the lake.
 - Added a dedicated audio player with album artwork, waveform seeking, a queue, shuffle, repeat, mini player and Windows media controls. Audio playback uses the optional mpv runtime and continues when minimized.
 - Added local M3U, M3U8 and CUE support, synchronized LRC lyrics, a ten-band equalizer, ReplayGain, output selection, gapless queueing, optional crossfade, a spectrum display and a sleep timer. Photo and movie folders exclude music by default.
 

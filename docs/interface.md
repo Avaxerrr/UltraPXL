@@ -6,7 +6,7 @@ See [input defaults](#input-defaults) for shortcuts. For manual checks on real d
 
 ## Appearance and controls
 
-The viewer, thumbnail strip, information panel, right-click menu, Settings and F1 guide use neutral gray surfaces. Blue accents, checkmarks and short bars identify active controls and selections. The logo, app icon and opening illustration retain their colors. A dot accompanies the temporary camera preview label while RAW development runs. Playback errors use an exclamation mark.
+The viewer, thumbnail strip, information panel, right-click menu, Settings and F1 guide use neutral gray surfaces. Blue accents, checkmarks and short bars identify active controls and selections. The logo, app icon and opening illustration retain their colors across themes. On the welcome screen, a play symbol in the sun and a waveform reflected in the lake hint at video and audio support. A dot accompanies the temporary camera preview label while RAW development runs. Playback errors use an exclamation mark.
 
 Use **Ctrl+,** to preview a theme in Settings. Save applies the changes. Cancel, the close button or Escape discards them. Invalid slideshow intervals and conflicting shortcut assignments show feedback in the dialog. **F1** opens a scrollable list of the current bindings. Windows still handles menu tracking, common file and print dialogs, file properties and shell confirmations.
 
