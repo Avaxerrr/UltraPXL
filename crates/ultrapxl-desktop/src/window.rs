@@ -41,13 +41,16 @@ use actions::{dispatch, menu, open, slides};
 
 mod hold;
 
+mod audio;
 mod pointer;
 mod preview;
+mod transport;
 mod video;
 use pointer::{hit_test, local, point, pointer_move};
 
 struct App {
     viewer: Viewer,
+    music: Option<transport::Transport>,
     renderer: Renderer,
     prefs: Settings,
     restore: Option<WINDOWPLACEMENT>,
@@ -170,10 +173,15 @@ fn refresh(hwnd: HWND) {
     unsafe {
         KillTimer(hwnd, VIDEO_CLICK);
     }
-    if with(|a| a.viewer.mini && (a.viewer.video().is_none() || a.viewer.error.is_some())) {
+    if with(|a| {
+        a.viewer.mini
+            && a.viewer.audio.is_none()
+            && (a.viewer.video().is_none() || a.viewer.error.is_some())
+    }) {
         fullscreen(hwnd);
     }
     video::sync(hwnd);
+    audio::sync(hwnd);
     update_title(hwnd);
     // Don't spend a synchronized present drawing the old image just to
     // flash an opening label. READY always schedules the new image at once.
@@ -277,6 +285,9 @@ fn paint(hwnd: HWND) {
 // guarantees message-specific pointer validity for the duration of the call.
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
+        if audio::handle(hwnd, msg, wp, lp) {
+            return 0;
+        }
         match msg {
             WM_NCCALCSIZE => {
                 if wp != 0 && IsZoomed(hwnd) != 0 && !with(|a| a.viewer.fullscreen) {
@@ -409,7 +420,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 dimensions(hwnd);
             }
             WM_DROPFILES => {
-                if let Some(path) = shell::dropped(wp as _) {
+                let paths = shell::dropped(wp as _);
+                if paths.len() > 1 {
+                    hold::cancel(hwnd);
+                    slides(hwnd, false);
+                    with(|a| a.viewer.open_queue(paths));
+                    refresh(hwnd);
+                } else if let Some(path) = paths.into_iter().next() {
                     if with(|a| a.viewer.video().is_some_and(|v| v.ready))
                         && runtime::video::subtitle(&path)
                     {
@@ -812,6 +829,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 with(|a| {
                     a.viewer.save_playback(&mut a.prefs.playback);
                     Settings {
+                        listening: a.viewer.listening,
                         dark: a.viewer.dark,
                         speed: a.viewer.speed,
                         bounds: Some(p.rcNormalPosition),
@@ -836,7 +854,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     0
 }
 
-pub fn run(path: Option<PathBuf>) -> Result<()> {
+pub fn run(paths: Vec<PathBuf>) -> Result<()> {
     // SAFETY: initialize the native window and run all UI and COM work on
     // the calling STA. Worker messages contain no borrowed memory.
     unsafe {
@@ -889,18 +907,18 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
             return Err(Error::from_thread());
         }
         let mut viewer = Viewer::new(hwnd, prefs.dark);
+        viewer.listening = prefs.listening;
         viewer.load_playback(prefs.playback);
         viewer.contrast = ui::high_contrast();
         viewer.workers.watch_folders();
         viewer.configure(&prefs);
-        if let Some(path) = path {
-            viewer.open(path);
-        }
+        viewer.open_queue(paths);
         let mut renderer = Renderer::new()?;
         renderer.display.refresh(hwnd, false);
         APP.with(|slot| {
             *slot.borrow_mut() = Some(App {
                 viewer,
+                music: None,
                 renderer,
                 prefs,
                 restore: None,
@@ -936,6 +954,7 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        runtime::shutdown_players();
     }
     Ok(())
 }

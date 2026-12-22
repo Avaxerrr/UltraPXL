@@ -1,6 +1,8 @@
 //! Small, version-independent preferences. No file names are stored.
+mod audio;
 mod positions;
 use crate::commands::Shortcuts;
+pub use audio::Listening;
 pub use positions::Positions;
 use std::{fs, path::PathBuf, time::Duration};
 use windows_sys::{
@@ -124,6 +126,7 @@ impl Default for Playback {
 #[derive(Clone, Copy)]
 pub struct Settings {
     pub playback: Playback,
+    pub listening: Listening,
     pub dark: bool,
     pub wheel: bool,
     pub raw_preview: bool,
@@ -177,6 +180,7 @@ impl Settings {
     pub(crate) fn parse(text: &str, dark: bool) -> Self {
         let mut settings = Self {
             playback: Playback::default(),
+            listening: Listening::default(),
             dark,
             wheel: false,
             raw_preview: true,
@@ -199,6 +203,9 @@ impl Settings {
         let mut follow = None;
         for line in text.lines() {
             match line.split_once('=') {
+                Some(("listening", v)) => {
+                    settings.listening = Listening::parse(v).unwrap_or_default()
+                }
                 Some(("video_software", v)) => settings.playback.software = v == "true",
                 Some(("video_caption_size", v)) => {
                     if let Ok(size @ 50..=200) = v.parse() {
@@ -363,6 +370,9 @@ impl Settings {
                 "video_volume={}\nvideo_muted={}\nvideo_rate={}\nvideo_remember={}\nvideo_after={after}\nvideo_skip={}\nvideo_precise={}\n",
                 playback.volume.min(100), playback.muted, playback.rate, playback.remember, playback.skip, playback.precise
             ));
+        }
+        if self.listening != Listening::default() {
+            text.push_str(&format!("listening={}\n", self.listening.encode()));
         }
         self.shortcuts.write(&mut text);
         text

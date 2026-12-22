@@ -10,6 +10,7 @@ pub struct Tile {
     pub image: Option<Arc<Image>>,
     pub pending: bool,
     pub video: bool,
+    pub audio: bool,
 }
 /// Exact 8-bit working-space counts. Fully transparent samples have
 /// no recoverable color. The last channel is Rec. 709 luma.
@@ -232,6 +233,9 @@ fn spawn() -> Mailbox<Job> {
             }
             let policy = budget();
             let limit = thumbnail_limit(policy);
+            if super::audio::song(path) {
+                continue;
+            }
             let image = if video::supported(path) {
                 strip.thumbnail(path, &job.cancel)
             } else if ultrapxl_image::camera_raw(path) {
@@ -312,6 +316,7 @@ impl Extras {
                         image: None,
                         pending: true,
                         video: video::supported(item),
+                        audio: super::audio::song(item),
                     });
                 }
             }

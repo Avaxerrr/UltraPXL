@@ -2,10 +2,7 @@
 //! are written to disk unless the user accepts the Save As dialog.
 use super::*;
 use ultrapxl_image::{Cancellation, Decoder, Frame};
-use windows_sys::Win32::{
-    Foundation::{ERROR_BAD_PIPE, ERROR_BROKEN_PIPE, ERROR_PIPE_LISTENING},
-    Storage::FileSystem::PIPE_ACCESS_INBOUND,
-};
+use windows_sys::Win32::Foundation::{ERROR_BAD_PIPE, ERROR_BROKEN_PIPE, ERROR_PIPE_LISTENING};
 
 const LIMIT: usize = 160 << 20;
 pub enum Output {
@@ -47,7 +44,7 @@ impl Capture {
     }
 
     pub fn start(window: usize, save: bool) -> io::Result<(Self, Value)> {
-        let (name, pipe) = png_pipe()?;
+        let (name, pipe) = output_pipe(256 << 10, "png")?;
         let task = Self::spawn(window, move |token| {
             let Some(png) = read_png(pipe, token) else {
                 return Output::Failed;
@@ -81,33 +78,6 @@ impl Capture {
         }
         self.result.try_recv().ok()
     }
-}
-
-pub(crate) fn png_pipe() -> io::Result<(String, File)> {
-    let name = format!(
-        r"\\.\pipe\UltraPXL-{:032x}.png",
-        windows::core::GUID::new()
-            .map_err(io::Error::other)?
-            .to_u128()
-    );
-    // SAFETY: this one-shot, local-only pipe transfers to File on success.
-    let pipe = unsafe {
-        let h = CreateNamedPipeW(
-            crate::shell::wide(&name).as_ptr(),
-            PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
-            PIPE_REJECT_REMOTE_CLIENTS,
-            1,
-            0,
-            256 << 10,
-            0,
-            std::ptr::null(),
-        );
-        if h == INVALID_HANDLE_VALUE {
-            return Err(io::Error::last_os_error());
-        }
-        File::from_raw_handle(h)
-    };
-    Ok((name, pipe))
 }
 
 fn read_png(mut pipe: File, token: &Cancellation) -> Option<Vec<u8>> {
@@ -180,7 +150,7 @@ mod tests {
                 assert_eq!(cmd[2], "video");
                 std::thread::sleep(Duration::from_millis(20));
                 let name = cmd[1].as_str().unwrap();
-                let mut writer = OpenOptions::new().write(true).open(name).unwrap();
+                let mut writer = std::fs::OpenOptions::new().write(true).open(name).unwrap();
                 writer
                     .write_all(&bytes[..bytes.len() - usize::from(partial)])
                     .unwrap();

@@ -3,6 +3,8 @@ use super::*;
 fn model() -> Model<'static> {
     Model {
         video: None,
+        audio: None,
+        mini: false,
         linear: None,
         reference: None,
         probe: None,
@@ -444,5 +446,70 @@ fn movie_transport_fits_each_width_and_leaves_fullscreen_clear() {
         m.chrome = false;
         assert_eq!(m.canvas(), (0., 0., m.w, m.h));
         assert!(Layout::new(&m).controls.is_empty());
+    }
+}
+
+#[test]
+fn listening_controls_remain_separate_and_reachable() {
+    use crate::commands::audio::{Action, Panel};
+    use crate::viewer::audio::Player;
+    let mut player = Player::open(
+        0,
+        "song.mp3".into(),
+        Default::default(),
+        Default::default(),
+        vec!["song.mp3".into()],
+    );
+    for panel in [Panel::None, Panel::Equalizer, Panel::Lyrics, Panel::Queue] {
+        player.panel = panel;
+        for (w, h) in [
+            (360., 300.),
+            (440., 300.),
+            (480., 270.),
+            (590., 360.),
+            (620., 510.),
+            (730., 480.),
+            (850., 460.),
+            (1080., 640.),
+            (1500., 960.),
+        ] {
+            let m = Model {
+                w,
+                h,
+                mini: h < 300.,
+                fullscreen: h < 300.,
+                ..model()
+            };
+            let layout = audio::Layout::new(&m, &player);
+            for (i, &(id, r)) in layout.items.iter().enumerate() {
+                assert!(
+                    r.left >= 0. && r.right <= w && r.top >= 0. && r.bottom <= h,
+                    "{w} {h} {panel:?} {id:?}"
+                );
+                for &(other, s) in layout.items.iter().skip(i + 1) {
+                    assert!(
+                        r.right <= s.left
+                            || s.right <= r.left
+                            || r.bottom <= s.top
+                            || s.bottom <= r.top,
+                        "{w} {h} {panel:?} {id:?} {other:?}"
+                    );
+                }
+                assert_eq!(
+                    layout.hit((r.left + r.right) / 2., (r.top + r.bottom) / 2.),
+                    Some(id)
+                );
+            }
+            for action in [
+                Action::Toggle,
+                Action::Next,
+                Action::Prev,
+                Action::Menu,
+                Action::Seek,
+                Action::Mute,
+            ] {
+                assert!(layout.items.iter().any(|(a, _)| *a == action))
+            }
+        }
     }
 }

@@ -7,6 +7,9 @@ mod watch;
 pub(crate) use files::local_revision;
 use files::speculative_revision;
 pub use files::{Revision, revision};
+pub mod audio;
+mod media;
+pub(crate) use media::shutdown_players;
 pub mod playback;
 pub mod precision;
 pub mod video;
@@ -140,7 +143,7 @@ pub(crate) fn memory_counters()
 
 pub(crate) fn resident_memory() -> Option<String> {
     let mut total = memory_counters()?;
-    video::include_players(&mut total);
+    media::include_players(&mut total);
     Some(if total.PrivateWorkingSetSize > 0 {
         format!("RAM  {} MiB", total.PrivateWorkingSetSize.div_ceil(1 << 20))
     } else {
@@ -202,7 +205,7 @@ fn decode(
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub struct Order(pub SortBy, pub bool);
+pub struct Order(pub SortBy, pub bool, pub bool);
 
 impl Order {
     // Use the data Windows supplied during enumeration. Sorting a network
@@ -222,7 +225,10 @@ impl Order {
                 continue;
             }
             let file = entry.path();
-            if !supported(&file) && file != path && !(movies && video::supported(&file)) {
+            if !supported(&file)
+                && file != path
+                && !(movies && (video::supported(&file) || (self.2 && audio::song(&file))))
+            {
                 continue;
             }
             visit(&file, &entry);
@@ -311,6 +317,7 @@ impl Workers {
                             .map(PathBuf::as_path)
                     }
                     && !video::supported(next)
+                    && !audio::song(next)
                 {
                     let _ = hint.set(next.to_owned());
                 }
@@ -411,6 +418,9 @@ impl Workers {
     }
     pub fn thin(&self) {
         self.photos.thin();
+    }
+    pub fn stop_photos(&self) {
+        self.photos.stop();
     }
     pub fn discard(&self) {
         self.photos.discard();

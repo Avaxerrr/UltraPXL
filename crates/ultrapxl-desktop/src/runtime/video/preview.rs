@@ -8,8 +8,12 @@ use ultrapxl_image::{Cancellation, Decoder, Frame};
 pub const UPDATED: u32 = WM_APP + 23;
 const HOVER_SIDE: usize = 192;
 const STRIP_SIDE: usize = 128;
+pub(crate) fn artwork(path: &Path, cancel: &Cancellation) -> Option<Frame> {
+    Player::start(512)?.extract(path, Some(0.), cancel)
+}
 
 struct Player {
+    side: usize,
     child: TrackedChild,
     ipc: File,
     path: PathBuf,
@@ -27,31 +31,33 @@ impl Player {
         let filter = format!(
             "--vf=lavfi=[scale={side}:{side}:force_original_aspect_ratio=decrease:reset_sar=1,format=bgra]"
         );
-        let child = player_command()
-            .ok()?
-            .stdin(Stdio::from(client))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .args([
-                "--input-ipc-client=fd://0",
-                "--idle=yes",
-                "--pause",
-                "--vo=null",
-                "--no-audio",
-                "--no-sub",
-                "--no-autoload-files",
-                "--keep-open=yes",
-                "--vd-lavc-threads=2",
-                "--demuxer-max-bytes=4MiB",
-                "--demuxer-max-back-bytes=0",
-                "--screenshot-format=png",
-                "--screenshot-png-compression=1",
-            ])
-            .arg(filter)
-            .spawn()
-            .ok()?;
+        let child = TrackedChild::spawn(
+            player_command()
+                .ok()?
+                .stdin(Stdio::from(client))
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .args([
+                    "--input-ipc-client=fd://0",
+                    "--idle=yes",
+                    "--pause",
+                    "--vo=null",
+                    "--no-audio",
+                    "--no-sub",
+                    "--no-autoload-files",
+                    "--keep-open=yes",
+                    "--vd-lavc-threads=2",
+                    "--demuxer-max-bytes=4MiB",
+                    "--demuxer-max-back-bytes=0",
+                    "--screenshot-format=png",
+                    "--screenshot-png-compression=1",
+                ])
+                .arg(filter),
+        )
+        .ok()?;
         Some(Self {
-            child: TrackedChild::new(child),
+            side,
+            child,
             ipc,
             path: PathBuf::new(),
         })
@@ -63,20 +69,19 @@ impl Player {
         seconds: Option<f64>,
         cancel: &Cancellation,
     ) -> Option<Frame> {
-        let side = if let Some(t) = seconds {
+        let side = self.side;
+        if let Some(t) = seconds {
             if self.path == path {
                 send(&mut self.ipc, json!(["seek", t, "absolute+exact"])).ok()?;
             } else {
                 self.load(path, &t.to_string())?;
             }
-            HOVER_SIDE
         } else {
             self.load(path, "15%")?;
-            STRIP_SIDE
         };
         let deadline = Instant::now() + Duration::from_secs(3);
-        // Use a fresh pipe for each PNG. The server's 256 KiB buffer can
-        // hold the entire 192x192 RGBA frame even when poorly compressed.
+        // The one-shot pipe holds a complete frame, including PNG overhead.
+        let capacity = (side * side * 5).max(256 << 10);
         let mut snapshot = None;
         let mut pending = Vec::new();
         while cancel.current() && Instant::now() < deadline {
@@ -101,7 +106,7 @@ impl Player {
                 match v["event"].as_str() {
                     Some("end-file") if v["reason"] != "stop" => return None,
                     Some("playback-restart") if snapshot.is_none() => {
-                        let (name, file) = capture::png_pipe().ok()?;
+                        let (name, file) = output_pipe(capacity as u32, "png").ok()?;
                         send(&mut self.ipc, json!(["screenshot-to-file", name, "video"])).ok()?;
                         snapshot = Some(file);
                     }
@@ -109,7 +114,7 @@ impl Player {
                     None if snapshot.is_some() => {
                         let mut file = snapshot.take()?;
                         let n = available(&file).ok()?;
-                        if !(1..=256 << 10).contains(&n) {
+                        if !(1..=capacity).contains(&n) {
                             return None;
                         }
                         let mut bytes = vec![0; n];

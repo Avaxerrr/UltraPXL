@@ -111,7 +111,30 @@ See [key mappings](../crates/ultrapxl-desktop/src/commands/shortcuts.rs) and [ac
 
 The [settings dialog](../crates/ultrapxl-desktop/src/settings.rs) supports 21 editable actions with Ctrl and Shift modifiers. Duplicate assignments are rejected. Alternative keys for fullscreen, image information and clockwise rotation follow the default bindings. Custom assignments take priority. Reset shortcuts restores the default bindings. The arrows, Page Up and Page Down, Home and End, + and −, Space, Escape, Delete, Alt+Enter, F1 and menu keys remain fixed.
 
-### Video playback
+### Audio playback
+
+Install the [optional runtime](../CONTRIBUTING.md#video-setup), then open or drop a [local track or playlist](formats.md#local-audio). A single song starts a naturally sorted queue of music in its folder. Drop multiple songs together or supply multiple song paths on the command line for an explicit queue. Minimize to keep listening. Windows media controls can show the current title and artist and control playback.
+
+| Task | Controls |
+| --- | --- |
+| Play, pause or replay | **Space**, **K** or the center button. **Home** or **0** seeks to the beginning. |
+| Previous or next | **P / N**, **Page Up / Page Down**, **Ctrl+Left / Right**, mouse side buttons or media keys. Manual steps wrap. Automatic playback stops at the end unless repeat is on. |
+| Seek | Click the waveform or drag to a time and release. Use **Left / Right** or wheel over the timeline. Choose a step in **⋯ → Seek interval**. A simple line remains available during analysis and for long tracks. |
+| Volume | **M** mutes. Use **Up / Down**, the mouse wheel or the volume slider. The center mark is 100%. Digital gain up to 200% can distort loud recordings. A new profile starts audio at 60%. Saved levels are capped at 100%. Movie sound preferences are independent. |
+| Rate | Click the speed or choose **⋯ → Playback speed** for 0.25× through 4×. **[ / ]** adjust by 0.05×. |
+| Queue | **Q** opens the queue. Click a track to play it, Shift+click to play it next, use arrows to reorder, or remove another entry with ×. Wheel to scroll. **⋯ → Manage queue** adds one song, inserts it next or keeps only the current item. Edits last for this queue and never rewrite the original list. |
+| Shuffle and repeat | **S** shuffles the queue with the current track first. Previous retraces that order. **R** cycles off, repeat one and repeat queue. |
+| Lyrics | **L** shows embedded lyric text or a matching local file such as `Song.lrc`. Timed lines highlight as they play. Click a timed line to seek. Scrolling pauses automatic following until you click a timed line or reopen the panel. |
+| Equalizer | **E** opens ten bands from 31 Hz to 16 kHz. Click, drag or wheel a band within ±12 dB. The **⋯** menu offers presets. Boosted presets reduce the input level to leave headroom. |
+| Output and transitions | Use **⋯ → Audio output** to select a device for this session. **ReplayGain** uses track or album tags when present. **Track transitions** defaults to gapless queueing. Choose 2–12 seconds for overlapping fades. The overlap is shortened for short tracks. |
+| Display | **V** toggles a spectrum computed from the source before effects. Allow room below the track details. **F8** toggles a floating mini player. **F11** toggles fullscreen. **Esc** restores the window or dismisses a panel. Tab and Enter reach audio controls. |
+| Sleep | **⋯ → Sleep timer** pauses playback after 5–120 minutes. Choose **Off** to cancel. |
+
+Photo and video browsing skips music by default. To include songs in later folder opens, use **⋯ → Manage queue → Browse all media types on next open**. Manual previous and next can then switch between songs, images and movies. Automatic music transitions still seek the next song. The current queue stays intact when you change the setting.
+
+For eligible local files the player looks for embedded artwork, then cover.jpg, folder.jpg, cover.png or folder.png. A record illustration appears if none is available. Waveforms and spectrum use a background analysis pass for tracks up to 30 minutes. Low memory, remote files or slow decoding can leave just the seek bar. Playback continues independently.
+
+## Video playback
 
 Install the [optional video runtime](../CONTRIBUTING.md#video-setup) for this development build. Open a movie from the file picker, drop it on the window or pass its path on the command line. Left and Right still change files. Playback starts muted on first use. A normal close saves the time display, skip interval, mute state, volume up to 100% and playback speed for next time. Minimizing pauses playback and restoring resumes it if it was playing.
 

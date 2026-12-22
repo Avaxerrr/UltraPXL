@@ -77,11 +77,16 @@ pub fn open(hwnd: HWND, subtitles: bool) -> Option<PathBuf> {
         .map(|x| format!("*.{x}"))
         .collect::<Vec<_>>()
         .join(";");
+    let audio = crate::runtime::audio::EXTENSIONS
+        .iter()
+        .map(|e| format!("*.{e}"))
+        .collect::<Vec<_>>()
+        .join(";");
     let filter = if subtitles {
         wide("Subtitles\0*.srt;*.ass;*.ssa;*.vtt;*.sub;*.idx;*.sup\0")
     } else {
         wide(format!(
-            "Photos and videos\0{patterns};{video}\0Images\0{patterns}\0Videos\0{video}\0All files\0*.*\0"
+            "All supported media\0{patterns};{video};{audio}\0Audio and playlists\0{audio}\0Images\0{patterns}\0Videos\0{video}\0All files\0*.*\0"
         ))
     };
     let mut spec = OPENFILENAMEW {
@@ -93,7 +98,7 @@ pub fn open(hwnd: HWND, subtitles: bool) -> Option<PathBuf> {
         lpstrTitle: if subtitles {
             w!("Load subtitles")
         } else {
-            w!("Open photo or video")
+            w!("Open media")
         },
         Flags: OFN_FILEMUSTEXIST
             | OFN_PATHMUSTEXIST
@@ -155,14 +160,29 @@ fn from_buffer(mut data: Vec<u16>) -> PathBuf {
     std::ffi::OsString::from_wide(&data).into()
 }
 
-pub fn dropped(drop: HDROP) -> Option<PathBuf> {
-    // SAFETY: WM_DROPFILES transfers one HDROP. Always release it once read.
+pub fn dropped(drop: HDROP) -> Vec<PathBuf> {
+    // SAFETY: WM_DROPFILES transfers one HDROP. Read the paths while the
+    // handle is owned by this call, then release it exactly once.
     unsafe {
-        let len = DragQueryFileW(drop, 0, null_mut(), 0);
-        let mut data = vec![0; len as usize + 1];
-        let got = DragQueryFileW(drop, 0, data.as_mut_ptr(), len + 1);
+        let count = DragQueryFileW(drop, u32::MAX, null_mut(), 0);
+        let mut files = Vec::new();
+        for index in 0..count {
+            let len = DragQueryFileW(drop, index, null_mut(), 0);
+            let mut data = vec![0; len as usize + 1];
+            if DragQueryFileW(drop, index, data.as_mut_ptr(), len + 1) == 0 {
+                continue;
+            }
+            let path = from_buffer(data);
+            let audio = crate::runtime::audio::song(&path);
+            if audio || files.is_empty() {
+                files.push(path)
+            }
+            if !audio && files.len() == 1 && index == 0 {
+                break;
+            }
+        }
         DragFinish(drop);
-        (got != 0).then(|| from_buffer(data))
+        files
     }
 }
 

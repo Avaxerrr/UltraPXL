@@ -63,6 +63,14 @@ The current TIFF page or ICO entry travels with [the frame](../crates/ultrapxl-i
 - Pausing and minimizing stop automatic advancement. A period keypress permits one worker reply and leaves the player paused. The selected still, displayed frame, one pending frame, composition buffers and codec memory can coexist. The 48 MiB limit is per canvas. Playback errors leave the available image visible. An APNG may have a separate static poster.
 - A repaint can arm the timer for a queued arrow tap only once. Animation frames or metadata updates must never indefinitely postpone a discrete step.
 
+### Local audio
+
+[Listening state](../crates/ultrapxl-desktop/src/viewer/audio.rs) owns a queue independently of the image gallery. A direct track starts while the folder is enumerated. Playlists are parsed off the UI thread. Queue indices preserve duplicate tracks and shuffled history. Only the selected path is reflected into the gallery for the native title and file actions. Photo preloading excludes songs.
+
+The [audio worker](../crates/ultrapxl-desktop/src/runtime/audio.rs) shares [private IPC, process accounting and launch policy](../crates/ultrapxl-desktop/src/runtime/media.rs) with video. Audio disables video output and the player window. Normal transitions prequeue one file on the same connection. A crossfade temporarily keeps the outgoing process and adjusts both levels as the incoming clock advances. Manually changing tracks drops the old receiver and terminates the previous player. Windows media transport controls belong to the main window. Final cleanup closes admission to new player launches and terminates any registered helpers still running after the message loop exits.
+
+[Analysis](../crates/ultrapxl-desktop/src/runtime/audio/analysis.rs) uses cancellable low-priority mono PCM extraction at 8 kHz. A local pipe carries samples into 1,600 peak bins and twelve Goertzel bands per 50 ms. Eight revision-keyed summaries can remain in memory. A 25-second timeout, 30-minute source limit and memory checks bound extra work. Playback uses the original file independently. The optional player and its licensing and installation rules are shared with video.
+
 ### Local video
 
 The desktop [runtime](../crates/ultrapxl-desktop/src/runtime/video.rs) recognizes movie paths during the normal scan. The photo benchmark remains image-only. Predictions exclude movies. A [movie selection](../crates/ultrapxl-desktop/src/viewer/video.rs) clears photo pixels and exposes a transport immediately. A painted movie selection permits another ordered step while the player starts. Holding an arrow can pass through a movie without starting its decoder.

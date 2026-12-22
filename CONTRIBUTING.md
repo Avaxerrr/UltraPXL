@@ -19,6 +19,8 @@ Launch `.\target\release\UltraPXL.exe` without arguments for an empty window. To
 
 ### Video setup
 
+The same optional runtime enables [audio playback](docs/interface.md#audio-playback). For the generated [audio checks](docs/verification.md#local-audio-playback), run `.\tools\Test-Audio.ps1 -FFmpeg 'C:\Tools\ffmpeg.exe'` in PowerShell 7 with a recent full FFmpeg build. The test writes synthetic fixtures under `target`, routes test tones to null or file output and checks rapid closes of the release viewer using digital silence. Keep the generated files out of the distribution.
+
 For Windows x64, build the release and install 7-Zip. Run the [video setup script](tools/Install-Video.ps1) once from this checkout. In a portable preview run `.\Install-Video.ps1` from the extracted directory before installing or copying the viewer. Use `-SevenZip` to specify a different 7z.exe path and `-Release` to point to another built folder.
 
 ```powershell

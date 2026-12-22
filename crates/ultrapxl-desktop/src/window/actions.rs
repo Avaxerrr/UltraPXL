@@ -21,6 +21,9 @@ pub(super) fn open(hwnd: HWND, path: PathBuf) {
     refresh(hwnd);
 }
 pub(super) fn menu(hwnd: HWND) {
+    if with(|a| a.viewer.audio.is_some()) {
+        return audio::menu(hwnd);
+    }
     popup(hwnd, false)
 }
 fn popup(hwnd: HWND, transport: bool) {
@@ -172,9 +175,11 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
         | Click(Delete) => {
             slides(hwnd, false);
             if let Some(path) = with(|a| {
-                a.viewer
-                    .video()
-                    .and_then(|_| a.viewer.gallery.current().map(PathBuf::from))
+                if a.viewer.video().is_some() || a.viewer.audio.is_some() {
+                    a.viewer.gallery.current().map(PathBuf::from)
+                } else {
+                    None
+                }
             }) {
                 match cmd {
                     OpenWith => shell::open_with(hwnd, &path),

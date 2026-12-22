@@ -41,6 +41,7 @@ pub(super) enum Style {
     Meta,
     Label,
     Heading,
+    Icon,
 }
 
 struct Line {
@@ -79,6 +80,7 @@ impl Text {
             Style::Body => (14., DWRITE_FONT_WEIGHT_NORMAL),
             Style::Meta => (12., DWRITE_FONT_WEIGHT_NORMAL),
             Style::Label => (13., DWRITE_FONT_WEIGHT_SEMI_BOLD),
+            Style::Icon => (17., DWRITE_FONT_WEIGHT_NORMAL),
             Style::Heading => (24., DWRITE_FONT_WEIGHT_SEMI_BOLD),
         };
         let utf16: Vec<u16> = text.encode_utf16().collect();
@@ -87,7 +89,9 @@ impl Text {
         // The returned layout holds its own copy of the string.
         let layout = unsafe {
             let format = self.factory.CreateTextFormat(
-                if style == Style::Time {
+                if style == Style::Icon {
+                    w!("Segoe MDL2 Assets")
+                } else if style == Style::Time {
                     w!("Consolas")
                 } else {
                     w!("Segoe UI")

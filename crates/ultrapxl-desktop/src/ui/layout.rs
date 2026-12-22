@@ -89,7 +89,8 @@ impl Layout {
         if !m.fullscreen {
             for id in [Close, Maximize, Minimize, Menu, Open, Delete, Right, Left] {
                 if (m.empty && matches!(id, Open | Delete | Left | Right))
-                    || (m.video.is_some() && matches!(id, Delete | Left | Right))
+                    || ((m.video.is_some() || m.audio.is_some())
+                        && matches!(id, Delete | Left | Right))
                     || (m.w < 620. && matches!(id, Delete | Left | Right))
                 {
                     continue;
@@ -114,6 +115,9 @@ impl Layout {
                     l.title_end -= 8.;
                 }
             }
+        }
+        if m.audio.is_some() {
+            return l;
         }
         if m.empty || m.error.is_some() {
             let id = if m.empty { Open } else { Retry };

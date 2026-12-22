@@ -7,6 +7,7 @@ pub use inspection::{Placement, Probe, Reference};
 mod panels;
 
 pub(crate) mod adjustment;
+pub mod audio;
 mod icons;
 mod layout;
 #[cfg(test)]
@@ -57,6 +58,8 @@ pub enum Button {
 }
 
 pub struct Model<'a> {
+    pub audio: Option<&'a crate::viewer::audio::Player>,
+    pub mini: bool,
     pub video: Option<&'a crate::viewer::VideoStatus>,
     pub linear: Option<&'a ultrapxl_image::Linear>,
     pub reference: Option<&'a Reference>,
@@ -184,6 +187,17 @@ impl Ui {
         };
         let colors = m.contrast.map_or_else(|| Palette::new(m.dark), |c| c.0);
         let layout = Layout::new(m);
+        if let Some(a) = m.audio {
+            audio::draw(&p, m, &colors, a, &mut self.panels)?;
+            if !m.fullscreen {
+                title(&p, m, &colors, &layout)?;
+                for control in &layout.controls {
+                    button(&p, m, &colors, control)?;
+                }
+            }
+            return Ok(());
+        }
+        self.panels.album = None;
         self.panels.draw(&p, m, &colors, monitor)?;
         if m.linear.is_none() {
             inspection::draw(&p, m, &colors);
@@ -435,7 +449,7 @@ fn empty(p: &Paint<'_>, m: &Model<'_>, c: &Palette, l: &Layout) -> Result<()> {
             heading,
         );
         p.center(
-            "Drop a photo or video anywhere in this window",
+            "Drop a photo, video or audio file here",
             Style::Body,
             c.muted,
             x,

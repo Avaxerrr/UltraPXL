@@ -108,10 +108,34 @@ impl Model<'_> {
 
 #[derive(Default)]
 pub(super) struct Resources {
+    pub(super) album: Option<(Arc<ultrapxl_image::Frame>, ID2D1Bitmap)>,
     tiles: Vec<(Arc<Image>, ID2D1Bitmap)>,
     grid: Option<(bool, ID2D1BitmapBrush)>,
 }
 
+impl Resources {
+    pub(super) fn cover(
+        &mut self,
+        rt: &ID2D1RenderTarget,
+        frame: &Arc<ultrapxl_image::Frame>,
+    ) -> Result<&ID2D1Bitmap> {
+        if self
+            .album
+            .as_ref()
+            .is_none_or(|(f, _)| !Arc::ptr_eq(f, frame))
+        {
+            let image = bitmap(
+                rt,
+                frame.width,
+                frame.height,
+                frame.as_bgra().expect("PNG output"),
+                96.,
+            )?;
+            self.album = Some((frame.clone(), image))
+        }
+        Ok(&self.album.as_ref().unwrap().1)
+    }
+}
 fn bitmap(rt: &ID2D1RenderTarget, w: u32, h: u32, pixels: &[u8], dpi: f32) -> Result<ID2D1Bitmap> {
     assert_eq!(pixels.len(), w as usize * h as usize * 4);
     // SAFETY: tightly packed premultiplied BGRA, copied synchronously.
@@ -295,6 +319,8 @@ impl Resources {
                 for dx in [-6., 0., 6.] {
                     p.dot(cx + dx, cy, 1.5, c.muted);
                 }
+            } else if t.audio {
+                p.center("\u{e8d6}", Style::Icon, c.accent, cx, cy);
             } else if !t.video {
                 p.border(rect(cx - 9., cy - 7., 18., 14.), 2., c.muted, 1.);
                 p.dot(cx + 4., cy - 3., 1.5, c.muted);

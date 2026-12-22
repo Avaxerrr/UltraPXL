@@ -33,7 +33,9 @@ pub(super) fn monitor(hwnd: HWND) -> MONITORINFO {
 }
 
 pub(super) fn mini(hwnd: HWND) {
-    if !with(|a| a.viewer.video().is_some_and(|s| s.ready) || a.viewer.mini) {
+    if !with(|a| {
+        a.viewer.video().is_some_and(|s| s.ready) || a.viewer.mini || a.viewer.audio.is_some()
+    }) {
         return;
     }
     if with(|a| a.viewer.fullscreen && !a.viewer.mini) {

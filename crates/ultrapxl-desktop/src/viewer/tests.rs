@@ -420,7 +420,7 @@ fn custom_order_and_optional_panels_follow_selection() {
     v.thumbnails = true;
     v.resize(1024, 768, 96, false);
     for by in [SortBy::Name, SortBy::Size, SortBy::Type, SortBy::Date] {
-        v.workers.order = Order(by, true);
+        v.workers.order = Order(by, true, false);
         v.open(sample("grid.png"));
         settle(&mut v);
         assert_eq!(v.gallery.current(), Some(sample("grid.png").as_path()));

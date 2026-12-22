@@ -1,4 +1,5 @@
 mod about;
+pub mod audio;
 mod guide;
 mod popup;
 pub(crate) mod shortcuts;

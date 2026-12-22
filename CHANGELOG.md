@@ -6,6 +6,9 @@ These are development previews. The version numbers identify builds used in test
 
 ## Unreleased
 
+- Added a dedicated audio player with album artwork, waveform seeking, a queue, shuffle, repeat, mini player and Windows media controls. Audio playback uses the optional mpv runtime and continues when minimized.
+- Added local M3U, M3U8 and CUE support, synchronized LRC lyrics, a ten-band equalizer, ReplayGain, output selection, gapless queueing, optional crossfade, a spectrum display and a sleep timer. Photo and movie folders exclude music by default.
+
 - Add chapter selection, A–B repeat and a resizable, always-on-top picture-in-picture mode. The viewer returns to its previous size when opening a photo.
 - Adjust subtitle size and appearance, correct audio and subtitle timing independently and switch between automatic and software decoding.
 - Follow fast drags on high-frame-rate 4K clips using keyframe previews when exact seeks fall behind. Fall back to exact seeking when the available keyframes land too far away.

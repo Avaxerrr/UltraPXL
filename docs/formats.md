@@ -22,6 +22,17 @@ For a multipage TIFF or icon, the right-click menu also lists previous and next 
 
 For supported HDR AVIF, 16-bit PNG, Radiance and OpenEXR stills, right-click and choose **Inspect → High precision on HDR display**. This experimental fullscreen view requires Windows HDR. **Esc** restores the usual SDR view. Read the [color and format limits](color-management.md#high-precision-inspection) before using it to judge exposure.
 
+## Local audio
+
+The [audio extension list](../crates/ultrapxl-desktop/src/runtime/audio.rs) routes songs to the [audio player](interface.md#audio-playback). See [verified decodes](verification.md#local-audio-playback) for the tested subset.
+
+- **Music and speech** include MP3, MP2, AAC, M4A, M4B, WMA, Ogg, OGA, Opus, WebA, Speex and AMR.
+- **Lossless and PCM** include FLAC, ALAC in M4A, WAV, BWF, AIFF, AIFC, WavPack, APE, TAK, TTA, AU and CAF.
+- **Other inputs** include MKA, Musepack, AC-3, E-AC-3, DTS and DSD files in DSF or DFF. DSD is decoded to PCM. The output device and Windows mixer can resample the stream. Protected content and native DSD passthrough are outside this feature.
+- **Playlists** accept M3U, M3U8 and CUE text up to 2 MiB in UTF-8 or UTF-16 little endian with a byte-order mark. Paths can be absolute or relative to the list on a local fixed drive. Order, duplicate tracks and M3U titles are retained. CUE uses FILE, TRACK AUDIO, TITLE, PERFORMER and INDEX 01. Nested playlists, URLs and network paths are ignored. The reader considers up to 50,000 lines.
+
+Metadata availability depends on the file. FLAC stream headers and PCM codec names provide bit depth where identifiable. The displayed sample rate describes decoded audio. Varying bitrate is normal. Seeking can be approximate in files with missing indexes.
+
 ## Local video
 
 The development build recognizes MP4, M4V, MOV, MKV, WebM, AVI, ASF, WMV, MPEG program and transport streams (including TS, MTS and M2TS), VOB, FLV, F4V, OGV, OGM, 3GP, 3G2, DivX, MXF, RM, RMVB, DV, MJPEG, Y4M, IVF, WTV, DVR-MS and selected elementary streams. See the [extension list](../crates/ultrapxl-desktop/src/runtime/video.rs) and [playback controls](interface.md#video-playback).

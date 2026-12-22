@@ -1,0 +1,660 @@
+//! Shared DIP geometry for pointer, keyboard and Direct2D in listening mode.
+use super::*;
+use crate::{
+    commands::audio::{
+        Action::{self, *},
+        FREQ, Panel,
+    },
+    viewer::audio::Player,
+};
+use windows::Win32::Graphics::Direct2D::{
+    Common::D2D_RECT_F as Rect, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+};
+pub struct Layout {
+    pub items: Vec<(Action, Rect)>,
+    pub pane: Option<Rect>,
+    pub rows: usize,
+    top: f32,
+    width: f32,
+    bottom: f32,
+}
+fn inside(r: Rect, x: f32, y: f32) -> bool {
+    x >= r.left && x < r.right && y >= r.top && y < r.bottom
+}
+impl Layout {
+    pub fn hit(&self, x: f32, y: f32) -> Option<Action> {
+        self.items
+            .iter()
+            .find(|(_, r)| inside(*r, x, y))
+            .map(|(a, _)| *a)
+    }
+    pub fn frac(&self, id: Action, x: f32, y: f32) -> f32 {
+        self.items
+            .iter()
+            .find(|(a, _)| *a == id)
+            .map_or(0., |(_, r)| {
+                if matches!(id, Eq(_)) {
+                    (r.bottom - y - 8.) / (r.bottom - r.top - 16.)
+                } else {
+                    (x - r.left) / (r.right - r.left)
+                }
+            })
+            .clamp(0., 1.)
+    }
+    pub fn new(m: &Model<'_>, a: &Player) -> Self {
+        let (w, h) = (m.w, m.h);
+        let top = if m.mini {
+            28.
+        } else if m.fullscreen {
+            0.
+        } else {
+            TITLE_HEIGHT
+        };
+        let mut items = vec![];
+        let mut add = |id, x: f32, y: f32, width: f32, height: f32| {
+            items.push((id, rect(x - width / 2., y - height / 2., width, height)))
+        };
+        let mut width = w;
+        let compact = h - top < 338.;
+        let wave_h = if compact {
+            26.
+        } else {
+            ((h - top) * 0.115).clamp(38., 72.)
+        };
+        let bottom = h - 103. - wave_h;
+        let panel = if m.mini { Panel::None } else { a.panel };
+        let mut rows = 0;
+        let pane = if panel == Panel::None {
+            None
+        } else {
+            let size = if w >= 850. {
+                (w * 0.35).clamp(326., 440.)
+            } else {
+                w
+            };
+            width = w - size;
+            let r = rect(width, top, size, bottom - top - 6.);
+            add(Show(panel), w - 24., top + 20., 32., 30.);
+            match panel {
+                Panel::Queue | Panel::Lyrics => {
+                    let line = if compact { 28. } else { 36. };
+                    rows = ((r.bottom - top - 42.) / line).floor().max(0.) as usize;
+                    let (count, offset) = if panel == Panel::Queue {
+                        add(Add(false), w - 93., top + 20., 94., 30.);
+                        (a.queue.len(), a.offset)
+                    } else {
+                        (
+                            a.source.lines.len(),
+                            a.lyrics_offset.unwrap_or_else(|| {
+                                a.source.line().unwrap_or(0).saturating_sub(rows / 2)
+                            }),
+                        )
+                    };
+                    let start = offset.min(count.saturating_sub(rows));
+                    for (row, i) in (start..count).take(rows).enumerate() {
+                        let cy = top + 42. + (row as f32 + 0.5) * line;
+                        if panel == Panel::Queue {
+                            add(
+                                Select(i),
+                                width + (size - 98.) / 2.,
+                                cy,
+                                size - 114.,
+                                line - 2.,
+                            );
+                            for (j, d) in [-1, 1, 0].into_iter().enumerate() {
+                                if (d == 0 && i == a.queue.index)
+                                    || (d < 0 && i == 0)
+                                    || (d > 0 && i + 1 == count)
+                                {
+                                    continue;
+                                }
+                                add(Move(i, d), w - 81. + j as f32 * 29., cy, 28., line - 2.);
+                            }
+                        } else {
+                            add(Line(i), width + size / 2., cy, size - 20., line - 2.)
+                        }
+                    }
+                }
+                Panel::Equalizer => {
+                    add(Preset(0), w - 83., top + 20., 74., 30.);
+                    let height = (r.bottom - r.top - 81.).max(32.);
+                    for i in 0..10 {
+                        let col = (size - 24.) / 10.;
+                        add(
+                            Eq(i),
+                            width + 12. + (i as f32 + 0.5) * col,
+                            top + 60. + height / 2.,
+                            col - 1.,
+                            height,
+                        );
+                    }
+                }
+                _ => {}
+            }
+            Some(r)
+        };
+        if width > 0. && !m.mini && bottom - top >= 165. {
+            for (n, (panel, len)) in [
+                (Panel::Queue, 78.),
+                (Panel::Lyrics, 70.),
+                (Panel::Equalizer, 90.),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                add(
+                    Show(panel),
+                    width / 2. + [-86., -7., 78.][n],
+                    bottom - 29.,
+                    len,
+                    30.,
+                );
+            }
+        }
+        let edge = (w * 0.045).clamp(18., 64.);
+        add(Seek, w / 2., bottom + wave_h / 2., w - edge * 2., wave_h);
+        let y = h - 44.;
+        let center = w / 2.;
+        let step = if w < 470. { 42. } else { 50. };
+        let skips = w >= 730.;
+        add(Toggle, center, y, 48., 48.);
+        for dir in [-1., 1.] {
+            add(
+                if dir < 0. { Prev } else { Next },
+                center + step * dir,
+                y,
+                34.,
+                36.,
+            );
+            if skips {
+                add(
+                    Skip(dir as i32 * a.prefs.skip as i32),
+                    center + step * 2. * dir,
+                    y,
+                    38.,
+                    36.,
+                )
+            }
+            if w >= 440. {
+                add(
+                    if dir < 0. { Shuffle } else { Repeat },
+                    center + step * dir * if skips { 3. } else { 2. },
+                    y,
+                    36.,
+                    36.,
+                )
+            }
+        }
+        add(Mute, edge + 12., y, 32., 34.);
+        if w >= 620. {
+            add(Volume, edge + 82., y, 90., 32.)
+        }
+        if w >= 590. {
+            add(Speed(0), w - edge - 107., y, 58., 34.)
+        }
+        add(Mini, w - edge - 51., y, 34., 34.);
+        add(Menu, w - edge - 11., y, 34., 34.);
+        Self {
+            items,
+            pane,
+            rows,
+            top,
+            width,
+            bottom,
+        }
+    }
+}
+fn text(p: &Paint<'_>, s: &str, style: Style, ink: u32, x: f32, y: f32, w: f32) {
+    if w <= 4. {
+        return;
+    }
+    let label = shorten(s, w, |line| p.text.width(line, style));
+    p.label(&label, style, ink, x, y);
+}
+fn hero(
+    p: &Paint<'_>,
+    c: &Palette,
+    a: &Player,
+    l: &Layout,
+    mini: bool,
+    resources: &mut panels::Resources,
+) -> Result<()> {
+    if l.width <= 0. {
+        return Ok(());
+    }
+    let w = l.width;
+    let h = l.bottom
+        - l.top
+        - if !mini && l.bottom - l.top >= 165. {
+            50.
+        } else {
+            0.
+        };
+    let stacked = w < 540. && h > 320.;
+    let size = if stacked {
+        (h - 133.).min(w * 0.58)
+    } else {
+        (h - 24.).min(w * 0.34).min(380.)
+    }
+    .max(0.);
+    let gap = (w * 0.044).clamp(14., 52.);
+    let origin = ((w - size - gap - 432.) / 2.).max(gap);
+    let cx = if stacked { w / 2. } else { origin + size / 2. };
+    let cy = l.top + if stacked { size / 2. + 12. } else { h / 2. };
+    if size >= 38. {
+        let bounds = rect(cx - size / 2., cy - size / 2., size, size);
+        p.fill(bounds, 9., c.title);
+        if let Some(frame) = &a.source.cover {
+            let ratio = size / frame.width.max(frame.height) as f32;
+            let (dw, dh) = (frame.width as f32 * ratio, frame.height as f32 * ratio);
+            let dest = rect(cx - dw / 2., cy - dh / 2., dw, dh);
+            let image = resources.cover(p.target, frame)?;
+            // SAFETY: this bitmap belongs to the current render target.
+            unsafe {
+                p.target.DrawBitmap(
+                    image,
+                    Some(&dest),
+                    1.,
+                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                    None,
+                )
+            }
+        } else {
+            p.dot(cx, cy, size * 0.414, c.panel);
+            for n in 0..6 {
+                let r = size * (0.23 + n as f32 * 0.027);
+                p.border(rect(cx - r, cy - r, r * 2., r * 2.), r, c.edge, 0.8);
+            }
+            p.dot(cx, cy, size * 0.177, c.accent);
+            p.dot(cx, cy, size * 0.043, c.title);
+        }
+    }
+    let x = if stacked { gap } else { origin + size + gap };
+    let width = w - x - gap;
+    let tall = h >= 185. && !stacked;
+    let center = if stacked { l.top + size + 72. } else { cy };
+    let label = |s: &str, style, ink, dy| {
+        if stacked {
+            let t = shorten(s, width, |s| p.text.width(s, style));
+            p.center(&t, style, ink, w / 2., center + dy)
+        } else {
+            text(p, s, style, ink, x, center + dy, width)
+        }
+    };
+    if tall {
+        label("NOW PLAYING", Style::Label, c.accent, -78.)
+    }
+    let title = if !a.ready && a.error.is_none() {
+        "Opening audio…"
+    } else {
+        a.title()
+    };
+    label(
+        title,
+        if h < 130. {
+            Style::Body
+        } else {
+            Style::Heading
+        },
+        c.text,
+        if h < 100. { -10. } else { -29. },
+    );
+    let artist = a.artist();
+    let album = [a.source.album.as_str(), &a.source.year]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("  ·  ");
+    label(
+        if artist.is_empty() { &album } else { artist },
+        Style::Body,
+        c.accent,
+        if h < 100. { 11. } else { 1. },
+    );
+    if !artist.is_empty() && !album.is_empty() && h >= 126. {
+        label(&album, Style::Caption, c.muted, 24.)
+    }
+    if h >= 100. {
+        label(
+            &a.source.format(),
+            Style::Meta,
+            c.muted,
+            if tall {
+                63.
+            } else if h >= 126. {
+                48.
+            } else {
+                25.
+            },
+        )
+    }
+    if a.prefs.spectrum
+        && h >= 254.
+        && !stacked
+        && let Some(levels) = a
+            .source
+            .samples
+            .as_ref()
+            .and_then(|s| s.spectrum.get((a.source.time * 20.) as usize))
+    {
+        for (i, &v) in levels.iter().enumerate() {
+            let height = 2. + v as f32 / 9.;
+            p.fill(
+                rect(x + i as f32 * 10., center + 109. - height, 6., height),
+                2.,
+                c.accent,
+            )
+        }
+    }
+    Ok(())
+}
+fn hint(a: &Player) -> Option<String> {
+    Some(match a.hover.or(a.focus)? {
+        Toggle if a.ended => "Replay".into(),
+        Toggle if a.paused => "Play  ·  Space".into(),
+        Toggle => "Pause  ·  Space".into(),
+        Prev => "Previous track  ·  P".into(),
+        Next => "Next track  ·  N".into(),
+        Mute | Volume => format!(
+            "{}  ·  {}%",
+            if a.prefs.muted { "Muted" } else { "Volume" },
+            a.prefs.volume
+        ),
+        Skip(d) => format!("Seek {d:+} seconds"),
+        Select(i) if i != a.queue.index => "Shift+click to play next".into(),
+        Mini => "Mini player  ·  F8".into(),
+        Shuffle => "Shuffle  ·  S".into(),
+        Repeat => format!(
+            "Repeat {}  ·  R",
+            ["off", "track", "queue"][a.prefs.repeat as usize]
+        ),
+        Speed(_) => "Playback speed  ·  [  ]".into(),
+        Menu => "Playback options".into(),
+        Move(_, d) => match d {
+            0 => "Remove from queue",
+            -1 => "Move up",
+            _ => "Move down",
+        }
+        .into(),
+        Eq(i) => format!("{} Hz  ·  {:+} dB", FREQ[i], a.prefs.bands[i]),
+        _ => return None,
+    })
+}
+fn timeline(p: &Paint<'_>, c: &Palette, a: &Player, r: Rect) {
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    let y = r.top + h / 2.;
+    let fraction = if a.ended {
+        1.
+    } else {
+        (a.position() / a.duration().max(0.001)) as f32
+    };
+    let x = r.left + w * fraction;
+    if let Some(samples) = &a.source.samples {
+        let count = (w / 3.).floor() as usize;
+        let start = a.queue.current().map_or(0., |t| t.start);
+        for i in 0..count {
+            let index = |i: usize| {
+                (((start + a.duration() * i as f64 / count as f64) / a.source.duration)
+                    * samples.peaks.len() as f64) as usize
+            };
+            let lo = index(i).min(samples.peaks.len() - 1);
+            let hi = index(i + 1).clamp(lo + 1, samples.peaks.len());
+            let peak = samples.peaks[lo..hi].iter().copied().max().unwrap_or(0);
+            let height = 2. + (h - 4.) * (peak as f32 / 32768.).sqrt();
+            let px = r.left + i as f32 * 3.;
+            p.fill(
+                rect(px, y - height / 2., 2., height),
+                1.,
+                if px <= x { c.accent } else { c.disabled },
+            );
+        }
+    } else {
+        p.fill(rect(r.left, y - 2., w, 4.), 2., c.edge);
+        p.fill(rect(r.left, y - 2., w * fraction, 4.), 2., c.accent);
+    }
+    p.fill(rect(x - 1., r.top, 2., h), 1., c.accent);
+    p.dot(x, y, 4., c.accent);
+    let end = video_time(a.duration());
+    p.label(
+        &video_time(a.position()),
+        Style::Time,
+        c.muted,
+        r.left,
+        r.bottom + 13.,
+    );
+    p.label(
+        &end,
+        Style::Time,
+        c.muted,
+        r.right - p.text.width(&end, Style::Time),
+        r.bottom + 13.,
+    );
+    let msg = if let Some(err) = a.error {
+        err.into()
+    } else if let Some((s, _)) = a.notice.filter(|(_, t)| t.elapsed().as_secs() < 3) {
+        s.into()
+    } else if a.hover == Some(Seek) {
+        video_time(a.cursor as f64 * a.duration())
+    } else if let Some(hint) = hint(a) {
+        hint
+    } else if let Some(sleep) = a.sleep {
+        format!(
+            "Sleep in {} min",
+            sleep
+                .saturating_duration_since(std::time::Instant::now())
+                .as_secs()
+                .div_ceil(60)
+        )
+    } else if a.queue.len() > 0 {
+        format!("{} / {}", a.queue.index + 1, a.queue.len())
+    } else {
+        String::new()
+    };
+    let msg = shorten(&msg, w - 106., |s| p.text.width(s, Style::Meta));
+    p.center(
+        &msg,
+        Style::Meta,
+        if a.error.is_some() {
+            c.warning
+        } else {
+            c.muted
+        },
+        r.left + w / 2.,
+        r.bottom + 13.,
+    );
+}
+pub(super) fn draw(
+    p: &Paint<'_>,
+    m: &Model<'_>,
+    c: &Palette,
+    a: &Player,
+    resources: &mut panels::Resources,
+) -> Result<()> {
+    let l = Layout::new(m, a);
+    p.fill(rect(0., 0., m.w, m.h), 0., c.panel);
+    hero(p, c, a, &l, m.mini, resources)?;
+    if m.mini {
+        p.label("UltraPXL", Style::Label, c.muted, 16., 17.)
+    }
+    if let Some(r) = l.pane {
+        p.fill(r, 0., c.title);
+        let label = match a.panel {
+            Panel::Queue => "Play queue",
+            Panel::Lyrics => "Lyrics",
+            _ => "Equalizer",
+        };
+        p.label(label, Style::Label, c.text, r.left + 18., r.top + 20.);
+        if a.panel == Panel::Lyrics && a.source.lines.is_empty() {
+            p.center(
+                "No lyrics found",
+                Style::Body,
+                c.muted,
+                (r.left + r.right) / 2.,
+                (r.top + r.bottom) / 2.,
+            )
+        }
+    }
+    for &(id, r) in &l.items {
+        let (x, y) = ((r.left + r.right) * 0.5, (r.top + r.bottom) * 0.5);
+        let hot = a.hover == Some(id) || a.pressed == Some(id);
+        let close = matches!(id, Show(_)) && l.pane.is_some_and(|pane| inside(pane, x, y));
+        let active = match id {
+            Repeat => a.prefs.repeat != 0,
+            Shuffle => a.queue.shuffled,
+            Show(panel) => panel == a.panel && !close,
+            Select(i) => a.queue.index == i,
+            Line(i) => a.source.line() == Some(i),
+            _ => false,
+        };
+        let ink = if active || hot { c.accent } else { c.text };
+        if (hot || active) && !matches!(id, Seek | Toggle | Volume) {
+            p.fill(r, 6., if hot { c.hover } else { c.pressed })
+        }
+        if a.focus == Some(id) {
+            p.border(r, 6., c.accent, 1.5)
+        }
+        let center = |s: &str| p.center(s, Style::Label, ink, x, y);
+        let icon = |s: &str| p.center(s, Style::Icon, ink, x, y);
+        match id {
+            Seek => timeline(p, c, a, r),
+            Toggle => {
+                p.dot(x, y, if hot { 23. } else { 21. }, c.accent);
+                p.center(
+                    if a.ended {
+                        "\u{e72c}"
+                    } else if a.paused || !a.ready {
+                        "\u{e768}"
+                    } else {
+                        "\u{e769}"
+                    },
+                    Style::Icon,
+                    c.on_accent,
+                    x,
+                    y,
+                );
+            }
+            Prev => icon("\u{e892}"),
+            Next => icon("\u{e893}"),
+            Shuffle => icon("\u{e8b1}"),
+            Repeat => icon(if a.prefs.repeat == 1 {
+                "\u{e8ed}"
+            } else {
+                "\u{e8ee}"
+            }),
+            Skip(s) => {
+                let d = s.signum() as f32;
+                p.arc(
+                    (x + 9.53 * d, y - 4.5),
+                    (x, y - 10.),
+                    11.,
+                    d > 0.,
+                    true,
+                    ink,
+                )?;
+                p.polygon(
+                    &[(x - d, y - 14.), (x + 5. * d, y - 10.), (x - d, y - 6.)],
+                    ink,
+                )?;
+                p.center(&s.abs().to_string(), Style::Meta, ink, x, y + 1.);
+            }
+            Mute => icon(if a.prefs.muted {
+                "\u{e74f}"
+            } else if a.prefs.volume < 34 {
+                "\u{e993}"
+            } else if a.prefs.volume < 67 {
+                "\u{e994}"
+            } else {
+                "\u{e995}"
+            }),
+            Volume => {
+                let level = a.prefs.volume as f32 / 200.;
+                let x = r.left + (r.right - r.left) * level;
+                let color = if a.prefs.muted {
+                    c.disabled
+                } else if level > 0.5 {
+                    c.boost
+                } else {
+                    c.accent
+                };
+                p.fill(rect(r.left, y - 2., r.right - r.left, 4.), 2., c.edge);
+                p.fill(rect(r.left, y - 2., x - r.left, 4.), 2., color);
+                p.fill(rect((r.left + r.right) / 2., y - 4., 1., 8.), 0., c.muted);
+                p.dot(x, y, 5., color);
+            }
+            Mini => icon(if m.mini { "\u{e73f}" } else { "\u{e8a7}" }),
+            Menu => icons::glyph(p, Button::Menu, x, y, ink, c.panel, m)?,
+            Speed(_) => center(&format!("{}×", a.prefs.rate as f32 / 100.)),
+            Show(_) if close => icon("\u{e711}"),
+            Show(panel) => center(match panel {
+                Panel::Queue => "Queue",
+                Panel::Lyrics => "Lyrics",
+                _ => "Equalizer",
+            }),
+            Add(_) => center("+ Add track"),
+            Select(i) => {
+                if let Some(t) = a.queue.get(i) {
+                    p.center(
+                        &(i + 1).to_string(),
+                        Style::Meta,
+                        if active { ink } else { c.muted },
+                        r.left + 18.,
+                        y,
+                    );
+                    text(
+                        p,
+                        if active { a.title() } else { t.label() },
+                        Style::Caption,
+                        ink,
+                        r.left + 36.,
+                        y,
+                        r.right - r.left - 42.,
+                    )
+                }
+            }
+            Move(_, d) => p.center(
+                match d {
+                    -1 => "↑",
+                    1 => "↓",
+                    _ => "×",
+                },
+                Style::Body,
+                ink,
+                x,
+                y,
+            ),
+            Line(i) => text(
+                p,
+                &a.source.lines[i].1,
+                Style::Body,
+                ink,
+                r.left + 8.,
+                y,
+                r.right - r.left - 16.,
+            ),
+            Preset(_) => center("Reset"),
+            Eq(i) => {
+                let b = a.prefs.bands[i];
+                let h = r.bottom - r.top - 16.;
+                let cy = y - h * b as f32 / 24.;
+                p.fill(rect(x - 2., y - h / 2., 4., h), 2., c.edge);
+                p.fill(rect(x - 2., cy.min(y), 4., (cy - y).abs()), 2., c.accent);
+                p.dot(x, cy, 5., c.accent);
+                p.center(&format!("{b:+}"), Style::Meta, ink, x, r.top - 9.);
+                let f = FREQ[i];
+                p.center(
+                    &if f >= 1000 {
+                        format!("{}k", f / 1000)
+                    } else {
+                        f.to_string()
+                    },
+                    Style::Meta,
+                    c.muted,
+                    x,
+                    r.bottom + 9.,
+                );
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}

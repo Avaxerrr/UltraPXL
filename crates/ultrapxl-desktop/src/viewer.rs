@@ -13,6 +13,7 @@ use std::{
 };
 use ultrapxl_core::{Gallery, Viewport};
 
+pub mod audio;
 mod inspection;
 mod video;
 use inspection::Inspection;
@@ -51,6 +52,8 @@ pub struct Viewer {
     pub photo: Option<(u64, Arc<Photo>)>,
     page: Option<(ultrapxl_image::Page, crate::runtime::Revision)>,
     movie: Option<video::Movie>,
+    pub audio: Option<Box<audio::Player>>,
+    pub listening: crate::prefs::Listening,
     sound: video::Sound,
     video_rate: u16,
     caption_prefs: crate::prefs::CaptionPrefs,
@@ -112,6 +115,8 @@ impl Viewer {
             photo: None,
             page: None,
             movie: None,
+            audio: None,
+            listening: Default::default(),
             sound: Default::default(),
             video_rate: 100,
             caption_prefs: Default::default(),
@@ -169,6 +174,8 @@ impl Viewer {
         };
         Model {
             video: self.video(),
+            audio: self.audio.as_deref(),
+            mini: self.mini,
             linear: self
                 .precision
                 .frame
@@ -249,6 +256,9 @@ impl Viewer {
     pub fn set_minimized(&mut self, minimized: bool) -> bool {
         if minimized != self.minimized {
             self.minimized = minimized;
+            if let Some(p) = &self.audio {
+                p.cadence(minimized)
+            }
             if let Some(m) = &mut self.movie {
                 m.minimize(minimized);
             }
@@ -332,6 +342,22 @@ impl Viewer {
     pub fn inspect(&mut self) {
         self.fast_browse = false;
         self.workers.thin();
+    }
+    pub fn open_queue(&mut self, mut paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        if paths.len() > 1 && paths.iter().all(|p| crate::runtime::audio::song(p)) {
+            for p in &mut paths {
+                if let Ok(abs) = std::path::absolute(&*p) {
+                    *p = abs
+                }
+            }
+            self.gallery.open(paths[0].clone());
+            self.listen(paths[0].clone(), paths);
+        } else {
+            self.open(paths.remove(0))
+        }
     }
     pub fn open(&mut self, path: PathBuf) {
         let path = std::path::absolute(&path).unwrap_or(path);
@@ -492,7 +518,54 @@ impl Viewer {
         self.drag = None;
         self.loading = self.gallery.current().is_some();
     }
+    pub fn audio_events(&mut self) {
+        let Some(audio) = &mut self.audio else { return };
+        audio.drain();
+        audio.cadence(self.minimized);
+        self.listening = audio.prefs;
+        if let Some(path) = audio.pending_file.take() {
+            self.open(path);
+            return;
+        }
+        if let Some(path) = audio.selected.take() {
+            self.gallery.open(path.clone());
+            self.gallery.set_files(vec![path]);
+            self.identify();
+        }
+    }
+    fn listen(&mut self, path: PathBuf, queue: Vec<PathBuf>) {
+        self.reset_for_load();
+        self.session += 1;
+        self.workers.stop_photos();
+        self.taps.clear();
+        self.folder_dirty = false;
+        self.playing = false;
+        self.loading = false;
+        self.pressed = None;
+        self.hover = None;
+        self.focus = None;
+        if let Some((_, old)) = self.photo.take() {
+            self.workers.release(old)
+        }
+        self.audio = Some(Box::new(audio::Player::open(
+            self.window,
+            path,
+            self.listening,
+            self.workers.order,
+            queue,
+        )));
+        self.identify();
+    }
     fn begin(&mut self, previous: Option<(PathBuf, Arc<Photo>)>) {
+        if let Some(path) = self
+            .gallery
+            .current()
+            .filter(|p| crate::runtime::audio::supported(p))
+            .map(Path::to_owned)
+        {
+            self.listen(path, Vec::new());
+            return;
+        }
         self.fast_browse &= previous.is_some();
         let video = self
             .gallery
@@ -587,6 +660,9 @@ impl Viewer {
         }
     }
     fn accept(&mut self, result: Event) {
+        if self.audio.is_some() {
+            return;
+        }
         match result {
             Event::Dirty(session) if session == self.session => {
                 self.folder_dirty = true;
@@ -714,7 +790,9 @@ impl Viewer {
         } else {
             None
         };
-        [near, far].map(|p| p.filter(|x| !crate::runtime::video::supported(x)))
+        [near, far].map(|p| {
+            p.filter(|x| !crate::runtime::video::supported(x) && !crate::runtime::audio::song(x))
+        })
     }
     // While LibRaw is busy, only overlap a bounded camera JPEG with it.
     fn prepare_camera_neighbor(&self) {
@@ -729,6 +807,9 @@ impl Viewer {
         self.workers.prepare(self.neighbors());
     }
     fn stop_media(&mut self) {
+        if let Some(audio) = self.audio.take() {
+            self.listening = audio.prefs;
+        }
         self.remember_video();
         self.movie = None;
         self.page = None;
@@ -780,7 +861,7 @@ impl Viewer {
         self.set_grid(prefs.checkerboard);
         let changed = self.thumbnails != prefs.thumbnails;
         self.thumbnails = prefs.thumbnails;
-        let order = crate::runtime::Order(prefs.sort, prefs.descending);
+        let order = crate::runtime::Order(prefs.sort, prefs.descending, prefs.listening.mixed);
         if order != self.workers.order {
             self.workers.order = order;
             return self.gallery.current().map(PathBuf::from);

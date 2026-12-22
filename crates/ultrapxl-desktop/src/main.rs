@@ -21,7 +21,8 @@ fn main() {
         let result = if bench {
             benchmark::run(args)
         } else {
-            window::run(first.map(Into::into)).map_err(|e| e.to_string())
+            window::run(first.into_iter().chain(args).map(Into::into).collect())
+                .map_err(|e| e.to_string())
         };
         unsafe {
             CoUninitialize();

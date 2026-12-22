@@ -1,29 +1,18 @@
 //! One private duplex pipe and one mpv process per consecutive run of movies.
 //! Only the child touches the stream, audio endpoint and video swap chain.
-use super::{Revision, revision};
+use super::{Revision, media::*, revision};
 use serde_json::{Value, json};
 use std::{
-    fs::{File, OpenOptions},
+    fs::File,
     io::{self, Read, Write},
-    os::windows::{
-        fs::OpenOptionsExt,
-        io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle},
-        process::CommandExt,
-    },
+    os::windows::io::AsRawHandle,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::Stdio,
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
-    Foundation::{HWND, INVALID_HANDLE_VALUE},
-    Storage::FileSystem::{
-        FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX,
-    },
-    System::{
-        Pipes::{CreateNamedPipeW, PIPE_REJECT_REMOTE_CLIENTS, PeekNamedPipe},
-        Threading::CREATE_NO_WINDOW,
-    },
+    Foundation::HWND,
     UI::WindowsAndMessaging::{PostMessageW, WM_APP},
 };
 
@@ -49,51 +38,6 @@ pub fn supported(path: &Path) -> bool {
 
 const FAILED: &str = "Playback failed. Check the file and video runtime.";
 const MISSING: &str = "Install video\\mpv.exe beside UltraPXL.";
-// Duplicate the handle, not the PID lookup. The UI can sample without
-// locking the playback session or competing with pipe I/O and child waits.
-static PLAYERS: Mutex<Vec<(u32, OwnedHandle)>> = Mutex::new(Vec::new());
-
-struct TrackedChild(Child);
-impl TrackedChild {
-    fn new(child: Child) -> Self {
-        if let Ok(handle) = child.as_handle().try_clone_to_owned() {
-            PLAYERS.lock().unwrap().push((child.id(), handle));
-        }
-        Self(child)
-    }
-}
-impl std::ops::Deref for TrackedChild {
-    type Target = Child;
-    fn deref(&self) -> &Child {
-        &self.0
-    }
-}
-impl std::ops::DerefMut for TrackedChild {
-    fn deref_mut(&mut self) -> &mut Child {
-        &mut self.0
-    }
-}
-impl Drop for TrackedChild {
-    fn drop(&mut self) {
-        PLAYERS.lock().unwrap().retain(|(id, _)| *id != self.0.id());
-    }
-}
-
-pub(super) fn include_players(
-    total: &mut windows_sys::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS_EX2,
-) {
-    for (_, handle) in PLAYERS.lock().unwrap().iter() {
-        if let Some(c) = super::process_memory(handle.as_raw_handle()) {
-            total.WorkingSetSize += c.WorkingSetSize;
-            if total.PrivateWorkingSetSize != 0 && c.PrivateWorkingSetSize != 0 {
-                total.PrivateWorkingSetSize += c.PrivateWorkingSetSize;
-            } else {
-                total.PrivateWorkingSetSize = 0;
-            }
-        }
-    }
-}
-
 pub enum Event {
     Opened(Revision),
     Message(Value),
@@ -185,94 +129,6 @@ impl Session {
     }
 }
 
-// Pass the already-connected client as stdin. There is no listening
-// command server. mpv needs overlapped I/O on its end of the pipe.
-fn pipe() -> io::Result<(File, File)> {
-    let name = format!(
-        r"\\.\pipe\UltraPXL-{}-{}",
-        std::process::id(),
-        windows::core::GUID::new()
-            .map_err(io::Error::other)?
-            .to_u128()
-    );
-    let wide = crate::shell::wide(&name);
-    // SAFETY: terminated name, one local instance, unique ownership on success.
-    let server = unsafe {
-        let h = CreateNamedPipeW(
-            wide.as_ptr(),
-            PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
-            PIPE_REJECT_REMOTE_CLIENTS,
-            1,
-            65536,
-            65536,
-            0,
-            std::ptr::null(),
-        );
-        if h == INVALID_HANDLE_VALUE {
-            return Err(io::Error::last_os_error());
-        }
-        File::from_raw_handle(h)
-    };
-    let client = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .custom_flags(FILE_FLAG_OVERLAPPED)
-        .open(name)?;
-    Ok((server, client))
-}
-
-fn send(pipe: &mut File, cmd: Value) -> io::Result<()> {
-    let id = match cmd[0].as_str() {
-        Some("screenshot-to-file") => 543,
-        Some("loadfile") => 2,
-        _ => 0,
-    };
-    writeln!(pipe, "{}", json!({"command":cmd,"request_id":id}))
-}
-
-fn player_command() -> io::Result<Command> {
-    let mut command = Command::new(
-        std::env::current_exe()?
-            .with_file_name("video")
-            .join("mpv.exe"),
-    );
-    command.creation_flags(CREATE_NO_WINDOW).args([
-        "--no-config",
-        "--no-load-scripts",
-        "--no-ytdl",
-        "--no-osc",
-        "--no-terminal",
-        "--no-media-controls",
-        "--no-input-default-bindings",
-        "--no-input-vo-keyboard",
-        "--drag-and-drop=no",
-        "--access-references=no",
-        "--directory-mode=ignore",
-        "--cover-art-auto=no",
-    ]);
-    Ok(command)
-}
-
-fn available(pipe: &impl AsRawHandle) -> io::Result<usize> {
-    let mut bytes = 0;
-    // SAFETY: the worker is the sole reader and borrows a live pipe.
-    if unsafe {
-        PeekNamedPipe(
-            pipe.as_raw_handle(),
-            std::ptr::null_mut(),
-            0,
-            std::ptr::null_mut(),
-            &mut bytes,
-            std::ptr::null_mut(),
-        )
-    } == 0
-    {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(bytes as usize)
-    }
-}
-
 fn run(
     path: &Path,
     surface: usize,
@@ -288,7 +144,7 @@ fn run(
         return Ok(());
     }
     let (mut server, client) = pipe().map_err(|_| FAILED)?;
-    let player = player_command()
+    let player = TrackedChild::spawn(player_command()
         .map_err(|_| MISSING)?
         .stdin(Stdio::from(client))
         .stdout(Stdio::null())
@@ -314,8 +170,7 @@ fn run(
         ])
         .arg(format!("--wid={surface}"))
         .arg("--")
-        .arg(path)
-        .spawn()
+        .arg(path))
         .map_err(|e| {
             if e.kind() == io::ErrorKind::NotFound {
                 MISSING
@@ -323,7 +178,7 @@ fn run(
                 FAILED
             }
         })?;
-    *child.lock().unwrap() = Some(TrackedChild::new(player));
+    *child.lock().unwrap() = Some(player);
     #[cfg(test)]
     for (i, k) in [
         "avsync",
