@@ -46,6 +46,12 @@ Right-click or open **More options (⋯) → About UltraPXL**. The menu and dial
 
 **GitHub releases** opens the project’s releases page. **Avaxerrr ↗** opens the author’s GitHub profile. Both use your default browser. Use **Tab** to focus either link and **Space** to activate it. Close the dialog with **Esc** or the close button at any time, including while a check is running.
 
+The viewer checks for updates only when you ask. It sends no photos, filenames or settings. The check never downloads or installs an update.
+
+![About UltraPXL with the installed version, manual update check and GitHub releases button](screenshots/about.png)
+
+To update a portable copy, select **GitHub releases**, extract the new Windows ZIP into a fresh folder, then close the old viewer and start the new one. Preferences carry over. For a per-user installation, follow the [upgrade instructions](../CONTRIBUTING.md#per-user-installation-and-testing).
+
 ### Appearance
 
 Turning on **Follow Windows theme** previews the current Windows app theme. Turning it off keeps the current colors. Choosing **Dark theme** manually turns off automatic switching. Settings repaints the controls together when the colors change.
@@ -96,7 +102,7 @@ Show a keyboard focus outline and distinguish errors with text and icons. Respec
 | Ctrl+E / F2 | Show in folder / reload |
 | Ctrl+C / Ctrl+Shift+C | Copy oriented image / copy full path |
 | Alt+Enter | File properties |
-| Delete | Confirm a request to recycle a local file. See [file handling](../README.md#files-and-settings). |
+| Delete | Confirm a request to recycle a local file. See [file handling](#files-and-settings). |
 | Escape | Stop slideshow, then leave fullscreen on the next press if needed |
 | F1 | Show shortcut help |
 | Right-click, Menu key or Shift+F10 | Open the menu for Reload file, Show in folder, theme and input preferences |
@@ -118,6 +124,28 @@ In 0.1.4 a keyboard step with a photo on screen arms a 75 ms progress timer. The
 **Implemented in 0.1.2.** Zoom-out stops at Fit for the wheel, keyboard, and toolbar. When a step reaches or passes Fit, the image recenters and follows subsequent resizes. The minus button becomes disabled. Further zoom-out input leaves the image stationary. A small image that fits at native size stops at 100%. Ctrl+0 returns to Fit. Ctrl+1 explicitly selects actual pixels, which stays at 100% when the window shrinks.
 
 For example, a 4000 × 2000 photo fits an 800 × 600 canvas at 20%. Scrolling out from 100% stops at 20%. Rotating the photo while in Fit recalculates the scale to 15%. [Viewport tests](../crates/ultrapxl-core/tests/viewport.rs) cover portraits, small icons, and panoramas.
+
+## Browsing a folder
+
+By default, UltraPXL browses the current folder in natural filename order (`2.jpg` before `10.jpg`). It stops at each end and leaves subfolders alone. Local fixed-drive folders refresh automatically after additions, edits, renames and removals. Use **Reload file** (F2) on network and removable drives or if automatic refresh is unavailable.
+
+### Inspect two photos
+
+1. Press **C** to pin a snapshot of the current photo on the left. Browse or open another photo on the right.
+2. Use **Ctrl+1** and drag to compare the same relative area at actual pixels. Zoom and rotation are linked. **Ctrl+0** fits each image to its own pane.
+3. Press **P** to sample either pane. **H** shows the current photo’s histogram and pauses a playing animation. File commands act on the right-hand selection.
+4. Press **C** again to release the pinned frame. Pinning can keep a second full image in memory.
+
+## Files and settings
+
+- **Copy image** puts the full image on the Windows clipboard, including rotation, with transparency flattened over white. **File actions → Copy with transparency** supplies a 32-bit DIBV5 for compatible editors. **Copy file path** copies text. Neither command saves an edited file.
+- **Delete** asks for confirmation and rechecks the local file identity, size and timestamps before requesting recycling through Windows. Cancel if the path is unexpected or Windows warns about permanent deletion. While a new selection loads, file actions are unavailable.
+- **Image information** shows dimensions, file size, decoder and available EXIF tags. Scroll over the panel for more rows. **Thumbnail strip** shows three to nine slots depending on window width. Click a tile or turn the wheel over the strip to navigate. Dots indicate a pending preview. An image icon marks an unavailable preview and remains clickable.
+- **Print** opens the Windows printer dialog and fits the whole oriented frame on one page. Transparent areas print over white. For an animation, pause on the desired frame first.
+- **Settings** lets you change the theme, wheel behavior, arrow speed, slideshow interval, sorting and 21 shortcuts. You can follow the Windows theme, loop slideshows, keep zoom and pan between photos, and set the wheel zoom step to 10%, 20% or 40%. Choose name, date modified, file size or file type and optionally reverse the order. Changing sort reopens the selected file. **F1** lists your current keys.
+- On normal close, window placement and preferences are saved in `%LOCALAPPDATA%\UltraPXL\window.ini`. To reset them, close all viewer windows and rename that file.
+- UltraPXL keeps no photo history in its settings and runs no library service or telemetry. Opening a file reads its folder and can preload nearby local photos. Prediction skips network drives and detected offline or recall-on-access files. Opening a selected network or cloud file can still fetch data.
+- **File actions → Open with** opens the Windows application chooser. **Set as desktop wallpaper** asks before applying the original file to all displays. View-only rotations and the selected page of a multipage file do not change that file.
 
 ## Intended state transitions
 

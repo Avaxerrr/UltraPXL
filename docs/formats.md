@@ -1,0 +1,53 @@
+# Image formats and limits
+
+[Project home](../README.md) · [Camera RAW](#camera-raw) · [Size limits](#size-limits) · [Photo quality and browsing](#photo-quality-and-browsing) · [Color management](color-management.md)
+
+| Files listed in the viewer | What opens |
+| --- | --- |
+| JPEG (`.jpg`, `.jpeg`, `.jfif`, `.jpe`), PNG, BMP | Still image |
+| GIF, WebP, APNG (`.png` or `.apng`) | Still or automatic animation playback, respecting frame delays and loop counts |
+| HEIC / HEIF | Primary still image using bundled codecs. Includes selected HEIF JPEG and uncompressed RGB variants |
+| AVIF (`.avif`, `.avis`) | Primary still, plus playback of supported 8-bit SDR sequences with the `avis` brand. Some color profiles and transforms limit playback to the still. |
+| JPEG XL (`.jxl`) | First visible frame |
+| Radiance (`.hdr`), OpenEXR (`.exr`) | [SDR interpretation](color-management.md#floating-point-images) of RGBE or the first non-deep RGB(A) layer. A floating-point buffer can occupy up to 512 MiB. |
+| farbfeld (`.ff`, `.farbfeld`) | 16-bit RGBA raster displayed at 8 bits per channel |
+| QOI, TGA, Netpbm (`.pbm`, `.pgm`, `.ppm`, `.pam`, `.pnm`) | Raster image |
+| SVG | Static preview at intrinsic size. Text, linked or embedded images, animations, masks, filters and patterns are unsupported. |
+| PSD | Merged 8-bit RGB or CMYK preview, including transparency, uncompressed or PackBits. Requires compatibility data. |
+| Camera RAW | Optional [LibRaw runtime](#camera-raw) or compatible Windows decoder. Model support varies. |
+| TIFF (`.tif`, `.tiff`) | First page on open. Switch between pages with **Ctrl+Page Up** and **Ctrl+Page Down**. |
+| ICO | Largest readable entry by area among the first 256 on open. Use the same page shortcuts to inspect individual icons in decoder order. A PNG fallback also accepts RGB-only icons rejected by Windows. |
+
+For a multipage TIFF or icon, the right-click menu also lists previous and next page or icon. The current position appears beside the image dimensions. Copy and Print use the selected page. File actions such as moving to the Recycle Bin apply to the entire file.
+
+For supported HDR AVIF, 16-bit PNG, Radiance and OpenEXR stills, right-click and choose **Inspect → High precision on HDR display**. This experimental fullscreen view requires Windows HDR. **Esc** restores the usual SDR view. Read the [color and format limits](color-management.md#high-precision-inspection) before using it to judge exposure.
+
+## Camera RAW
+
+The [camera extension list](../crates/ultrapxl-image/src/still.rs) includes CR2, CR3, NEF, NRW, ARW, ORF, RW2, RAF, PEF, SRW and DNG. Keep the `raw` folder beside `UltraPXL.exe` when extracting a portable release. For a source build, follow the [LibRaw setup instructions](../CONTRIBUTING.md#camera-raw-setup).
+
+For RAW files, only the selected photo undergoes full development. With room in the cache, UltraPXL can prepare the next local file's embedded JPEG in advance. An embedded camera JPEG can appear with a **Camera preview** label while the worker develops the full RAW. Clear **Settings → RAW camera previews** to wait for the developed photo on subsequent selections. The final image can differ from the preview in crop, white balance and contrast. Inspection, copying and printing become available when development finishes. Cameras without a usable preview open directly to the developed image. LibRaw input is capped at 512 MiB and the sensor at 67,108,864 pixels.
+
+## Size limits
+
+The [extension list](../crates/ultrapxl-image/src/lib.rs) controls folder browsing and the Open dialog. The decoder checks the file contents. JPEG, PNG, TIFF and BMP stills can reach 32,768 pixels on either side with a maximum decoded frame of 1 GiB. Other decoders keep limits of 16,384 pixels per side and 512 MiB or less. Codec-specific limits still apply. Frames above 384 MiB require memory load below 75% and at least eight times the frame size in both available physical memory and commit headroom. These checks use the full four-byte display size. Video memory and decoder workspace are separate.
+
+Playback has a separate limit of 48 MiB per decoded canvas. Larger animations keep their still image when decodable. SVG previews are limited to 4 MiB of UTF-8 input and 16,777,216 pixels.
+
+## Photo quality and browsing
+
+**Open quickly, use resources efficiently, and respect the image.** UltraPXL decodes the selected photo at full resolution by default. Fit scales it for display, so you can jump straight to 100% and pan across fine detail without waiting for another decode. Under memory pressure, the viewer cuts back on loading neighboring photos first.
+
+The [decoding engine](architecture.md#decoding-engine) chooses a codec from the file contents. It can stop an obsolete JPEG or PNG decode when you change direction or open a different photo. Windows Imaging Component handles formats and variants outside the optimized paths.
+
+Press **Ctrl+1** to inspect actual pixels. Each decoded pixel maps to one physical screen pixel using nearest-neighbor sampling and pixel-aligned placement. Fit and other resized views use linear interpolation, with multisample smoothing for large reductions where supported. UltraPXL applies EXIF orientation and converts images to premultiplied 8-bit BGRA for display. It adds no sharpening, contrast boost, or creative filters. Viewing never rewrites the file.
+
+Supported [ICC profiles](color-management.md) are converted to 8-bit sRGB. The display path can also use an SDR monitor profile. Press **I** to see the detected profile status on supported formats. Wide-gamut colors, HDR highlights and printer output may differ from a professional editor.
+
+Single taps and clicks start as soon as the current image has been drawn. Navigation keeps the current photo on screen while the next one loads. A 75 ms timer controls when the progress label appears during keyboard browsing. A ready image displays immediately. Hold an arrow key to browse in order. Once Windows starts repeating, UltraPXL allows at least **65 ms per drawn photo** by default. Slower files can take longer. Releasing the key cancels further repeats. A step already in progress can finish.
+
+When memory permits, UltraPXL prepares one neighbor on open. Ordinary photos use full resolution. RAW files use only an embedded preview for this step. For quick steps within 350 ms of a draw, it can prepare a second photo ahead. It briefly keeps the previous photo for reversals when memory permits. Zooming in from Fit or switching to actual pixels releases the extra predictions. This trades more memory during active browsing for shorter waits. The [shared cache budget](architecture.md#current-implementation) adapts to available memory and tops out at 224 MiB. The displayed photo, foreground decoding, codec scratch space and graphics memory are separate. The cache shrinks after one second without navigation and clears after four seconds or on minimize. A photo too large to preload can still open at full detail within the viewer's image limits.
+
+UltraPXL keeps every decoded pixel in RAM so you can zoom and pan without reopening the file. For eligible large, opaque images it stores one byte per grayscale pixel or three per color pixel. A 12,288 × 12,288 grayscale photo then needs 144 MiB for the pixels instead of 576 MiB. The viewer expands visible tiles as it sends them to the GPU. Fit can require the whole image initially. After a pause, eligible large images keep a screen-sized Fit copy on the GPU. The full-resolution CPU frame remains ready for zooming. See [memory and timing measurements](verification.md#desktop-results-for-0116).
+
+For example, a 12,316 × 4,218 JPEG expands to about 198 MiB in memory (width × height × 4 bytes), regardless of its compressed file size. That buffer stays available while the photo is on screen. To compare idle memory across viewers, open the same photo, let preloading settle and measure the same [memory counter](verification.md#benchmark-mode) in each process.

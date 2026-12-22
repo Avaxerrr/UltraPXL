@@ -2,7 +2,7 @@
 
 [Project home](../README.md) · [Interface](interface.md) · [Architecture](architecture.md) · [Verification](verification.md)
 
-**Scope of this document.** The [current preview](../README.md#try-it) supports still images, animated GIF, WebP, APNG and supported AVIF sequences, printing and configurable slideshow timing. This roadmap includes proposed acceptance criteria beyond the preview. See the [changelog](../CHANGELOG.md) for implemented milestones.
+**Scope of this document.** The [current preview](../README.md#get-started) supports still images, animated GIF, WebP, APNG and supported AVIF sequences, printing and configurable slideshow timing. This roadmap includes proposed acceptance criteria beyond the preview. See the [changelog](../CHANGELOG.md) for implemented milestones.
 
 ## What should feel familiar
 
@@ -54,7 +54,7 @@ The following scope is proposed. Each row describes a user-visible acceptance co
 
 | Stage | Proposed coverage | Conditions |
 | --- | --- | --- |
-| 0.1.26 preview | [Current format matrix](../README.md#formats-and-limits), including HEIC, AVIF, JPEG XL, GIF, APNG, WebP and additional raster formats | Still-image limits, a separate animation budget, limited SVG and merged PSD previews, and optional LibRaw or Windows camera decoding |
+| 0.1.26 preview | [Current format matrix](formats.md), including HEIC, AVIF, JPEG XL, GIF, APNG, WebP and additional raster formats | Still-image limits, a separate animation budget, limited SVG and merged PSD previews, and optional LibRaw or Windows camera decoding |
 | Further image work | Broader vector and layered document support, camera-specific testing and [color management](color-management.md) | Validate against reference files and profiles, document limitations and measure memory costs. |
 | Later video | Start with one local MP4 sample with H.264 video and audio. Evaluate MOV, MKV, WebM, AVI, M4V, WMV, HEVC, VP9, and AV1 | Test container, video codec, audio codec, and available acceleration together before advertising support. |
 

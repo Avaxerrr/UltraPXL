@@ -4,11 +4,38 @@
 
 UltraPXL is a Windows photo viewer licensed under the [MIT License](LICENSE). By submitting a contribution, you agree to license your original work under the same terms. Identify any third-party code or assets you include and provide their source and license.
 
+## Build on Windows
+
+Install stable Rust for `x86_64-pc-windows-msvc`, the Visual Studio C++ Build Tools and a Windows SDK with the resource compiler (`rc.exe`). The development build used Rust 1.100.0, Visual Studio 2022 Build Tools and Windows SDK 10.0.26100.0. Minimum versions have yet to be established.
+
+From the repository root in PowerShell, build the executable and open a [bundled test image](crates/ultrapxl-image/tests/fixtures/grid.png).
+
+```powershell
+cargo build --release --locked
+.\target\release\UltraPXL.exe .\crates\ultrapxl-image\tests\fixtures\grid.png
+```
+
+Launch `.\target\release\UltraPXL.exe` without arguments for an empty window. To open a different image, pass its path in quotes. The [build script](crates/ultrapxl-desktop/build.rs) generates the icon and embeds Windows resources.
+
+### Camera RAW setup
+
+For the optional Windows x64 decoder, run the [setup script](tools/Install-LibRaw.ps1) from the project root. It verifies the pinned LibRaw 0.22.3 archive and places the runtime and notices in the Cargo output directories. This is a separate download. For offline setup pass `-Archive` with the path to the same Win64 ZIP.
+
+```powershell
+pwsh -NoProfile -File .\tools\Install-LibRaw.ps1
+```
+
+For faster development, add `-Parallel` to the setup command. This also builds `libraw-parallel.dll` from the same source using Visual Studio x64 C++ tools. UltraPXL normally uses up to four threads. It can use eight with at least 12 available logical processors, 8 GiB each of available RAM and commit headroom, and memory load below 75%. Parallel development can temporarily use more RAM. Without the optional DLL or the Microsoft OpenMP runtime, UltraPXL uses the stock DLL. To switch back to the stock implementation, close UltraPXL and move `libraw-parallel.dll` out of `raw`.
+
+Keep the `raw` directory beside `UltraPXL.exe` when copying the viewer. LibRaw loads on demand and needs the Microsoft Visual C++ runtime. The app also works without it. In that case Windows handles camera formats where a suitable codec is installed.
+
+For details on camera previews and development, see [Camera RAW](docs/formats.md#camera-raw).
+
 ## Set up a checkout
 
 The [Windows checks](.github/workflows/windows.yml) run on pull requests to `main` and can be started manually from GitHub Actions. They cover formatting, Clippy, debug and release tests, and a release build. Run the native navigation, hardware and optional codec checks locally.
 
-Use the [Windows build prerequisites](README.md#build-on-windows). Run commands from the repository root in PowerShell. If you installed Rust using rustup, `rustup component add rustfmt clippy` installs the formatting and lint tools. Check `rustc -Vv` for the `x86_64-pc-windows-msvc` host. A missing `link.exe` or `rc.exe` usually points to the C++ toolchain or Windows SDK.
+Follow the [Windows build instructions](#build-on-windows). Run commands from the repository root in PowerShell. If you installed Rust using rustup, `rustup component add rustfmt clippy` installs the formatting and lint tools. Check `rustc -Vv` for the `x86_64-pc-windows-msvc` host. A missing `link.exe` or `rc.exe` usually points to the C++ toolchain or Windows SDK.
 
 ```powershell
 cargo fmt --all -- --check
@@ -33,7 +60,7 @@ For a smoke test append `-DurationSeconds 30 -SampleSeconds 5`. The default samp
 
 ## Package a portable preview
 
-Build the locked release first. If you want the optional camera runtime, [prepare LibRaw](README.md#build-on-windows) before packaging. Run the [packager](tools/Package-UltraPXL.ps1) from 64-bit PowerShell with a new ZIP filename.
+Build the locked release first. If you want the optional camera runtime, [prepare LibRaw](#camera-raw-setup) before packaging. Run the [packager](tools/Package-UltraPXL.ps1) from 64-bit PowerShell with a new ZIP filename.
 
 ```powershell
 .\tools\Package-UltraPXL.ps1 -OutputPath .\target\UltraPXL-preview.zip
@@ -96,7 +123,7 @@ pwsh -NoProfile -File .\tools\Install-UltraPXL.ps1 -Test -Source .\target\releas
 | Order, zoom or memory policy | `cargo test --locked -p ultrapxl-core` | Natural order, bounds, rotation, zoom anchor and cache limits |
 | Decoder or format | `cargo test --locked -p ultrapxl-image` | Dimensions, oriented pixels, alpha, failed input and cancellation |
 | Rendering, input or scheduling | `cargo test --locked -p ultrapxl-desktop` | Late completions, tap order, release, device fallback and texture updates |
-| Startup or browsing speed | [Benchmark example](README.md#measuring-performance) and [comparison procedure](docs/verification.md#benchmark-mode) | Compare the same files and build profile, with matching dwell and navigation order |
+| Startup or browsing speed | [Benchmark example](docs/verification.md#benchmark-example) and [comparison procedure](docs/verification.md#benchmark-mode) | Compare the same files and build profile, with matching dwell and navigation order |
 
 The [five basic test images](crates/ultrapxl-image/tests/fixtures) are tiny grids. They make the basic checks reproducible without downloading photographs. They cannot establish performance on large files. Separate [still fixtures](crates/ultrapxl-image/tests/still) and [animation fixtures](crates/ultrapxl-image/src/animation/fixtures) exercise the extended decoders. The regular suite compares the grids with WIC. The ignored [corpus test](docs/verification.md#reference-pixel-check) accepts your own local reference images.
 
@@ -135,7 +162,7 @@ cargo test --release --locked -p ultrapxl-desktop precision_swap_chain -- --igno
 
 ### Optional camera corpus
 
-Use the [RAW setup](README.md#camera-raw-setup) first. Choose a folder containing supported camera files and run the full decoder and preview check. This test validates output, cancellation boundaries and the allocation budget on local data.
+Use the [RAW setup](#camera-raw-setup) first. Choose a folder containing supported camera files and run the full decoder and preview check. This test validates output, cancellation boundaries and the allocation budget on local data.
 
 ```powershell
 $env:ULTRAPXL_RAW_CORPUS = 'D:\Photos\Camera samples'

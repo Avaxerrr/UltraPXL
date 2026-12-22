@@ -80,7 +80,7 @@ These are development previews. The version numbers identify builds used in test
 ## 0.1.13
 
 - Accelerated SDR display of opaque 10-bit BT.709 PQ AVIF images without an ICC profile. Native HDR output remains future work.
-- Added an optional four-thread LibRaw build with a stock decoder fallback. See [setup](README.md#camera-raw-setup) and [measurements](docs/verification.md#desktop-results-for-0113) for the memory trade-off.
+- Added an optional four-thread LibRaw build with a stock decoder fallback. See [setup](CONTRIBUTING.md#camera-raw-setup) and [measurements](docs/verification.md#desktop-results-for-0113) for the memory trade-off.
 - Added **RAW camera previews** to Settings. Turn it off to show only the developed frame in the main view.
 
 ## 0.1.12
@@ -88,7 +88,7 @@ These are development previews. The version numbers identify builds used in test
 This preview combines milestones 0.1.9 through 0.1.12.
 
 - Extended HEIF support to JPEG payloads and additional compressed or uncompressed RGB layouts. Open merged RGB and CMYK Photoshop images with transparency.
-- Added an [optional camera decoder](README.md#camera-raw-setup) and marked embedded previews. Move on after a preview draws or wait for full detail.
+- Added an [optional camera decoder](CONTRIBUTING.md#camera-raw-setup) and marked embedded previews. Move on after a preview draws or wait for full detail.
 - Added memory checks and visible GPU tiles for images over 384 MiB, with a 512 MiB ceiling and unchanged 16,384-pixel side limit.
 - Added [SDR color management](docs/color-management.md) for supported embedded and monitor profiles, with profile status in the image information panel.
 
@@ -96,7 +96,7 @@ This preview combines milestones 0.1.9 through 0.1.12.
 
 This preview combines the planned 0.1.7 static-format work and the 0.1.8 playback milestone with the photo viewer tools.
 
-- Added built-in HEIC/HEIF, AVIF, JPEG XL, TGA, QOI and Netpbm support, plus limited SVG and merged PSD previews and optional Windows RAW decoding. See [format limits](README.md#formats-and-limits).
+- Added built-in HEIC/HEIF, AVIF, JPEG XL, TGA, QOI and Netpbm support, plus limited SVG and merged PSD previews and optional Windows RAW decoding. See [format limits](docs/formats.md).
 - Added automatic GIF, WebP and APNG playback, pause and replay. Animation decoding uses one pending frame and a separate canvas limit.
 - Added a native settings dialog with 18 editable shortcuts, adjustable slideshow timing and sorting by name, date modified, size or type.
 - Added a scrollable EXIF panel, clickable thumbnails, a transparency grid, always-on-top mode and native single-page printing.

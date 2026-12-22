@@ -2,9 +2,9 @@
 
 [Project home](../README.md) · [Product](product.md) · [Interface](interface.md) · [Architecture](architecture.md)
 
-**Status — preview validation.** The 0.1 workspace covers navigation, sorting, zoom, rotation, image decoding, control geometry, cache pressure, asynchronous navigation, missing files, and stale completions. Run the [development checks](../README.md#development-checks) on Windows. A deliberate malformed JPEG test can print a decoder diagnostic even when the test passes.
+**Status — preview validation.** The 0.1 workspace covers navigation, sorting, zoom, rotation, image decoding, control geometry, cache pressure, asynchronous navigation, missing files, and stale completions. Run the [development checks](../CONTRIBUTING.md#set-up-a-checkout) on Windows. A deliberate malformed JPEG test can print a decoder diagnostic even when the test passes.
 
-For a fresh checkout, start with the [contributor commands](../CONTRIBUTING.md#set-up-a-checkout) and the [nine-frame smoke test](../README.md#measuring-performance). The [0.1.12 measurements](#desktop-results-for-0112) use a larger local collection outside this repository. File numbers such as 068 and 069 refer to positions in that collection. The [first milestone](#first-milestone) and following sections are a test plan, including future features. Performance targets are goals until measured.
+For a fresh checkout, start with the [contributor commands](../CONTRIBUTING.md#set-up-a-checkout) and the [nine-frame smoke test](#benchmark-example). The [0.1.12 measurements](#desktop-results-for-0112) use a larger local collection outside this repository. File numbers such as 068 and 069 refer to positions in that collection. The [first milestone](#first-milestone) and following sections are a test plan, including future features. Performance targets are goals until measured.
 
 Manual checks on the development machine covered a 3840 × 2400 JPEG, a four-photo folder, keyboard navigation, rotation, actual pixels, fullscreen, slideshow advancement, and exit. Launch latency, frame pacing at 180 Hz, and empty-window memory targets remain unmeasured.
 
@@ -129,9 +129,19 @@ This is one local comparison. File dimensions, decoder scratch space, and graphi
 
 The [viewer tests](../crates/ultrapxl-desktop/src/viewer/tests.rs) exercise actual workers and simulated draw completions. They inject repeats during decode, between completion and presentation, and after presentation in both directions. Separate cases preserve a sequence of early right and left taps, clear queued taps on a new open, and advance after a failed frame. For a manual check, hold Right in a folder of numbered images, watch the image content and position, and release. The selected image can finish loading. No backlog of auto-repeats should keep moving the selection.
 
+## Benchmark example
+
+After a [release build](../CONTRIBUTING.md#build-on-windows), run this command in PowerShell from the repository root. The following round trip uses the five bundled images. Expect nine rows. Choose a fresh filename for each run.
+
+```powershell
+$run = Start-Process -Wait -PassThru -WindowStyle Hidden -FilePath .\target\release\UltraPXL.exe -ArgumentList '--benchmark "crates\ultrapxl-image\tests\fixtures" "target\smoke.csv" 65 roundtrip'
+if ($run.ExitCode -ne 0) { throw 'Benchmark failed. Check the input and use a new CSV filename.' }
+Import-Csv .\target\smoke.csv | Format-Table position, width, height, codec, source
+```
+
 ## Benchmark mode
 
-The [benchmark command](../README.md#measuring-performance) uses the normal gallery, background workers, image decoder, viewport, and Direct2D renderer with a hidden 1440 × 940 window at 96 DPI. It does not use your window settings, touch the clipboard, change the images, or send results anywhere. Pass a local test folder or one file and a **new** CSV path. The program exits with a nonzero code on error. Discard partial reports from failed runs.
+The [benchmark command](#benchmark-example) uses the normal gallery, background workers, image decoder, viewport, and Direct2D renderer with a hidden 1440 × 940 window at 96 DPI. It does not use your window settings, touch the clipboard, change the images, or send results anywhere. Pass a local test folder or one file and a **new** CSV path. The program exits with a nonzero code on error. Discard partial reports from failed runs.
 
 | Measurement | Interpretation |
 | --- | --- |
@@ -268,7 +278,7 @@ On a grayscale ramp through all 65,536 sample values, the previous PNG path diff
 
 ### Desktop results for 0.1.13
 
-Compared 0.1.12 (`e41d7a2`) with a release build using [parallel LibRaw](../README.md#camera-raw-setup) on the Ryzen 7 7700 / RTX 4070 desktop. Two trials alternated build order with the same files, 65 ms requested dwell and matching positions and dimensions. The table reports worker decode time. It excludes rendering and display latency. Camera previews are separate from full development.
+Compared 0.1.12 (`e41d7a2`) with a release build using [parallel LibRaw](../CONTRIBUTING.md#camera-raw-setup) on the Ryzen 7 7700 / RTX 4070 desktop. Two trials alternated build order with the same files, 65 ms requested dwell and matching positions and dimensions. The table reports worker decode time. It excludes rendering and display latency. Camera previews are separate from full development.
 
 | Input | 0.1.12 | 0.1.13 |
 | --- | ---: | ---: |
