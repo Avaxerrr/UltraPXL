@@ -465,6 +465,8 @@ fn listening_controls_remain_separate_and_reachable() {
             (590., 360.),
             (620., 510.),
             (730., 480.),
+            (829., 300.),
+            (830., 300.),
             (850., 460.),
             (1080., 640.),
             (1500., 960.),
@@ -477,6 +479,17 @@ fn listening_controls_remain_separate_and_reachable() {
                 ..model()
             };
             let layout = audio::Layout::new(&m, &player);
+            let present = |action| layout.items.iter().any(|(id, _)| *id == action);
+            assert_eq!(present(Action::Segment), w >= 830.);
+            assert_eq!(
+                present(Action::PresetMenu),
+                panel == Panel::Equalizer && !m.mini
+            );
+            assert_eq!(present(Action::FindTrack), panel == Panel::Queue && !m.mini);
+            assert_eq!(
+                present(Action::SavePlaylist),
+                panel == Panel::Queue && !m.mini
+            );
             for (i, &(id, r)) in layout.items.iter().enumerate() {
                 assert!(
                     r.left >= 0. && r.right <= w && r.top >= 0. && r.bottom <= h,

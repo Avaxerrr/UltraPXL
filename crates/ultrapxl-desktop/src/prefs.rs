@@ -103,6 +103,7 @@ pub struct Playback {
     pub rate: u16,
     pub skip: u16,
     pub precise: bool,
+    pub autoplay: bool,
     pub remember: bool,
     pub after: AfterVideo,
 }
@@ -117,15 +118,26 @@ impl Default for Playback {
             rate: 100,
             skip: 10,
             precise: false,
+            autoplay: true,
             remember: false,
             after: AfterVideo::Stop,
         }
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Startup {
+    #[default]
+    Restore,
+    Center,
+    Maximized,
+}
+
 #[derive(Clone, Copy)]
 pub struct Settings {
     pub playback: Playback,
+    pub video_keys: crate::commands::shortcuts::VideoKeys,
+    pub startup: Startup,
     pub listening: Listening,
     pub dark: bool,
     pub wheel: bool,
@@ -180,6 +192,8 @@ impl Settings {
     pub(crate) fn parse(text: &str, dark: bool) -> Self {
         let mut settings = Self {
             playback: Playback::default(),
+            video_keys: Default::default(),
+            startup: Startup::default(),
             listening: Listening::default(),
             dark,
             wheel: false,
@@ -203,6 +217,11 @@ impl Settings {
         let mut follow = None;
         for line in text.lines() {
             match line.split_once('=') {
+                Some(("startup", "center")) => settings.startup = Startup::Center,
+                Some(("startup", "maximized")) => settings.startup = Startup::Maximized,
+                Some((k, v)) if k.starts_with("video_key.") => {
+                    settings.video_keys.read(&k[10..], v)
+                }
                 Some(("listening", v)) => {
                     settings.listening = Listening::parse(v).unwrap_or_default()
                 }
@@ -228,6 +247,7 @@ impl Settings {
                         settings.playback.skip = seconds;
                     }
                 }
+                Some(("video_autoplay", v)) => settings.playback.autoplay = v != "false",
                 Some(("video_precise", v)) => settings.playback.precise = v == "true",
                 Some(("video_rate", v)) => {
                     if let Ok(rate @ 25..=400) = v.parse() {
@@ -317,6 +337,9 @@ impl Settings {
         if settings.shortcuts.conflict().is_some() {
             settings.shortcuts = Shortcuts::default();
         }
+        if settings.video_keys.conflict(&settings.shortcuts).is_some() {
+            settings.video_keys = Default::default()
+        }
         settings.playback.muted |= settings.playback.volume == 0;
         settings
     }
@@ -354,6 +377,9 @@ impl Settings {
             text.push_str("keep_zoom=true\n");
         }
         let playback = self.playback;
+        if !playback.autoplay {
+            text.push_str("video_autoplay=false\n");
+        }
         if playback != Playback::default() {
             text.push_str(&format!(
                 "video_software={}\nvideo_caption_size={}\nvideo_caption_style={}\n",
@@ -374,6 +400,12 @@ impl Settings {
         if self.listening != Listening::default() {
             text.push_str(&format!("listening={}\n", self.listening.encode()));
         }
+        match self.startup {
+            Startup::Restore => {}
+            Startup::Center => text.push_str("startup=center\n"),
+            Startup::Maximized => text.push_str("startup=maximized\n"),
+        }
+        self.video_keys.write(&mut text);
         self.shortcuts.write(&mut text);
         text
     }
@@ -409,6 +441,7 @@ mod tests {
                 rate: 167,
                 skip: 42,
                 precise: true,
+                autoplay: false,
                 remember: true,
                 after,
             };
@@ -424,6 +457,26 @@ mod tests {
         );
     }
 
+    #[test]
+    fn optional_media_preferences_upgrade_old_profiles() {
+        let mut s = Settings::parse(
+            "startup=maximized\nvideo_key.forward=Y\nlistening=40,0,150,2,0,1,0,1,7,0,0,0,0,0,0,0,0,0,0,1",
+            true,
+        );
+        assert_eq!(s.startup, Startup::Maximized);
+        assert_eq!(s.listening.volume, 40);
+        assert!(s.listening.remember && s.listening.audible_scrub && s.playback.autoplay);
+        assert_eq!(s.listening.scrub_ms, 90);
+        assert_ne!(s.video_keys, Default::default());
+        s.listening.audible_scrub = false;
+        for ms in [0, 50, 90, 160] {
+            s.listening.scrub_ms = ms;
+            let restored = Settings::parse(&s.serialize(RECT::default()), false);
+            assert_eq!(restored.startup, s.startup);
+            assert_eq!(restored.video_keys, s.video_keys);
+            assert_eq!(restored.listening, s.listening);
+        }
+    }
     #[test]
     fn existing_settings_keep_the_original_repeat_interval() {
         let old = Settings::parse("dark=false\nwheel=true\nmaximized=true\n", true);

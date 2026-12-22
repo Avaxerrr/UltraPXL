@@ -8,7 +8,7 @@ use ultrapxl_image::{Cancellation, Decoder, Frame};
 pub const UPDATED: u32 = WM_APP + 23;
 const HOVER_SIDE: usize = 192;
 const STRIP_SIDE: usize = 128;
-pub(crate) fn artwork(path: &Path, cancel: &Cancellation) -> Option<Frame> {
+pub(crate) fn artwork(path: &Path, cancel: &Cancellation) -> Option<(Frame, Vec<u8>)> {
     Player::start(512)?.extract(path, Some(0.), cancel)
 }
 
@@ -68,7 +68,7 @@ impl Player {
         path: &Path,
         seconds: Option<f64>,
         cancel: &Cancellation,
-    ) -> Option<Frame> {
+    ) -> Option<(Frame, Vec<u8>)> {
         let side = self.side;
         if let Some(t) = seconds {
             if self.path == path {
@@ -120,7 +120,8 @@ impl Player {
                         let mut bytes = vec![0; n];
                         file.read_exact(&mut bytes).ok()?;
                         let image = Decoder::video_frame(&bytes, side * side * 4, cancel)?;
-                        return (image.width.max(image.height) <= side as u32).then_some(image);
+                        return (image.width.max(image.height) <= side as u32)
+                            .then_some((image, bytes));
                     }
                     _ => {}
                 }
@@ -154,7 +155,7 @@ impl Strip {
             return None;
         }
         let mut player = self.0.take().or_else(|| Player::start(STRIP_SIDE))?;
-        let image = player.extract(path, None, cancel)?;
+        let (image, _) = player.extract(path, None, cancel)?;
         self.0 = Some(player);
         Some(image)
     }
@@ -225,7 +226,8 @@ impl Timeline {
                         else {
                             break;
                         };
-                        let Some(frame) = decoder.extract(&path, Some(ms as f64 / 1000.), &token)
+                        let Some((frame, _)) =
+                            decoder.extract(&path, Some(ms as f64 / 1000.), &token)
                         else {
                             continue;
                         };

@@ -276,35 +276,21 @@ pub(super) fn init(hwnd: HWND) {
     // and selection heights scale with the dialog's own font.
     unsafe {
         let row = area(hwnd, 0, 0, 0, 14).bottom;
-        for id in [SORT, SPEED, ZOOM, ACTION, KEY] {
+        for &id in LISTS {
             dropdown::init(hwnd, GetDlgItem(hwnd, id));
             SendDlgItemMessageW(hwnd, id, CB_SETITEMHEIGHT, 0, row as isize);
             SendDlgItemMessageW(hwnd, id, CB_SETITEMHEIGHT, usize::MAX, (row - 6) as isize);
         }
-        for id in [
-            DARK,
-            TOP,
-            GRID,
-            STRIP,
-            MEMORY,
-            WHEEL,
-            RAW_PREVIEW,
-            SYSTEM,
-            KEEP,
-            SORT,
-            DESC,
-            SPEED,
-            ZOOM,
-            LOOP,
-            ACTION,
-            KEY,
-            CTRL,
-            SHIFT,
-            RESET,
-            IDOK,
-            IDCANCEL,
-        ] {
-            SetWindowSubclass(GetDlgItem(hwnd, id), Some(control), id as usize, 0);
+        let mut child = GetWindow(hwnd, GW_CHILD);
+        while !child.is_null() {
+            let id = GetDlgCtrlID(child);
+            if (GENERAL..=ABOUT).contains(&id)
+                || matches!(id, RESET | IDOK | IDCANCEL)
+                || (section(id).is_some() && !is_edit(id) && id < 1200 && id != TYPES)
+            {
+                SetWindowSubclass(child, Some(control), id as usize, 0);
+            }
+            child = GetWindow(child, GW_HWNDNEXT);
         }
     }
 }
@@ -322,15 +308,22 @@ pub(super) fn refresh(hwnd: HWND) {
     }
 }
 
-pub(super) fn redraw_interval(hwnd: HWND) {
-    // SAFETY: request repaint of the focus ring around the native edit.
+fn edit_rect(hwnd: HWND, id: i32) -> RECT {
+    // SAFETY: both corners of the live child map into the parent.
     unsafe {
-        InvalidateRect(hwnd, &interval_rect(hwnd), 1);
+        let mut r = RECT::default();
+        GetWindowRect(GetDlgItem(hwnd, id), &mut r);
+        MapWindowPoints(std::ptr::null_mut(), hwnd, (&raw mut r).cast(), 2);
+        let pad = area(hwnd, 0, 0, 4, 2);
+        InflateRect(&mut r, pad.right, pad.bottom);
+        r
     }
 }
-
-fn interval_rect(hwnd: HWND) -> RECT {
-    area(hwnd, 120, 169, 220, 183)
+pub(super) fn redraw_edit(hwnd: HWND, id: i32) {
+    // SAFETY: request repaint of the focus ring around the native edit.
+    unsafe {
+        InvalidateRect(hwnd, &edit_rect(hwnd, id), 1);
+    }
 }
 
 pub(super) fn dialog(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> isize {
@@ -342,36 +335,50 @@ pub(super) fn dialog(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> isize {
                 frame(hwnd, msg, wp, lp, "Settings", dark);
                 let p = colors(dark);
                 let c = Canvas::new(hwnd, wp as HDC);
-                for (top, bottom, title) in layout::SECTIONS {
-                    c.panel(
-                        area(hwnd, 10, top, layout::WIDTH - 10, bottom),
-                        8,
-                        p.panel,
-                        p.edge,
-                    );
-                    c.heading(
-                        title,
-                        area(hwnd, 22, top + 3, layout::WIDTH - 22, top + 16),
-                        p.accent,
-                        13,
-                    );
-                }
+                let active = current(hwnd);
                 c.panel(
-                    interval_rect(hwnd),
-                    6,
-                    p.title,
-                    if GetFocus() == GetDlgItem(hwnd, INTERVAL) {
-                        p.accent
-                    } else {
-                        p.edge
-                    },
+                    area(
+                        hwnd,
+                        119,
+                        layout::HEADER,
+                        layout::WIDTH - 10,
+                        layout::BOTTOM,
+                    ),
+                    8,
+                    p.panel,
+                    p.edge,
                 );
+                c.heading(
+                    PAGES[(active - GENERAL) as usize],
+                    area(hwnd, 134, 30, 430, 49),
+                    p.accent,
+                    17,
+                );
+                for id in [
+                    INTERVAL, V_RATE, V_SKIP, V_VOLUME, SIZE, A_RATE, A_SKIP, A_VOLUME,
+                ]
+                .into_iter()
+                .chain(BAND..=LAST_BAND)
+                {
+                    if section(id) == Some(active) {
+                        c.panel(
+                            edit_rect(hwnd, id),
+                            5,
+                            p.title,
+                            if GetFocus() == GetDlgItem(hwnd, id) {
+                                p.accent
+                            } else {
+                                p.edge
+                            },
+                        );
+                    }
+                }
                 1
             }
             WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
                 let p = colors(checked(hwnd, DARK));
                 let dc = wp as HDC;
-                let bg = if msg == WM_CTLCOLOREDIT {
+                let bg = if msg == WM_CTLCOLOREDIT || GetDlgCtrlID(lp as HWND) == NOTE {
                     p.title
                 } else {
                     p.panel

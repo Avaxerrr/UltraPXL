@@ -29,7 +29,7 @@ The [audio extension list](../crates/ultrapxl-desktop/src/runtime/audio.rs) rout
 - **Music and speech** include MP3, MP2, AAC, M4A, M4B, WMA, Ogg, OGA, Opus, WebA, Speex and AMR.
 - **Lossless and PCM** include FLAC, ALAC in M4A, WAV, BWF, AIFF, AIFC, WavPack, APE, TAK, TTA, AU and CAF.
 - **Other inputs** include MKA, Musepack, AC-3, E-AC-3, DTS and DSD files in DSF or DFF. DSD is decoded to PCM. The output device and Windows mixer can resample the stream. Protected content and native DSD passthrough are outside this feature.
-- **Playlists** accept M3U, M3U8 and CUE text up to 2 MiB in UTF-8 or UTF-16 little endian with a byte-order mark. Paths can be absolute or relative to the list on a local fixed drive. Order, duplicate tracks and M3U titles are retained. CUE uses FILE, TRACK AUDIO, TITLE, PERFORMER and INDEX 01. Nested playlists, URLs and network paths are ignored. The reader considers up to 50,000 lines.
+- **Playlists** accept M3U, M3U8 and CUE text up to 16 MiB in UTF-8 or UTF-16 little endian with a byte-order mark. Paths can be absolute or relative to the list on a local fixed drive. Order, duplicate tracks and M3U titles are retained. CUE uses FILE, TRACK AUDIO, TITLE, PERFORMER and INDEX 01. Nested playlists, URLs and network paths are ignored. The reader accepts up to 50,000 tracks within the first 250,001 nonempty lines. Saving writes UTF-8 M3U8 or M3U with absolute paths. Other players may ignore the `#EXTVLCOPT` start and stop times used for CUE excerpts.
 
 Metadata availability depends on the file. FLAC stream headers and PCM codec names provide bit depth where identifiable. The displayed sample rate describes decoded audio. Varying bitrate is normal. Seeking can be approximate in files with missing indexes.
 

@@ -26,11 +26,11 @@ JPEG, PNG, WebP, GIF, TIFF, HEIC, AVIF, JPEG XL, camera RAW, and more. See [form
 
 Download the Windows ZIP from [Releases](https://github.com/Avaxerrr/UltraPXL/releases) and extract the entire folder, or [build from source](CONTRIBUTING.md#build-on-windows).
 
-Run `UltraPXL.exe` and drop in a photo. Double-click to fit the image, press **F1** for shortcuts, or open [⋯ → About UltraPXL](docs/interface.md#about-and-updates) to check for updates.
+Run `UltraPXL.exe` and drop in a photo. Double-click to fit the image, press **Ctrl+,** for [photo, video and audio settings](docs/interface.md#settings), press **F1** for shortcuts, or open [⋯ → About UltraPXL](docs/interface.md#about-and-updates) to check for updates.
 
 ## Audio playback in the development build
 
-Open a song or drop several tracks into UltraPXL. The [audio player](docs/interface.md#audio-playback) uses the same [optional mpv setup](CONTRIBUTING.md#video-setup) as video. It builds a queue without importing a library and keeps playing when minimized. Press **Q** for the queue, **E** for the equalizer, **L** for lyrics and **F8** for the mini player. See [audio formats and playlist limits](docs/formats.md#local-audio).
+Open a song or drop several tracks into UltraPXL. The [audio player](docs/interface.md#audio-playback) uses the same [optional mpv setup](CONTRIBUTING.md#video-setup) as video. It builds a queue without importing a library and keeps playing when minimized. Press **Q** for the queue, **Ctrl+F** to search, **Ctrl+S** to save a playlist, **E** for the equalizer, **L** for lyrics and **F8** for the mini player. See [audio formats and playlist limits](docs/formats.md#local-audio).
 
 ## Video playback in the development build
 

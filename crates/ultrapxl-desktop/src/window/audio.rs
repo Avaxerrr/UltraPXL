@@ -10,7 +10,10 @@ use windows_sys::Win32::{
     Foundation::POINT,
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
+mod editor;
+mod queue;
 const TIMER: usize = 24;
+const SCRUB: usize = 26;
 pub(super) fn sync(hwnd: HWND) {
     with(|a| {
         let Some(p) = a.viewer.audio.as_ref() else {
@@ -26,6 +29,7 @@ pub(super) fn sync(hwnd: HWND) {
                 p.title(),
                 p.artist(),
                 &p.source.album,
+                p.source.cover_png.as_ref(),
             );
         }
     })
@@ -51,7 +55,7 @@ fn update(hwnd: HWND) {
         repaint(hwnd)
     }
 }
-fn popup(hwnd: HWND, rate: bool) {
+fn popup(hwnd: HWND, scope: Action) {
     let Some(menu) = with(|a| MenuState::read(&a.viewer)) else {
         return;
     };
@@ -59,16 +63,17 @@ fn popup(hwnd: HWND, rate: bool) {
     unsafe {
         GetCursorPos(&mut p);
     }
-    if let Some(action) = menu.show(hwnd, p.x, p.y, rate) {
+    if let Some(action) = menu.show(hwnd, p.x, p.y, scope) {
         perform(hwnd, action)
     }
 }
 fn perform(hwnd: HWND, action: Action) {
-    if matches!(action, Show(_) | Add(_)) && with(|a| a.viewer.mini) {
+    if matches!(action, Show(_) | Add(_) | FindTrack) && with(|a| a.viewer.mini) {
         frame::mini(hwnd);
     }
     match action {
-        Menu | Speed(0) => return popup(hwnd, action == Speed(0)),
+        Menu | Speed(0) | PresetMenu => return popup(hwnd, action),
+        EditSpeed | EditSkip | SavePreset(_) | DeletePreset(_) => editor::show(hwnd, action),
         Mini => frame::mini(hwnd),
         Full => frame::fullscreen(hwnd),
         Open => dispatch(hwnd, Command::Click(ui::Button::Open)),
@@ -91,6 +96,8 @@ fn perform(hwnd: HWND, action: Action) {
                 }
             });
         }
+        FindTrack | ClearSearch => queue::focus(action),
+        SavePlaylist => queue::save(hwnd),
         Add(next) => {
             if let Some(path) = shell::open(hwnd, false) {
                 with(|a| {
@@ -119,18 +126,38 @@ fn perform(hwnd: HWND, action: Action) {
     update(hwnd)
 }
 pub(super) fn menu(hwnd: HWND) {
-    popup(hwnd, false)
+    popup(hwnd, Menu)
+}
+// Translate before dispatch only when an audio text field already has
+// focus. A printable shortcut opening search must not enter its own letter.
+pub(super) fn accepts_text() -> bool {
+    with(|app| {
+        app.viewer.audio.as_ref().is_none_or(|p| {
+            !app.viewer.mini && p.panel == Panel::Queue && p.focus == Some(FindTrack)
+        })
+    })
 }
 fn key(hwnd: HWND, k: u16, repeat: bool) {
+    if queue::key(hwnd, k, repeat) {
+        return;
+    }
     let ctrl = commands::down(VK_CONTROL);
     let shift = commands::down(VK_SHIFT);
-    let Some((skip, full, panel, focus)) = with(|a| {
+    let Some((skip, full, panel, focus, keys, marking)) = with(|a| {
         let p = a.viewer.audio.as_ref()?;
-        Some((p.prefs.skip as i32, a.viewer.fullscreen, p.panel, p.focus))
+        Some((
+            p.prefs.skip as i32,
+            a.viewer.fullscreen,
+            p.panel,
+            p.focus,
+            p.prefs.keys,
+            p.segment_start.is_some() && p.segment_end.is_none(),
+        ))
     }) else {
         return;
     };
     let action = match k {
+        VK_F1 => return dispatch(hwnd, Command::Help),
         VK_TAB => {
             with(|a| {
                 let v = &mut a.viewer;
@@ -146,6 +173,7 @@ fn key(hwnd: HWND, k: u16, repeat: bool) {
         }
         VK_ESCAPE if full => Full,
         VK_ESCAPE if panel != Panel::None => Show(panel),
+        VK_ESCAPE if marking => ClearSegment,
         VK_ESCAPE => {
             with(|a| {
                 if let Some(p) = &mut a.viewer.audio {
@@ -156,9 +184,9 @@ fn key(hwnd: HWND, k: u16, repeat: bool) {
             return;
         }
         VK_RETURN => focus.unwrap_or(Toggle),
-        VK_SPACE | VK_MEDIA_PLAY_PAUSE | 75 => Toggle,
-        VK_MEDIA_PREV_TRACK | VK_PRIOR | 80 => Prev,
-        VK_MEDIA_NEXT_TRACK | VK_NEXT | 78 => Next,
+        VK_SPACE | VK_MEDIA_PLAY_PAUSE => Toggle,
+        VK_MEDIA_PREV_TRACK | VK_PRIOR => Prev,
+        VK_MEDIA_NEXT_TRACK | VK_NEXT => Next,
         VK_RIGHT if ctrl => Next,
         VK_LEFT if ctrl => Prev,
         VK_RIGHT | VK_LEFT => Skip(if k == VK_RIGHT { skip } else { -skip }),
@@ -171,22 +199,14 @@ fn key(hwnd: HWND, k: u16, repeat: bool) {
                 Level(dir as i32 * 5)
             }
         }
-        VK_HOME | 48 => Restart,
-        VK_F8 => Mini,
-        VK_F11 => Full,
-        VK_OEM_4 => Rate(-5),
-        VK_OEM_6 => Rate(5),
-        79 if ctrl => Open,
-        VK_OEM_COMMA if ctrl => Settings,
-        77 => Mute,
-        83 => Shuffle,
-        82 => Repeat,
-        81 => Show(Panel::Queue),
-        76 => Show(Panel::Lyrics),
-        69 => Show(Panel::Equalizer),
-        86 => Spectrum,
+        VK_HOME => Restart,
+        VK_O if ctrl && !shift => Open,
+        VK_OEM_COMMA if ctrl && !shift => Settings,
         VK_APPS => Menu,
-        _ => return,
+        _ => match keys.lookup(k, ctrl, shift) {
+            Some(action) => action,
+            None => return,
+        },
     };
     if !repeat
         || matches!(
@@ -206,6 +226,8 @@ fn mouse(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
     };
     let mut action = None;
     let mut capture = false;
+    let mut drag_row = false;
+    let mut preview_delay = None;
     let handled = with(|app| {
         let v = &mut app.viewer;
         let (x, y) = (px / v.scale, py / v.scale);
@@ -233,7 +255,7 @@ fn mouse(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
                         .min(count.saturating_sub(layout.rows))
                 };
                 match p.panel {
-                    Panel::Queue => p.offset = shift(p.offset, p.queue.len()),
+                    Panel::Queue => p.offset = shift(p.offset, p.queue.visible_count()),
                     Panel::Lyrics => {
                         p.lyrics_offset = Some(shift(
                             p.lyrics_offset.unwrap_or_else(|| {
@@ -267,6 +289,7 @@ fn mouse(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
             p.pressed = hit;
             p.focus = None;
             capture = hit.is_some();
+            drag_row = matches!(hit, Some(Select(_)));
         }
         p.cursor = layout.frac(Seek, x, y);
         if let Some(id) = p.pressed {
@@ -277,7 +300,7 @@ fn mouse(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
                     if msg == WM_LBUTTONUP {
                         p.seek(t)
                     } else {
-                        p.drag = Some(t)
+                        preview_delay = p.scrub(t);
                     }
                 }
                 Volume => {
@@ -289,6 +312,13 @@ fn mouse(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
                     let b = (fraction * 24.).round() as i8 - 12;
                     if p.prefs.bands[i] != b {
                         action = Some(Band(i, b))
+                    }
+                }
+                Select(i)
+                    if msg == WM_LBUTTONUP && matches!(hit, Some(Select(other)) if other != i) =>
+                {
+                    if let Some(Select(other)) = hit {
+                        action = Some(Move(i, other as isize - i as isize));
                     }
                 }
                 Select(i)
@@ -311,8 +341,14 @@ fn mouse(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
     if handled {
         // SAFETY: changing capture may reenter the message loop.
         unsafe {
+            if let Some(ms) = preview_delay {
+                SetTimer(hwnd, SCRUB, ms, None);
+            }
             if capture {
                 SetCapture(hwnd);
+                if drag_row {
+                    SetTimer(hwnd, queue::SCROLL, 125, None);
+                }
             }
             if msg == WM_LBUTTONUP && GetCapture() == hwnd {
                 ReleaseCapture();
@@ -336,6 +372,42 @@ fn mouse(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
     handled
 }
 pub(super) fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
+    if msg == WM_CHAR {
+        return queue::character(hwnd, wp as u16);
+    }
+    if msg == WM_TIMER && wp == queue::SCROLL {
+        queue::scroll(hwnd);
+        return true;
+    }
+    if msg == WM_TIMER && wp == SCRUB {
+        // SAFETY: one-shot, window-local timer without a callback.
+        unsafe {
+            KillTimer(hwnd, SCRUB);
+        }
+        with(|a| {
+            if let Some(p) = &mut a.viewer.audio {
+                p.preview_scrub();
+            }
+        });
+        return true;
+    }
+    if matches!(msg, WM_CAPTURECHANGED | WM_LBUTTONUP | WM_CANCELMODE)
+        || (msg == WM_SIZE && wp == SIZE_MINIMIZED as usize)
+    {
+        // SAFETY: cancel only the window's drag timers.
+        unsafe {
+            KillTimer(hwnd, queue::SCROLL);
+            KillTimer(hwnd, SCRUB);
+        }
+        if msg != WM_LBUTTONUP {
+            with(|a| {
+                if let Some(p) = &mut a.viewer.audio {
+                    p.finish_scrub();
+                    p.pressed = None;
+                }
+            });
+        }
+    }
     if msg == runtime::audio::UPDATED {
         update(hwnd);
         return true;
@@ -393,10 +465,6 @@ pub(super) fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
             with(|a| {
                 if let Some(p) = &mut a.viewer.audio {
                     p.hover = None;
-                    if msg == WM_CAPTURECHANGED {
-                        p.drag = None;
-                        p.pressed = None;
-                    }
                 }
             });
             return false;

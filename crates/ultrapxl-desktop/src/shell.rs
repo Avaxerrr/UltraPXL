@@ -64,6 +64,25 @@ impl GitHubPage {
     }
 }
 
+pub fn default_apps(hwnd: HWND) {
+    // SAFETY: launch only the Windows Default Apps page. Windows owns
+    // the user's selection and any association changes.
+    if unsafe {
+        ShellExecuteW(
+            hwnd,
+            w!("open"),
+            w!("ms-settings:defaultapps"),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        )
+    } as isize
+        <= 32
+    {
+        warn(hwnd, "Open Windows Settings, then Apps → Default apps.");
+    }
+}
+
 pub fn open(hwnd: HWND, subtitles: bool) -> Option<PathBuf> {
     let mut name = vec![0u16; 32768];
     let patterns = ultrapxl_image::EXTENSIONS
@@ -112,6 +131,38 @@ pub fn open(hwnd: HWND, subtitles: bool) -> Option<PathBuf> {
         return None;
     }
     Some(from_buffer(name))
+}
+pub fn save_playlist(hwnd: HWND) -> Option<PathBuf> {
+    let mut name = wide("Queue.m3u8");
+    name.resize(32768, 0);
+    let mut spec = OPENFILENAMEW {
+        lStructSize: size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: hwnd,
+        lpstrFile: name.as_mut_ptr(),
+        nMaxFile: name.len() as u32,
+        lpstrFilter: w!("UTF-8 playlist\0*.m3u8;*.m3u\0"),
+        lpstrDefExt: w!("m3u8"),
+        lpstrTitle: w!("Save play queue"),
+        Flags: OFN_OVERWRITEPROMPT
+            | OFN_PATHMUSTEXIST
+            | OFN_NOCHANGEDIR
+            | OFN_EXPLORER
+            | OFN_HIDEREADONLY,
+        ..Default::default()
+    };
+    // SAFETY: the modal call borrows a live writable name and terminated strings.
+    if unsafe { GetSaveFileNameW(&mut spec) } == 0 {
+        return None;
+    }
+    let path = from_buffer(name);
+    if !path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("m3u8") || e.eq_ignore_ascii_case("m3u"))
+    {
+        warn(hwnd, "Choose a .m3u8 or .m3u filename for the queue.");
+        return None;
+    }
+    Some(path)
 }
 pub fn save_frame(hwnd: HWND, movie: &Path, time: f64) -> Option<PathBuf> {
     let stem = movie

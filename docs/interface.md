@@ -8,7 +8,21 @@ See [input defaults](#input-defaults) for shortcuts. For manual checks on real d
 
 The viewer, thumbnail strip, information panel, right-click menu, Settings and F1 guide use neutral gray surfaces. Blue accents, checkmarks and short bars identify active controls and selections. The logo, app icon and opening illustration retain their colors across themes. On the welcome screen, a play symbol in the sun and a waveform reflected in the lake hint at video and audio support. A dot accompanies the temporary camera preview label while RAW development runs. Playback errors use an exclamation mark.
 
-Use **Ctrl+,** to preview a theme in Settings. Save applies the changes. Cancel, the close button or Escape discards them. Invalid slideshow intervals and conflicting shortcut assignments show feedback in the dialog. **F1** opens a scrollable list of the current bindings. Windows still handles menu tracking, common file and print dialogs, file properties and shell confirmations.
+## Settings
+
+Press **Ctrl+,** from the welcome screen or viewer. During playback the dialog opens to **Video** or **Audio**. **Save** applies all sections together. **Cancel**, Escape and the close button discard the draft, including theme previews and resets. Invalid values take you back to the field that needs attention. UltraPXL writes preferences on normal exit.
+
+| Section | What you can change |
+| --- | --- |
+| General | Follow Windows or choose a theme, stay on top, display RAM usage, restore the last window or open centered or maximized. Include audio in mixed folders on the next open. |
+| Photos | Set sorting, held-key speed, wheel behavior, zoom, RAW previews, transparency, thumbnails and slideshows. Sorting preserves the active playback queue until you reopen the folder. |
+| Video | Set speed, seek step, volume, mute, automatic or software decoding, milliseconds, subtitle size and style. **Play on open** controls manual browsing. Choose separately whether to stop at the end, play the next video or repeat the folder. |
+| Audio | Set speed, seek step, volume, mute, gapless transitions or crossfade, repeat, ReplayGain, ten EQ bands, spectrum and scrubbing. Choose a saved preset here or name one in the player. |
+| Keyboard shortcuts | Select **Photos and viewer**, **Video** or **Audio**. Press **F1** in the viewer to see current bindings. |
+| File associations | Inspect recognized extensions and open Windows Default apps. Windows manages the actual associations. |
+| About | See the version, check for the optional playback engine, view license information or open the update dialog. |
+
+Audio and video have separate playback preferences. Saved volume tops out at 100%. Higher gain is temporary. Turning off resume and saving clears positions for that media type. **Reset section** restores only the displayed section. Audio reset keeps named EQ presets. **Reset shortcuts** restores just the selected group.
 
 ## Windowed layout
 
@@ -89,7 +103,7 @@ Show a keyboard focus outline and distinguish errors with text and icons. Respec
 | Ctrl+R or Ctrl+. / Ctrl+Shift+R | Rotate clockwise / counterclockwise in the viewer |
 | F11, F or Enter | Toggle fullscreen. Enter activates a focused button first. |
 | F5 or Space | Start or stop slideshow. The timer defaults to 3.5 seconds and waits while an image loads. Set it between 250 and 600,000 ms. Starting from the last file returns to the first. Optional looping stops after a full run of failed selections. |
-| Ctrl+, | Open Settings. Change the sort order, viewing preferences and shortcuts. Save to apply. |
+| Ctrl+, | Open Settings. Edit viewer and playback preferences or shortcuts. Save to apply. |
 | A / . | Pause, resume or replay / advance one frame and remain paused |
 | C | Pin the displayed snapshot on the left, then browse on the right. Press again to unpin. |
 | P / H | Toggle the pixel readout on either pane / toggle the current RGB and luma histogram |
@@ -109,30 +123,33 @@ Show a keyboard focus outline and distinguish errors with text and icons. Respec
 
 See [key mappings](../crates/ultrapxl-desktop/src/commands/shortcuts.rs) and [action handlers](../crates/ultrapxl-desktop/src/window/actions.rs). Focused buttons have an outline and an accessible name. The frame uses Windows high-contrast colors when enabled. Check keyboard, Narrator and Snap behavior on the intended Windows configuration.
 
-The [settings dialog](../crates/ultrapxl-desktop/src/settings.rs) supports 21 editable actions with Ctrl and Shift modifiers. Duplicate assignments are rejected. Alternative keys for fullscreen, image information and clockwise rotation follow the default bindings. Custom assignments take priority. Reset shortcuts restores the default bindings. The arrows, Page Up and Page Down, Home and End, + and −, Space, Escape, Delete, Alt+Enter, F1 and menu keys remain fixed.
+The [settings dialog](../crates/ultrapxl-desktop/src/settings.rs) supports 22 viewer actions, 18 video actions and 19 audio actions with Ctrl and Shift modifiers. Conflicts within a group are rejected. Audio can reuse viewer keys. Existing viewer overrides take priority over default video keys. Alternative keys for fullscreen, image information and clockwise rotation follow the default bindings. Custom assignments take priority. The arrows, Page Up and Page Down, Home and End, + and −, Space, Escape, Delete, Alt+Enter, F1 and menu keys remain fixed.
 
 ### Audio playback
 
-Install the [optional runtime](../CONTRIBUTING.md#video-setup), then open or drop a [local track or playlist](formats.md#local-audio). A single song starts a naturally sorted queue of music in its folder. Drop multiple songs together or supply multiple song paths on the command line for an explicit queue. Minimize to keep listening. Windows media controls can show the current title and artist and control playback.
+Install the [optional runtime](../CONTRIBUTING.md#video-setup), then open or drop a [local track or playlist](formats.md#local-audio). A single song starts a naturally sorted queue of music in its folder. Drop multiple songs together or supply multiple song paths on the command line for an explicit queue. Minimize to keep listening. Windows media controls show the current title, artist and available cover art. Customize the bindings below under **Settings → Keyboard shortcuts** by selecting an audio action.
 
 | Task | Controls |
 | --- | --- |
 | Play, pause or replay | **Space**, **K** or the center button. **Home** or **0** seeks to the beginning. |
 | Previous or next | **P / N**, **Page Up / Page Down**, **Ctrl+Left / Right**, mouse side buttons or media keys. Manual steps wrap. Automatic playback stops at the end unless repeat is on. |
-| Seek | Click the waveform or drag to a time and release. Use **Left / Right** or wheel over the timeline. Choose a step in **⋯ → Seek interval**. A simple line remains available during analysis and for long tracks. |
-| Volume | **M** mutes. Use **Up / Down**, the mouse wheel or the volume slider. The center mark is 100%. Digital gain up to 200% can distort loud recordings. A new profile starts audio at 60%. Saved levels are capped at 100%. Movie sound preferences are independent. |
-| Rate | Click the speed or choose **⋯ → Playback speed** for 0.25× through 4×. **[ / ]** adjust by 0.05×. |
-| Queue | **Q** opens the queue. Click a track to play it, Shift+click to play it next, use arrows to reorder, or remove another entry with ×. Wheel to scroll. **⋯ → Manage queue** adds one song, inserts it next or keeps only the current item. Edits last for this queue and never rewrite the original list. |
+| Seek | Click the waveform or drag to scrub. During playback you hear previews by default. In **Settings → Audio**, choose 50, 90 (default) or 160 ms between previews, turn off **Audible previews**, or choose **On release** to defer seeking. Paused tracks stay silent. The time, lyrics and available spectrum follow the pointer. Release to settle on the selected time. Use **Left / Right** or wheel over the timeline. In **⋯ → Seek interval**, pick a step or enter 1–999 seconds. Seeking works before the waveform is ready. |
+| Volume | **M** mutes. Use **Up / Down**, the mouse wheel or the volume slider. The center mark is 100%. Above 100%, the player adds linear digital gain up to 2×. A peak limiter reduces overload, which can change dynamics on loud recordings. A new profile starts audio at 60%. Saved levels are capped at 100%. Movie sound preferences are independent. |
+| Rate | Click the speed or choose **⋯ → Playback speed** for 0.25× through 4×. **[ / ]** adjust by 0.05×. Press **Ctrl+R** to enter a value such as 1.37×. |
+| Queue | **Q** opens the queue. Click a track to play it, Shift+click to play it next, drag it onto another row or use the arrows to reorder, or remove another entry with ×. Hold a dragged item over an edge row to scroll. Wheel to scroll. **⋯ → Manage queue** adds one song, inserts it next or keeps only the current item. Edits stay in the session until saved. |
+| Find and save | **Ctrl+F** searches filenames, playlist labels and titles or artists learned during playback. Press **Enter** to play the first result or **Esc** to clear the search. **Ctrl+S** saves the full playback order, including duplicates, to an M3U8 or M3U file. Only local audio on fixed drives is included. |
+| Repeat a section | Press **B** at the start, **B** at the end and **B** again to turn off A–B repeat. Leave at least 0.1 seconds between the points. Seeking outside a completed loop clears it. |
+| Resume | Enable **⋯ → Remember listening positions** for recordings of at least ten minutes, M4B files and tracks tagged as podcasts, audiobooks or spoken word. UltraPXL saves up to 64 local positions without filenames in `listening.ini`. The first and last three seconds and CUE excerpts are excluded. Turning the option off clears audio history. |
 | Shuffle and repeat | **S** shuffles the queue with the current track first. Previous retraces that order. **R** cycles off, repeat one and repeat queue. |
 | Lyrics | **L** shows embedded lyric text or a matching local file such as `Song.lrc`. Timed lines highlight as they play. Click a timed line to seek. Scrolling pauses automatic following until you click a timed line or reopen the panel. |
-| Equalizer | **E** opens ten bands from 31 Hz to 16 kHz. Click, drag or wheel a band within ±12 dB. The **⋯** menu offers presets. Boosted presets reduce the input level to leave headroom. |
-| Output and transitions | Use **⋯ → Audio output** to select a device for this session. **ReplayGain** uses track or album tags when present. **Track transitions** defaults to gapless queueing. Choose 2–12 seconds for overlapping fades. The overlap is shortened for short tracks. |
+| Equalizer | **E** opens ten bands from 31 Hz to 16 kHz. Click, drag or wheel a band within ±12 dB. Use **Presets → Save current bands as** for up to four named settings. You can recall, replace or delete each one. Boosted presets reduce the input level to leave headroom. |
+| Output and transitions | Use **⋯ → Audio output** to select a device for this session. If Windows reports that the selected device disappeared, playback pauses and output returns to automatic. Check the destination before resuming. **ReplayGain** uses track or album tags when present. **Track transitions** defaults to gapless queueing. Choose 2–12 seconds for overlapping fades. The overlap is shortened for short tracks. |
 | Display | **V** toggles a spectrum computed from the source before effects. Allow room below the track details. **F8** toggles a floating mini player. **F11** toggles fullscreen. **Esc** restores the window or dismisses a panel. Tab and Enter reach audio controls. |
 | Sleep | **⋯ → Sleep timer** pauses playback after 5–120 minutes. Choose **Off** to cancel. |
 
 Photo and video browsing skips music by default. To include songs in later folder opens, use **⋯ → Manage queue → Browse all media types on next open**. Manual previous and next can then switch between songs, images and movies. Automatic music transitions still seek the next song. The current queue stays intact when you change the setting.
 
-For eligible local files the player looks for embedded artwork, then cover.jpg, folder.jpg, cover.png or folder.png. A record illustration appears if none is available. Waveforms and spectrum use a background analysis pass for tracks up to 30 minutes. Low memory, remote files or slow decoding can leave just the seek bar. Playback continues independently.
+For eligible local files the player looks for embedded artwork, then cover.jpg, folder.jpg, cover.png or folder.png. A record illustration appears if none is available. Waveforms build progressively for recordings up to 24 hours. Spectrum analysis runs only when enabled and samples less frequently for tracks longer than two hours. Low memory, remote files or slow decoding can leave just the seek bar. Playback continues independently.
 
 ## Video playback
 

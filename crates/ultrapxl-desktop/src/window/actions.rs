@@ -214,8 +214,13 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
             commands::show_about(hwnd, with(|a| a.viewer.dark));
         }
         Help => {
-            let (bindings, dark) = with(|a| (a.prefs.shortcuts, a.viewer.dark));
-            commands::show_help(hwnd, &bindings, dark);
+            if let Some((bindings, dark)) = with(|a| {
+                let mut prefs = a.prefs;
+                prefs.listening = a.viewer.listening;
+                Some((prefs, a.viewer.dark))
+            }) {
+                commands::show_help(hwnd, &bindings, dark);
+            }
         }
         HighPrecision => {
             slides(hwnd, false);
@@ -271,10 +276,35 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
         }
         Preferences => {
             slides(hwnd, false);
-            if let Some(prefs) = with(|a| Some(a.prefs))
-                && let Some(new) = crate::settings::show(hwnd, prefs)
+            if let Some((prefs, page)) = with(|a| {
+                let mut prefs = a.prefs;
+                a.viewer.save_playback(&mut prefs.playback);
+                prefs.listening = a.viewer.listening;
+                let page = if a.viewer.audio.is_some() {
+                    crate::settings::AUDIO
+                } else if a.viewer.video().is_some() {
+                    crate::settings::VIDEO
+                } else {
+                    crate::settings::GENERAL
+                };
+                Some((prefs, page))
+            }) && let Some(new) = crate::settings::show(hwnd, prefs, page)
             {
+                with(|a| {
+                    let v = &mut a.viewer;
+                    if prefs.playback != new.playback {
+                        v.apply_playback(prefs.playback, new.playback);
+                    }
+                    if let Some(p) = &mut v.audio {
+                        p.apply_preferences(new.listening);
+                    } else if prefs.listening.remember && !new.listening.remember {
+                        crate::prefs::Positions::clear_audio();
+                    }
+                    v.listening = new.listening;
+                    v.audio_events();
+                });
                 apply(hwnd, new);
+                audio::sync(hwnd);
             }
         }
         Theme | SystemTheme | LoopSlides | Wheel | Speed(_) | Topmost | Checkerboard

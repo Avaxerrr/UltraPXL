@@ -1,6 +1,12 @@
 //! Local queue sources. Never pass a user playlist or a URI to the decoder.
 use super::*;
 use std::fs;
+mod export;
+pub use export::save;
+
+const MAX_TRACKS: usize = 50_000;
+const MAX_BYTES: usize = 16 * 1024 * 1024;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Track {
     pub path: PathBuf,
@@ -28,13 +34,16 @@ impl Track {
     }
 }
 pub fn text(path: &Path) -> Option<String> {
+    read_text(path, 2 * 1024 * 1024)
+}
+fn read_text(path: &Path, limit: usize) -> Option<String> {
     let mut raw = Vec::new();
     fs::File::open(path)
         .ok()?
-        .take(2_097_153)
+        .take((limit + 1) as u64)
         .read_to_end(&mut raw)
         .ok()?;
-    if raw.len() > 2_097_152 {
+    if raw.len() > limit {
         return None;
     }
     if let Some(data) = raw.strip_prefix(&[255, 254]) {
@@ -51,17 +60,37 @@ pub fn text(path: &Path) -> Option<String> {
         .ok()
         .map(|s| s.trim_start_matches('\u{feff}').to_owned())
 }
-fn resolve(base: &Path, line: &str) -> Option<PathBuf> {
-    let name = line.trim_matches('"');
-    if name.contains('\0')
-        || name.starts_with(['\\', '/'])
-        || name.contains("://")
-        || name.get(2..).is_some_and(|s| s.contains(':'))
-    {
-        return None;
+// A long playlist usually references just one volume. Scope drive type
+// checks to this read/write operation, never to a later open.
+#[derive(Default)]
+struct Drives([Option<bool>; 26]);
+impl Drives {
+    fn resolve(&mut self, base: &Path, line: &str) -> Option<PathBuf> {
+        let name = line.trim_matches('"');
+        if name.len() > 32767
+            || name.contains('\0')
+            || name.starts_with(['\\', '/'])
+            || name.contains("://")
+            || name.get(2..).is_some_and(|s| s.contains(':'))
+        {
+            return None;
+        }
+        let file = base.join(name);
+        let [letter, b':', b'\\' | b'/', ..] = file.as_os_str().as_encoded_bytes() else {
+            return None;
+        };
+        if !letter.is_ascii_alphabetic() || !song(&file) {
+            return None;
+        }
+        let slot = &mut self.0[(letter.to_ascii_uppercase() - b'A') as usize];
+        (*slot.get_or_insert_with(|| super::super::files::fixed_drive(&file))).then_some(file)
     }
-    let file = base.join(name);
-    (song(&file) && file.is_absolute() && super::super::files::fixed_drive(&file)).then_some(file)
+}
+fn seconds(s: &str) -> Option<f64> {
+    s.trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|t| (0.0..31_536_000.).contains(t))
 }
 fn cue_time(s: &str) -> Option<f64> {
     let mut parts = s.split(':').map(|s| s.parse::<u32>().ok());
@@ -70,28 +99,45 @@ fn cue_time(s: &str) -> Option<f64> {
 }
 fn playlist(base: &Path, input: &str, cue: bool) -> Vec<Track> {
     let mut out: Vec<Track> = Vec::new();
+    let mut drives = Drives::default();
+    let (mut start, mut end) = (0., None);
     let (mut file, mut title, mut performer, mut artist, mut active) =
         (None, String::new(), String::new(), String::new(), false);
     for line in input
         .lines()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .take(50000)
+        .take(MAX_TRACKS * 5 + 1)
     {
+        if out.len() == MAX_TRACKS {
+            break;
+        }
         if !cue {
             if let Some((_, label)) = line
                 .strip_prefix("#EXTINF:")
                 .and_then(|s| s.split_once(','))
             {
-                title = label.trim().into()
+                title = label.trim().chars().take(1024).collect()
+            } else if let Some(name) = line.strip_prefix("#EXTART:") {
+                artist = name.trim().chars().take(1024).collect()
+            } else if let Some(t) = line.strip_prefix("#EXTVLCOPT:start-time=") {
+                start = seconds(t).unwrap_or_default()
+            } else if let Some(t) = line.strip_prefix("#EXTVLCOPT:stop-time=") {
+                end = seconds(t)
             } else if !line.starts_with('#') {
-                if let Some(path) = resolve(base, line) {
+                if let Some(path) = drives.resolve(base, line) {
                     out.push(Track {
+                        path,
                         title: std::mem::take(&mut title),
-                        ..Track::file(path)
+                        artist: std::mem::take(&mut artist),
+                        start,
+                        end: end.filter(|&s| s > start),
                     })
                 }
                 title.clear();
+                artist.clear();
+                start = 0.;
+                end = None;
             }
             continue;
         }
@@ -106,7 +152,7 @@ fn playlist(base: &Path, input: &str, cue: bool) -> Vec<Track> {
             "FILE" => {
                 file = value
                     .rsplit_once(char::is_whitespace)
-                    .and_then(|(p, _)| resolve(base, p.trim()));
+                    .and_then(|(p, _)| drives.resolve(base, p.trim()));
                 active = false
             }
             "TRACK" => {
@@ -152,7 +198,7 @@ pub fn scan(path: PathBuf, order: super::super::Order) -> (Vec<Track>, usize) {
             .extension()
             .is_some_and(|s| s.eq_ignore_ascii_case("cue"));
         return (
-            text(&path)
+            read_text(&path, MAX_BYTES)
                 .map(|t| playlist(path.parent().unwrap_or(Path::new("")), &t, cue))
                 .unwrap_or_default(),
             0,

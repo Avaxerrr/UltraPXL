@@ -1,5 +1,4 @@
-//! Window-owned listening session. A replacement drops its private receiver,
-//! so a late notification can never update a different selection.
+//! Window-owned listening session. Deck filters late events from replaced tracks.
 use crate::{
     commands::audio::{Action, FREQ, PRESETS, Panel},
     prefs::Listening,
@@ -15,6 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 mod queue;
+mod resume;
 use queue::Queue;
 #[derive(Default)]
 pub struct Source {
@@ -29,11 +29,15 @@ pub struct Source {
     pub bitrate: u64,
     pub lines: Vec<(Option<f64>, String)>,
     pub cover: Option<Arc<ultrapxl_image::Frame>>,
+    pub cover_png: Option<Arc<Vec<u8>>>,
+    identity: Option<u64>,
+    spoken: bool,
     pub samples: Option<Arc<analysis::Samples>>,
     pub duration: f64,
     pub time: f64,
     job: Option<analysis::Job>,
     sidecar: bool,
+    pinned: bool,
     embedded: Option<bool>,
 }
 impl Source {
@@ -59,6 +63,12 @@ impl Source {
             .checked_sub(1)
     }
 }
+// Keep only the newest pointer position between previews. Give each seek
+// enough time to produce audible samples, even with a high-rate mouse.
+struct Scrub {
+    sent: Option<f64>,
+    at: Instant,
+}
 struct Fade {
     old: Deck,
     seconds: f64,
@@ -70,6 +80,9 @@ pub struct Player {
     pub source: Source,
     pub prefs: Listening,
     deck: Option<Deck>,
+    resume: resume::Resume,
+    pub segment_start: Option<f64>,
+    pub segment_end: Option<f64>,
     outgoing: Option<Fade>,
     queued: Option<usize>,
     started: bool,
@@ -83,7 +96,7 @@ pub struct Player {
     pub hover: Option<Action>,
     pub pressed: Option<Action>,
     pub cursor: f32,
-    pub drag: Option<f64>,
+    drag: Option<Scrub>,
     pub devices: Vec<(String, String)>,
     pub device: String,
     pub sleep: Option<Instant>,
@@ -121,6 +134,9 @@ impl Player {
             queue: Queue::default(),
             source: Source::default(),
             deck: None,
+            resume: resume::Resume::default(),
+            segment_start: None,
+            segment_end: None,
             outgoing: None,
             queued: None,
             started: false,
@@ -174,28 +190,30 @@ impl Player {
         })
     }
     pub fn position(&self) -> f64 {
-        self.drag.unwrap_or_else(|| {
-            (self.source.time - self.queue.current().map_or(0., |t| t.start))
-                .max(0.)
-                .min(self.duration())
-        })
+        (self.source.time - self.queue.current().map_or(0., |t| t.start)).clamp(0., self.duration())
     }
     fn error(&mut self, msg: &'static str) {
         self.outgoing = None;
         self.deck = None;
+        self.drag = None;
         self.error = Some(msg);
         self.paused = true;
         self.ready = false;
         self.queued = None;
     }
     fn reset(&mut self, index: usize) {
+        self.remember_track();
+        self.resume.reset();
+        self.clear_segment();
         self.queue.index = index;
         self.selected = self.queue.current().map(|t| t.path.clone());
         self.source = Source::default();
-        self.offset = index.saturating_sub(2);
+        self.offset = self.queue.visible_current().saturating_sub(2);
         self.lyrics_offset = None;
         self.drag = None;
-        self.focus = None;
+        if self.focus != Some(Action::FindTrack) {
+            self.focus = None;
+        }
         self.pressed = None;
         self.notice = None;
         self.ready = false;
@@ -213,40 +231,95 @@ impl Player {
             return;
         }
         self.outgoing = None;
-        if let Some(old) = self.deck.take()
-            && fade > 0.
+        if fade > 0.
+            && let Some(old) = self.deck.take()
         {
             self.outgoing = Some(Fade { old, seconds: fade })
         }
         self.reset(index);
         self.started = false;
+        let p = self.prefs;
+        if let Some(deck) = &self.deck {
+            // Keep the existing audio device and decoder process. Replacing
+            // the playlist also cancels the old next-track prefetch.
+            deck.set("pause", true);
+            deck.set("volume", p.volume.min(100));
+            deck.load(&track, false);
+            deck.set("pause", false);
+            return;
+        }
         let Ok(deck) = Deck::start(self.window) else {
             self.error("Could not start audio playback.");
             return;
         };
-        let p = self.prefs;
-        deck.set("volume", if self.outgoing.is_some() { 0 } else { p.volume });
+        deck.set(
+            "volume",
+            if self.outgoing.is_some() {
+                0
+            } else {
+                p.volume.min(100)
+            },
+        );
         deck.set("mute", p.muted);
         deck.set("speed", p.rate as f64 / 100.);
         if self.device != "auto" {
             deck.set("audio-device", self.device.as_str())
         }
         deck.set("replaygain", ["no", "track", "album"][p.gain as usize]);
-        if let Some(filter) = equalizer(p.bands) {
+        let filter = filters(p);
+        if !filter.is_empty() {
             deck.set("af", filter)
         }
         deck.load(&track, false);
         deck.set("pause", false);
         self.deck = Some(deck);
     }
+    fn clear_segment(&mut self) {
+        self.segment_start = None;
+        if self.segment_end.take().is_some() {
+            self.set("ab-loop-a", "no");
+            self.set("ab-loop-b", "no");
+        }
+    }
+    fn segment(&mut self) {
+        if !self.ready || self.duration() <= 0. {
+            return;
+        }
+        let time = self.position();
+        let message = if self.segment_end.is_some() {
+            self.clear_segment();
+            self.plan();
+            "A–B repeat off"
+        } else if let Some(start) = self.segment_start {
+            if time - start < 0.1 {
+                "Choose an end at least 0.1 s after A"
+            } else {
+                self.segment_end = Some(time);
+                self.plan();
+                let offset = self.queue.current().map_or(0., |t| t.start);
+                self.seek(start);
+                self.set("ab-loop-a", offset + start);
+                self.set("ab-loop-b", offset + time);
+                "Repeating A–B"
+            }
+        } else if time + 0.1 <= self.duration() {
+            // A alone would make mpv repeat to EOF. Keep it local until B.
+            self.resume.cancel();
+            self.segment_start = Some(time);
+            "Start set · Choose an end point"
+        } else {
+            "Choose a start before the end"
+        };
+        self.notice = Some((message, Instant::now()));
+    }
     fn plan(&mut self) {
         let Some(deck) = &self.deck else { return };
-        if !self.ready {
+        if !self.ready || self.drag.is_some() {
             return;
         }
         let next = self.queue.upcoming(self.prefs.repeat);
         let fade = self.prefs.fade > 0 && self.duration() > 2. && next != Some(self.queue.index);
-        let append = next.filter(|_| !fade);
+        let append = next.filter(|_| !fade && self.segment_end.is_none());
         deck.send(json!(["playlist-clear"]));
         self.queued = append;
         if let Some(i) = append
@@ -264,15 +337,29 @@ impl Player {
             f.old.set(key, v)
         }
     }
+    fn boost(&self) {
+        if self.prefs.volume > 100 {
+            let gain = (self.prefs.volume as f64 / 100.).to_string();
+            let cmd = json!(["af-command", "boost", "volume", gain, "volume"]);
+            if let Some(deck) = &self.deck {
+                deck.send(cmd.clone());
+            }
+            if let Some(f) = &self.outgoing {
+                f.old.send(cmd);
+            }
+        }
+    }
     fn levels(&mut self) {
         let Some(deck) = &self.deck else { return };
-        let volume = self.prefs.volume as f64;
+        let volume = self.prefs.volume.min(100) as f64;
         let mut incoming = volume;
         if let Some(f) = &self.outgoing {
             let ratio = (self.position() / f.seconds).clamp(0., 1.);
-            // mpv's volume control has a cubic amplitude curve.
-            incoming = volume * ratio.cbrt();
-            f.old.set("volume", volume * (1. - ratio).cbrt());
+            // Ease both endpoints while keeping the summed amplitude
+            // bounded. mpv's native volume control has a cubic curve.
+            let (new, old) = fade_levels(ratio);
+            incoming = volume * new;
+            f.old.set("volume", volume * old);
             if ratio >= 1. {
                 self.outgoing = None
             }
@@ -290,6 +377,7 @@ impl Player {
         let left = self.duration() - self.position();
         let fade = (self.prefs.fade as f64).min(self.duration() / 2.);
         if self.queued.is_none()
+            && self.segment_end.is_none()
             && left > 0.
             && left <= fade
             && let Some(index) = self.queue.upcoming(self.prefs.repeat)
@@ -317,6 +405,8 @@ impl Player {
             }
             Some("file-loaded") => {
                 self.ready = true;
+                // mpv recreates lavfi on format changes. Restore live gain.
+                self.boost();
                 self.plan()
             }
             Some("property-change") => {
@@ -326,8 +416,25 @@ impl Player {
                 }
                 let n = data.as_f64().unwrap_or_default();
                 match v["name"].as_str().unwrap_or_default() {
+                    // The pointer owns the clock until release, including
+                    // lyrics, spectrum and saved listening position.
+                    "time-pos" | "pause" | "eof-reached" if self.drag.is_some() => {}
+                    // A paused decoder can report the buffered preroll
+                    // after acknowledging an exact seek. Keep the chosen
+                    // time visible until playback actually resumes.
+                    "time-pos" if self.paused && self.source.pinned => {}
                     "time-pos" => {
-                        self.source.time = n;
+                        self.source.pinned = false;
+                        // At gapless A–B wrap mpv subtracts buffered output
+                        // from the new timestamp, briefly reporting time
+                        // before A. That audio is the tail of the same loop.
+                        self.source.time =
+                            if let (Some(a), Some(b)) = (self.segment_start, self.segment_end) {
+                                let start = a + self.queue.current().map_or(0., |t| t.start);
+                                start + (n - start).rem_euclid(b - a)
+                            } else {
+                                n
+                            };
                         self.progress()
                     }
                     "pause" => self.paused = data == true,
@@ -380,6 +487,13 @@ impl Player {
                             for (k, v) in tags {
                                 let Some(s) = v.as_str() else { continue };
                                 let field = match k.to_ascii_lowercase().as_str() {
+                                    "genre" => {
+                                        self.source.spoken = matches!(
+                                            s.to_ascii_lowercase().as_str(),
+                                            "audiobook" | "audio book" | "podcast" | "spoken word"
+                                        );
+                                        continue;
+                                    }
                                     "title" => &mut self.source.title,
                                     "artist" => &mut self.source.artist,
                                     "album" => &mut self.source.album,
@@ -396,6 +510,8 @@ impl Player {
                                 };
                                 *field = s.chars().take(500).collect();
                             }
+                            self.queue
+                                .remember_tags(&self.source.title, &self.source.artist);
                         }
                     }
                     "audio-device-list" => {
@@ -408,7 +524,20 @@ impl Player {
                                         v["description"].as_str()?.into(),
                                     ))
                                 })
-                                .collect()
+                                .collect();
+                            if self.device != "auto"
+                                && !self.devices.iter().any(|(name, _)| name == &self.device)
+                            {
+                                // Never switch from a removed headset to speakers while playing.
+                                self.paused = true;
+                                self.set("pause", true);
+                                self.device = "auto".into();
+                                self.set("audio-device", "auto");
+                                self.notice = Some((
+                                    "Output disconnected · Paused on default output",
+                                    Instant::now(),
+                                ));
+                            }
                         }
                     }
                     _ => {}
@@ -422,14 +551,25 @@ impl Player {
     }
     pub fn cadence(&self, minimized: bool) {
         if let Some(deck) = &self.deck {
+            let near_fade = self.prefs.fade > 0
+                && self.queued.is_none()
+                && self.segment_end.is_none()
+                && self.duration() - self.position() < self.prefs.fade as f64 + 1.;
             deck.cadence(if self.outgoing.is_some() {
-                32
-            } else if self.prefs.fade > 0 || (self.prefs.spectrum && !minimized) {
+                16
+            } else if near_fade || (self.prefs.spectrum && !minimized) {
                 50
             } else if minimized {
-                200
+                250
+            } else if self.panel != Panel::Lyrics
+                && self.segment_start.is_none()
+                && self.duration() > 600. * (f64::from(self.prefs.rate) / 100.)
+            {
+                // The elapsed clock shows whole seconds and the playhead
+                // moves only a few pixels per second on long recordings.
+                250
             } else {
-                100
+                125
             })
         }
     }
@@ -441,11 +581,11 @@ impl Player {
                     if entries.is_empty() {
                         self.error("No local audio tracks found in this playlist.")
                     } else if self.queue.len() == 0 {
-                        self.queue = Queue::new(entries, index);
+                        self.queue.scanned(entries, index);
                         self.play(index, 0.)
                     } else if self.queue.len() == 1 {
-                        self.queue = Queue::new(entries, index);
-                        self.offset = index.saturating_sub(2);
+                        self.queue.scanned(entries, index);
+                        self.offset = self.queue.visible_current().saturating_sub(2);
                         self.plan();
                     }
                 }
@@ -461,7 +601,11 @@ impl Player {
         }
         if self.ready
             && self.source.duration > 0.
-            && self.source.job.is_none()
+            && self
+                .source
+                .job
+                .as_ref()
+                .is_none_or(|job| job.spectrum != self.prefs.spectrum)
             && let Some(embedded) = self.source.embedded
             && let Some(track) = self.queue.current()
         {
@@ -470,13 +614,18 @@ impl Player {
                 track.path.clone(),
                 self.source.duration,
                 embedded,
+                self.prefs.spectrum,
             )
         }
         if let Some(job) = &self.source.job {
             for r in job.rx.try_iter() {
                 match r {
+                    analysis::Result::Identity(id) => self.source.identity = Some(id),
                     analysis::Result::Depth(n) => self.source.depth = n,
-                    analysis::Result::Cover(frame) => self.source.cover = Some(Arc::new(frame)),
+                    analysis::Result::Cover(frame, png) => {
+                        self.source.cover = Some(frame);
+                        self.source.cover_png = Some(png);
+                    }
                     analysis::Result::Lines(lines) => {
                         self.source.sidecar = true;
                         self.source.lines = lines
@@ -485,24 +634,150 @@ impl Player {
                 }
             }
         }
+        self.resume_track();
+        if let Some(message) = self.queue.poll_save() {
+            self.notice = Some((message, Instant::now()));
+        }
         if self.sleep.is_some_and(|t| t <= Instant::now()) {
             self.sleep = None;
             self.set("pause", true);
             self.paused = true;
         }
     }
+    pub(crate) fn apply_preferences(&mut self, prefs: Listening) {
+        let old = self.prefs;
+        self.prefs = prefs;
+        if old.remember != prefs.remember {
+            self.remember_enabled(prefs.remember)
+        }
+        if old.rate != prefs.rate {
+            self.act(Action::Speed(prefs.rate))
+        }
+        if old.gain != prefs.gain {
+            self.act(Action::Gain(prefs.gain))
+        }
+        if old.fade != prefs.fade || old.repeat != prefs.repeat {
+            self.plan()
+        }
+        if old.muted != prefs.muted && prefs.muted {
+            self.set("mute", true)
+        }
+        if old.bands != prefs.bands || (old.volume > 100) != (prefs.volume > 100) {
+            self.set("af", filters(prefs));
+        } else if old.volume != prefs.volume {
+            self.boost()
+        }
+        if old.volume != prefs.volume {
+            self.levels()
+        }
+        if old.muted != prefs.muted && !prefs.muted {
+            self.set("mute", false)
+        }
+    }
+    fn silent_drag(&self) -> bool {
+        !self.prefs.audible_scrub || self.prefs.scrub_ms == 0
+    }
+    fn preview_interval(&self) -> Duration {
+        Duration::from_millis(self.prefs.scrub_ms.into())
+    }
+    pub fn scrubbing(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    // Return the delay to the next preview if the pointer stops moving.
+    pub fn scrub(&mut self, value: f64) -> Option<u32> {
+        if !self.ready || self.duration() <= 0. {
+            return None;
+        }
+        if self.drag.is_none() {
+            // A preview near the end must not advance into the next song.
+            if self.queued.take().is_some()
+                && let Some(deck) = &self.deck
+            {
+                deck.send(json!(["playlist-clear"]));
+            }
+            if self.silent_drag() {
+                self.set("pause", true);
+            }
+            self.drag = Some(Scrub {
+                sent: None,
+                at: Instant::now(),
+            });
+        }
+        self.target(value);
+        if self.prefs.scrub_ms == 0 {
+            return None;
+        }
+        let drag = self.drag.as_ref()?;
+        if drag.sent == Some(self.source.time) {
+            return None;
+        }
+        if drag.sent.is_some()
+            && let Some(remaining) = self.preview_interval().checked_sub(drag.at.elapsed())
+        {
+            return Some(remaining.as_millis() as u32 + 1);
+        }
+        self.preview_scrub();
+        None
+    }
+    pub fn preview_scrub(&mut self) {
+        if self.prefs.scrub_ms != 0
+            && let Some(drag) = &mut self.drag
+            && drag.sent != Some(self.source.time)
+        {
+            drag.sent = Some(self.source.time);
+            drag.at = Instant::now();
+            self.send_seek();
+            // keep-open can pause the decoder at EOF during a long drag.
+            if !self.paused && !self.silent_drag() {
+                self.set("pause", false)
+            }
+        }
+    }
+    pub fn finish_scrub(&mut self) {
+        if let Some(drag) = self.drag.take() {
+            self.source.pinned = self.paused;
+            // Quick clicks already issued an exact seek on mouse down.
+            if drag.sent != Some(self.source.time)
+                || (!self.paused
+                    && (self.silent_drag()
+                        || drag.at.elapsed() >= self.preview_interval()
+                        || self.duration() - self.position() < 0.5))
+            {
+                self.send_seek();
+                self.set("pause", self.paused);
+            }
+            self.plan();
+        }
+    }
     pub fn seek(&mut self, value: f64) {
-        self.drag = None;
+        self.target(value);
+        if self.drag.is_some() {
+            self.finish_scrub()
+        } else {
+            self.send_seek()
+        }
+    }
+    fn target(&mut self, value: f64) {
+        self.resume.cancel();
+        if let (Some(a), Some(b)) = (self.segment_start, self.segment_end)
+            && !(a..b).contains(&value)
+        {
+            self.clear_segment();
+            self.plan();
+        }
         if self.outgoing.take().is_some() {
             self.levels()
         }
-        if let Some(t) = self.queue.current()
-            && let Some(deck) = &self.deck
-        {
-            let p = t.start + value.clamp(0., (self.duration() - 0.025).max(0.));
-            self.source.time = p;
+        if let Some(t) = self.queue.current() {
+            self.source.pinned = false;
+            self.source.time = t.start + value.clamp(0., (self.duration() - 0.025).max(0.));
             self.ended = false;
-            deck.send(json!(["seek", p, "absolute+exact"]));
+        }
+    }
+    fn send_seek(&self) {
+        if let Some(deck) = &self.deck {
+            deck.send(json!(["seek", self.source.time, "absolute+exact"]));
         }
     }
     pub fn add(&mut self, path: PathBuf, next: bool) {
@@ -524,7 +799,10 @@ impl Player {
             Toggle if self.ended || self.error.is_some() => self.play(self.queue.index, 0.),
             Toggle => {
                 self.paused = !self.paused;
-                self.set("pause", self.paused)
+                self.set(
+                    "pause",
+                    self.paused || (self.scrubbing() && self.silent_drag()),
+                )
             }
             Prev | Next if self.queue.len() > 0 => {
                 let n = self.queue.len();
@@ -534,12 +812,22 @@ impl Player {
                 )
             }
             Restart => self.seek(0.),
+            Segment => self.segment(),
+            ClearSegment => {
+                let active = self.segment_end.is_some();
+                self.clear_segment();
+                if active {
+                    self.plan();
+                }
+                self.notice = Some(("A–B repeat off", Instant::now()));
+            }
+            Remember => self.remember_enabled(!self.prefs.remember),
             Skip(by) => self.seek(self.position() + by as f64),
             SkipSize(n) => self.prefs.skip = n,
             Select(i) => self.play(i, 0.),
             Shuffle => {
                 self.queue.shuffle();
-                self.offset = self.queue.index.saturating_sub(2);
+                self.offset = self.queue.visible_current().saturating_sub(2);
                 self.plan()
             }
             Repeat => {
@@ -558,6 +846,7 @@ impl Player {
                 }
             }
             Mute | Level(_) => {
+                let old = self.prefs.volume;
                 if let Level(by) = action {
                     self.prefs.volume = (self.prefs.volume as i32 + by).clamp(0, 200) as u8;
                     self.prefs.muted = self.prefs.volume == 0;
@@ -566,6 +855,11 @@ impl Player {
                     if self.prefs.volume == 0 {
                         self.prefs.volume = 60
                     }
+                }
+                if (old > 100) != (self.prefs.volume > 100) {
+                    self.set("af", filters(self.prefs));
+                } else if old != self.prefs.volume {
+                    self.boost();
                 }
                 self.levels();
                 self.set("mute", self.prefs.muted);
@@ -583,7 +877,7 @@ impl Player {
                     panel
                 };
                 self.lyrics_offset = None;
-                self.offset = self.queue.index.saturating_sub(2)
+                self.offset = self.queue.visible_current().saturating_sub(2)
             }
             Line(i) => {
                 if let Some((Some(t), _)) = self.source.lines.get(i) {
@@ -620,21 +914,30 @@ impl Player {
                     self.set("audio-device", device.as_str())
                 }
             }
-            Band(_, _) | Preset(_) => {
+            Band(_, _) | Preset(_) | Bands(_) => {
                 match action {
                     Band(i, n) => self.prefs.bands[i] = n,
                     Preset(i) => self.prefs.bands = PRESETS[i].1,
+                    Bands(bands) => self.prefs.bands = bands,
                     _ => unreachable!(),
                 }
-                self.set("af", equalizer(self.prefs.bands).unwrap_or_default())
+                self.set("af", filters(self.prefs))
             }
             _ => {}
         }
     }
 }
-fn equalizer(bands: [i8; 10]) -> Option<String> {
+fn fade_levels(ratio: f64) -> (f64, f64) {
+    let gain = ratio * ratio * (3. - 2. * ratio);
+    (gain.cbrt(), (1. - gain).cbrt())
+}
+
+// Use the same 1–2× linear amplitude boost and peak ceiling as video.
+// Keep EQ ahead of the limiter, and bypass both on flat unboosted audio.
+pub(crate) fn filters(prefs: Listening) -> String {
+    let bands = prefs.bands;
     let mut filters = Vec::new();
-    let max = bands.into_iter().max()?.max(0);
+    let max = bands.into_iter().max().unwrap_or_default();
     if max > 0 {
         filters.push(format!("volume=-{max}dB"))
     }
@@ -643,17 +946,54 @@ fn equalizer(bands: [i8; 10]) -> Option<String> {
             filters.push(format!("equalizer=f={f}:t=o:w=1:g={g}"))
         }
     }
-    (!filters.is_empty()).then(|| format!("lavfi=[{}]", filters.join(",")))
+    let mut chain = Vec::new();
+    if !filters.is_empty() {
+        chain.push(format!("lavfi=[{}]", filters.join(",")));
+    }
+    if prefs.volume > 100 {
+        let gain = prefs.volume as f64 / 100.;
+        chain.push(format!(
+            "@boost:lavfi=[volume={gain},alimiter=limit=0.98:level=0:latency=1]"
+        ));
+    }
+    chain.join(",")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use Action::*;
+    #[test]
+    fn fade_preserves_amplitude_at_every_step() {
+        assert_eq!(fade_levels(0.), (0., 1.));
+        assert_eq!(fade_levels(1.), (1., 0.));
+        let mut last = 0.;
+        for i in 1..=100 {
+            let (a, b) = fade_levels(i as f64 / 100.);
+            assert!(a > last);
+            assert!((a.powi(3) + b.powi(3) - 1.).abs() < 1e-9);
+            last = a;
+        }
+    }
+    #[test]
+    fn no_effects_on_flat_output_and_one_limiter_after_equalization() {
+        let mut p = Listening::default();
+        assert_eq!(filters(p), "");
+        p.volume = 100;
+        p.bands[5] = 3;
+        let eq = filters(p);
+        assert!(eq.contains("volume=-3dB,equalizer=f=1000"));
+        p.volume = 150;
+        let boosted = filters(p);
+        assert!(boosted.starts_with(&eq));
+        assert!(boosted.contains("@boost:lavfi=[volume=1.5,alimiter="));
+        assert_eq!(boosted.matches("alimiter").count(), 1);
+    }
     fn wait(p: &mut Player, check: impl Fn(&Player) -> bool) {
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(4) {
             p.drain();
+            p.cadence(false);
             if check(p) {
                 return;
             }
@@ -671,6 +1011,159 @@ mod tests {
             p.error,
             p.notice
         )
+    }
+    #[test]
+    fn scrub_uses_excerpt_time_and_releases_on_capture_loss() {
+        let mut track = Track::file("disc.flac".into());
+        track.start = 20.;
+        track.end = Some(50.);
+        let mut p = Player::open(
+            0,
+            track.path.clone(),
+            Listening::default(),
+            Order::default(),
+            vec![track.path.clone()],
+        );
+        p.queue = Queue::new(vec![track], 0);
+        p.ready = true;
+        p.paused = true;
+        p.source.duration = 65.;
+        p.segment_start = Some(2.);
+        p.segment_end = Some(8.);
+        p.scrub(5.);
+        assert_eq!(p.drag.as_ref().unwrap().sent, Some(25.));
+        assert_eq!(p.segment_end, Some(8.));
+        p.scrub(11.);
+        assert!(p.segment_end.is_none());
+        p.event(json!({"event":"property-change","name":"time-pos","data":23.}));
+        assert_eq!(p.position(), 11.);
+        p.finish_scrub();
+        p.preview_scrub(); // late timer after capture loss
+        p.event(json!({"event":"property-change","name":"time-pos","data":30.8}));
+        assert!(!p.scrubbing() && p.paused && p.position() == 11.);
+        p.act(Toggle);
+        p.event(json!({"event":"property-change","name":"time-pos","data":32.}));
+        assert_eq!(p.position(), 12.);
+        let mut prefs = p.prefs;
+        prefs.scrub_ms = 0;
+        p.apply_preferences(prefs);
+        assert!(p.scrub(4.).is_none());
+        p.preview_scrub();
+        assert_eq!(p.drag.as_ref().unwrap().sent, None);
+        p.finish_scrub();
+        assert_eq!(p.position(), 4.);
+        assert!(!p.paused);
+    }
+    #[test]
+    #[ignore = "requires the optional mpv runtime and generated fixtures"]
+    fn decoded_audio_scrubbing() {
+        // Check the decoder's reported position before releasing the
+        // pointer. Observing the UI alone would also pass with a fake drag.
+        fn decoder_at(p: &mut Player, target: f64) {
+            let started = Instant::now();
+            let mut last = None;
+            while started.elapsed() < Duration::from_secs(2) {
+                while let Some(event) = p.deck.as_ref().and_then(Deck::next) {
+                    if event["name"] == "time-pos" {
+                        last = event["data"].as_f64();
+                    }
+                    p.event(event);
+                    if last.is_some_and(|v| (v - target).abs() < 0.2) {
+                        eprintln!("decoder reached {target}s in {:?}", started.elapsed());
+                        return;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(4));
+            }
+            panic!(
+                "decoder position {last:?}, wanted {target}, paused {}",
+                p.paused
+            );
+        }
+        let root = PathBuf::from(std::env::var_os("ULTRAPXL_ANALYSIS").unwrap());
+        let mut p = Player::open(
+            0,
+            root.with_file_name("audio-fixtures").join("01.mp3"),
+            Listening::default(),
+            Order::default(),
+            vec![],
+        );
+        wait(&mut p, |p| {
+            p.ready && p.position() > 0.1 && p.queued == Some(1) && p.source.sidecar
+        });
+        let pid = p.deck.as_ref().unwrap().pid();
+        p.scrub(4.);
+        decoder_at(&mut p, 4.);
+        assert_eq!(p.position(), 4.);
+        assert_eq!(p.source.line(), Some(1));
+        assert!(p.scrubbing() && !p.paused && p.queued.is_none());
+        p.drag.as_mut().unwrap().at = Instant::now();
+        for i in 0..200 {
+            p.scrub(if i % 2 == 0 { 6. } else { 1.5 });
+        }
+        assert_eq!(p.drag.as_ref().unwrap().sent, Some(4.));
+        assert_eq!(p.source.line(), Some(0));
+        p.preview_scrub();
+        decoder_at(&mut p, 1.5);
+        p.scrub(8.);
+        p.preview_scrub();
+        std::thread::sleep(Duration::from_millis(350));
+        p.drain();
+        assert_eq!(p.queue.index, 0);
+        assert!(!p.ended && !p.paused);
+        p.scrub(2.);
+        p.preview_scrub();
+        decoder_at(&mut p, 2.);
+        p.seek(5.);
+        decoder_at(&mut p, 5.);
+        assert!(!p.scrubbing() && p.queued == Some(1));
+        wait(&mut p, |p| p.position() > 5.2 && !p.paused);
+        // EOF for an old preview can be waiting in IPC when the pointer
+        // reverses and releases. It must not end the new selection.
+        p.scrub(8.);
+        std::thread::sleep(Duration::from_millis(250));
+        p.seek(3.);
+        decoder_at(&mut p, 3.);
+        assert!(!p.ended, "late preview ended playback");
+        wait(&mut p, |p| p.position() > 3.2 && !p.paused);
+        p.act(Toggle);
+        wait(&mut p, |p| p.paused);
+        p.scrub(1.);
+        decoder_at(&mut p, 1.);
+        p.scrub(4.5);
+        p.finish_scrub();
+        decoder_at(&mut p, 4.5);
+        std::thread::sleep(Duration::from_millis(270));
+        p.drain();
+        assert!(
+            p.paused && (p.position() - 4.5).abs() < 0.08,
+            "paused={} clock={}",
+            p.paused,
+            p.position()
+        );
+        p.scrub(3.);
+        p.act(Next);
+        p.finish_scrub();
+        wait(&mut p, |p| {
+            p.ready && p.queue.index == 1 && p.position() > 0.1
+        });
+        assert!(p.position() < 1. && !p.scrubbing());
+        for ms in [50, 160, 0] {
+            let mut prefs = p.prefs;
+            prefs.audible_scrub = false;
+            prefs.scrub_ms = ms;
+            prefs.rate = 125;
+            p.apply_preferences(prefs);
+            p.scrub(1.5);
+            if ms != 0 {
+                decoder_at(&mut p, 1.5)
+            }
+            p.scrub(0.6);
+            p.finish_scrub();
+            decoder_at(&mut p, 0.6);
+            wait(&mut p, |p| p.position() > 0.85 && !p.paused);
+        }
+        assert_eq!(p.deck.as_ref().unwrap().pid(), pid);
     }
     #[test]
     #[ignore = "requires the optional mpv runtime and generated fixtures"]
@@ -733,13 +1226,38 @@ mod tests {
         p.sleep = Some(Instant::now());
         p.drain();
         assert!(p.paused);
-        for _ in 0..4 {
+        let pid = p.deck.as_ref().unwrap().pid();
+        let started = Instant::now();
+        for i in 0..16 {
             p.act(Prev);
-            std::thread::sleep(Duration::from_millis(30));
+            if i < 4 {
+                std::thread::sleep(Duration::from_millis(30));
+            }
             p.act(Next)
         }
-        wait(&mut p, |p| p.position() > 0.1);
+        wait(&mut p, |p| p.position() > 0.1 && p.source.codec == "opus");
+        eprintln!(
+            "32 reversals including 120ms waits, fresh Opus audio after {:?}",
+            started.elapsed()
+        );
+        assert_eq!(p.deck.as_ref().unwrap().pid(), pid);
         assert_eq!(p.queue.index, 2);
+        assert!(p.source.artist.is_empty());
+        p.act(Preset(1));
+        p.act(Level(75));
+        p.act(Level(10));
+        p.act(Level(40));
+        p.act(Bands([0; 10]));
+        p.act(Level(-120));
+        wait(&mut p, |p| p.position() > 0.5);
+        assert!(p.notice.is_none(), "{:?}", p.notice);
+        // Simulate removal of the explicitly selected endpoint. The
+        // replacement default must remain paused.
+        p.device = "removed".into();
+        p.event(json!({"event":"property-change","name":"audio-device-list",
+            "data":[{"name":"auto","description":"Default"}]}));
+        assert_eq!(p.device, "auto");
+        assert!(p.paused);
         // Reordering can keep the next numeric index while changing the
         // actual file. The prequeued mpv entry must change too.
         p.act(Select(0));
@@ -761,6 +1279,26 @@ mod tests {
         wait(&mut cue, |p| p.queue.index == 1 && p.position() > 0.);
         assert_eq!(cue.title(), "Part two");
         assert!(cue.position() < 1.);
+        // A and B are relative to the selected CUE excerpt.
+        cue.act(Fade(2));
+        cue.seek(0.5);
+        cue.act(Segment);
+        cue.act(ClearSegment);
+        assert!(cue.segment_start.is_none());
+        cue.act(Segment);
+        cue.act(Segment);
+        assert!(cue.segment_end.is_none());
+        cue.seek(1.1);
+        cue.act(Segment);
+        assert_eq!(cue.segment_start, Some(0.5));
+        for _ in 0..2 {
+            wait(&mut cue, |p| p.position() > 0.87);
+            wait(&mut cue, |p| (0.49..0.8).contains(&p.position()));
+            assert_eq!(cue.queue.index, 1);
+        }
+        cue.seek(1.8);
+        assert!(cue.segment_start.is_none());
+        wait(&mut cue, |p| p.position() > 2.1);
         let mut bad = Player::open(
             0,
             root.with_file_name("broken.mp3"),

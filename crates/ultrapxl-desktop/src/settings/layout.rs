@@ -42,8 +42,20 @@ impl Template {
         self.0[4] += 1;
     }
 
-    fn label(&mut self, x: u16, y: u16, width: u16, text: &str) {
-        self.item(-1, STATIC, 0, [x, y, width, 12], text);
+    fn label(&mut self, page: i32, area: [u16; 4], text: &str) {
+        self.item(1000 + page, STATIC, 0, area, text);
+    }
+    fn button(&mut self, id: i32, area: [u16; 4], text: &str) {
+        self.item(id, BUTTON, WS_TABSTOP, area, text);
+    }
+    fn edit(&mut self, id: i32, x: u16, y: u16, w: u16) {
+        self.item(
+            id,
+            EDIT,
+            WS_TABSTOP | ES_AUTOHSCROLL as u32,
+            [x + 4, y + 2, w - 8, 11],
+            "",
+        );
     }
 
     fn check(&mut self, id: i32, area: [u16; 4], text: &str) {
@@ -74,69 +86,182 @@ impl Template {
     }
 }
 
-pub(super) const WIDTH: u16 = 352;
+pub(super) const WIDTH: u16 = 452;
 pub(crate) const HEADER: u16 = 26;
-pub(super) const SECTIONS: [(u16, u16, &str); 3] = [
-    (HEADER, 110, "Viewing"),
-    (116, 208, "Browsing"),
-    (214, 283, "Keyboard shortcuts"),
-];
+pub(super) const BOTTOM: u16 = 254;
+
+fn transport(t: &mut Template, page: i32, ids: [i32; 4]) {
+    let [rate, skip, volume, mute] = ids;
+    t.label(page, [134, 56, 78, 12], "Speed (×)");
+    t.edit(rate, 214, 54, 59);
+    t.label(page, [286, 56, 82, 12], "Seek step (s)");
+    t.edit(skip, 370, 54, 57);
+    t.label(page, [134, 78, 80, 12], "Volume (%)");
+    t.edit(volume, 214, 76, 59);
+    t.check(mute, [282, 76, 145, 15], "Mute");
+}
 
 pub(super) fn dialog() -> Vec<u32> {
-    // Present the dialog and its child windows together on a palette change.
-    let mut t = Template::new("UltraPXL settings", WIDTH, 310, WS_EX_COMPOSITED);
+    let mut t = Template::new("UltraPXL settings", WIDTH, 288, WS_EX_COMPOSITED);
     t.item(CLOSE, BUTTON, 0, [WIDTH - 28, 5, 18, 16], "Close");
-    t.check(DARK, [18, 42, 151, 15], "&Dark theme");
-    t.check(TOP, [182, 42, 151, 15], "Always on &top");
-    t.check(GRID, [18, 58, 151, 15], "Transparency &grid");
-    t.check(STRIP, [182, 58, 151, 15], "Thumbnail stri&p");
-    t.check(WHEEL, [18, 74, 151, 15], "&Wheel changes images");
-    t.check(RAW_PREVIEW, [182, 74, 151, 15], "RAW camera previews");
-    t.check(SYSTEM, [18, 90, 151, 15], "Follow Windows theme");
-    t.check(KEEP, [182, 90, 151, 15], "Keep zoom and pan");
-
-    t.label(22, 136, 88, "S&ort by");
-    t.list(SORT, 120, 133, 100);
-    t.check(DESC, [232, 132, 101, 15], "D&escending");
-    t.label(22, 154, 88, "&Held arrow keys");
-    t.list(SPEED, 120, 151, 100);
-    t.label(22, 172, 88, "Slideshow &interval");
-    t.item(
-        INTERVAL,
-        EDIT,
-        WS_TABSTOP | ES_NUMBER as u32,
-        [126, 172, 88, 10],
-        "",
+    for (i, title) in PAGES.iter().enumerate() {
+        t.item(
+            GENERAL + i as i32,
+            BUTTON,
+            WS_TABSTOP | BS_RADIOBUTTON as u32,
+            [8, 29 + 22 * i as u16, 104, 20],
+            title,
+        );
+    }
+    t.check(SYSTEM, [130, 55, 153, 16], "Follow Windows theme");
+    t.check(DARK, [286, 55, 142, 16], "&Dark theme");
+    t.check(TOP, [130, 78, 153, 16], "Always on &top");
+    t.check(MEMORY, [286, 78, 142, 16], "Show RA&M usage");
+    t.label(GENERAL, [134, 111, 96, 12], "At startup");
+    t.list(STARTUP, 239, 108, 188);
+    t.check(
+        MIXED,
+        [130, 148, 295, 16],
+        "Include audio in photo and video folders",
     );
-    t.label(236, 172, 96, "ms (250 to 600000)");
-    t.label(22, 190, 88, "Wheel zoom step");
-    t.list(ZOOM, 120, 187, 100);
-    t.check(LOOP, [232, 186, 101, 15], "Loop slideshow");
-
-    // Labels must end before the controls when children paint in reverse order.
-    t.label(22, 230, 100, "&Action");
-    t.list(ACTION, 22, 242, 132);
-    t.label(164, 230, 65, "&Key");
-    t.list(KEY, 164, 242, 65);
-    t.check(CTRL, [239, 242, 43, 14], "Ctr&l");
-    t.check(SHIFT, [288, 242, 43, 14], "Shi&ft");
-    t.item(NOTE, STATIC, 0, [22, 261, 213, 20], "");
-    t.item(
-        RESET,
-        BUTTON,
-        WS_TABSTOP,
-        [239, 260, 92, 16],
-        "&Reset shortcuts",
+    t.label(
+        GENERAL,
+        [134, 169, 291, 34],
+        "Applies the next time you open a folder. Your current play queue stays in place.",
+    );
+    t.check(GRID, [130, 53, 151, 16], "Transparency &grid");
+    t.check(STRIP, [282, 53, 147, 16], "Thumbnail stri&p");
+    t.check(RAW_PREVIEW, [130, 74, 151, 16], "RAW camera previews");
+    t.check(KEEP, [282, 74, 147, 16], "Keep zoom and pan");
+    t.check(WHEEL, [130, 95, 151, 16], "&Wheel changes images");
+    t.label(PHOTOS, [134, 123, 100, 12], "Wheel zoom step");
+    t.list(ZOOM, 239, 120, 82);
+    t.label(PHOTOS, [134, 146, 100, 12], "S&ort by");
+    t.list(SORT, 239, 143, 82);
+    t.check(DESC, [327, 143, 105, 16], "D&escending");
+    t.label(PHOTOS, [134, 169, 100, 12], "&Held arrow keys");
+    t.list(SPEED, 239, 166, 120);
+    t.label(PHOTOS, [134, 197, 100, 12], "Slide duration (ms)");
+    t.edit(INTERVAL, 239, 195, 82);
+    t.check(LOOP, [327, 195, 106, 16], "Loop slideshow");
+    t.label(
+        PHOTOS,
+        [134, 220, 285, 14],
+        "Slideshow duration can range from 250 to 600,000 ms.",
     );
 
-    t.check(MEMORY, [12, 288, 145, 16], "Show RA&M usage");
+    transport(&mut t, VIDEO, [V_RATE, V_SKIP, V_VOLUME, V_MUTE]);
+    t.label(VIDEO, [134, 105, 99, 12], "Video decoding");
+    t.list(DECODER, 239, 102, 188);
+    t.label(VIDEO, [134, 128, 99, 12], "When a video ends");
+    t.list(AFTER, 239, 125, 188);
+    t.check(AUTOPLAY, [130, 148, 98, 16], "Play on open");
+    t.check(MILLI, [230, 148, 101, 16], "Milliseconds");
+    t.check(RESUME, [333, 148, 96, 16], "Resume");
+    t.label(VIDEO, [134, 179, 99, 12], "Subtitle style");
+    t.list(CAPTION, 239, 176, 188);
+    t.label(VIDEO, [134, 202, 99, 12], "Subtitle size (%)");
+    t.edit(SIZE, 239, 200, 82);
+    t.label(VIDEO, [332, 202, 92, 12], "50 to 200%");
+    t.label(
+        VIDEO,
+        [134, 226, 292, 18],
+        "Turning off resume clears saved video positions.",
+    );
+
+    transport(&mut t, AUDIO, [A_RATE, A_SKIP, A_VOLUME, A_MUTE]);
+    for (id, x, y, label, w) in [
+        (FADE, 134, 96, "Track transitions", 139),
+        (REPEAT, 286, 96, "Repeat", 141),
+        (GAIN, 134, 129, "ReplayGain", 139),
+        (EQ, 286, 129, "Equalizer (±12 dB)", 141),
+    ] {
+        t.label(AUDIO, [x, y, w, 11], label);
+        t.list(id, x, y + 12, w);
+    }
+    for (i, freq) in [
+        "31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let x = 134 + i as u16 * 30;
+        t.label(AUDIO, [x + 4, 161, 24, 11], freq);
+        t.edit(BAND + i as i32, x, 173, 24);
+    }
+    t.label(AUDIO, [134, 200, 57, 12], "Scrubbing");
+    t.list(SCRUB, 195, 197, 102);
+    t.check(AUDIBLE, [302, 197, 132, 16], "Audible previews");
+    t.check(SPECTRUM, [130, 220, 125, 16], "Show spectrum");
+    t.check(
+        REMEMBER,
+        [258, 220, 176, 16],
+        "Remember listening positions",
+    );
+
+    t.label(SHORTCUTS, [134, 56, 74, 12], "Controls for");
+    t.list(SCOPE, 215, 53, 212);
+    t.label(SHORTCUTS, [134, 86, 75, 12], "&Action");
+    t.list(ACTION, 215, 83, 212);
+    t.label(SHORTCUTS, [134, 116, 76, 12], "&Key");
+    t.list(KEY, 215, 113, 85);
+    t.check(CTRL, [309, 113, 55, 16], "Ctr&l");
+    t.check(SHIFT, [372, 113, 55, 16], "Shi&ft");
+    t.label(SHORTCUTS,[134,151,286,43],"Choose None to remove a binding. Ctrl and Shift can be combined with a letter, number, punctuation key or function key.");
+    t.label(
+        SHORTCUTS,
+        [134, 205, 286, 32],
+        "Reset restores the selected set of shortcuts. Save applies changes across all sections.",
+    );
+
+    t.label(FILES,[134,54,291,34],"Choose UltraPXL for individual extensions in Windows Default apps. If UltraPXL is not listed, use Open with in File Explorer.");
+    t.button(DEFAULTS, [134, 90, 160, 19], "Open Windows Default apps");
+    t.label(FILES, [134, 129, 110, 12], "Supported extensions");
+    t.list(FORMAT, 248, 126, 179);
+    t.item(TYPES, STATIC, 0, [134, 151, 291, 93], "");
+    t.label(
+        ABOUT,
+        [134, 56, 290, 16],
+        concat!(
+            "UltraPXL   ·   Version ",
+            env!("CARGO_PKG_VERSION"),
+            "   ·   Windows x64"
+        ),
+    );
+    t.label(
+        ABOUT,
+        [134, 83, 290, 26],
+        "Open local photos, videos and audio files. Update checks run only when you request them.",
+    );
+    t.button(UPDATES, [134, 112, 126, 19], "Version and updates…");
+    let runtime = std::env::current_exe()
+        .ok()
+        .is_some_and(|p| p.with_file_name("video").join("mpv.exe").is_file());
+    t.label(
+        ABOUT,
+        [134, 150, 291, 20],
+        if runtime {
+            "Audio and video engine    ·    mpv installed"
+        } else {
+            "Audio and video engine    ·    mpv not installed"
+        },
+    );
+    t.label(
+        ABOUT,
+        [134, 177, 291, 30],
+        "UltraPXL uses the MIT License. Optional components have their own licenses.",
+    );
+    t.button(LICENSE, [134, 212, 126, 19], "View licenses…");
+
+    t.button(RESET, [10, 263, 102, 17], "&Reset section");
+    t.item(NOTE, STATIC, 0, [122, 260, 190, 26], "");
     t.item(
         IDOK,
         BUTTON,
         WS_TABSTOP | BS_DEFPUSHBUTTON as u32,
-        [222, 288, 56, 16],
+        [322, 263, 56, 17],
         "&Save",
     );
-    t.item(IDCANCEL, BUTTON, WS_TABSTOP, [284, 288, 56, 16], "Cancel");
+    t.button(IDCANCEL, [385, 263, 56, 17], "Cancel");
     t.finish()
 }

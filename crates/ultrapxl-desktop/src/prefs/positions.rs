@@ -1,4 +1,4 @@
-//! Optional, bounded, path-free positions for partially watched videos.
+//! Optional, bounded, path-free positions for partially played media.
 use std::{fs, io::Read, path::PathBuf};
 
 const LIMIT: usize = 64;
@@ -15,8 +15,11 @@ pub struct Positions {
 
 impl Positions {
     pub fn load() -> Self {
+        Self::load_from(path())
+    }
+    fn load_from(file: Option<PathBuf>) -> Self {
         let mut text = String::new();
-        if let Some(file) = path().and_then(|p| fs::File::open(p).ok())
+        if let Some(file) = file.and_then(|p| fs::File::open(p).ok())
             && file.take(4096).read_to_string(&mut text).is_ok()
         {
             Self::parse(&text)
@@ -68,8 +71,23 @@ impl Positions {
             .collect()
     }
 
+    fn audio_file() -> Option<PathBuf> {
+        Some(super::path()?.with_file_name("listening.ini"))
+    }
+    pub fn load_audio() -> Self {
+        Self::load_from(Self::audio_file())
+    }
+    pub fn save_audio(&self) {
+        self.save_to(Self::audio_file())
+    }
+    pub fn clear_audio() -> bool {
+        Self::clear_file(Self::audio_file())
+    }
     pub fn clear() -> bool {
-        if let Some(file) = path() {
+        Self::clear_file(path())
+    }
+    fn clear_file(file: Option<PathBuf>) -> bool {
+        if let Some(file) = file {
             return match fs::remove_file(file) {
                 Ok(()) => true,
                 Err(err) => err.kind() == std::io::ErrorKind::NotFound,
@@ -79,12 +97,18 @@ impl Positions {
     }
 
     pub fn save(&self) {
+        self.save_to(path())
+    }
+    fn save_to(&self, file: Option<PathBuf>) {
         if self.dirty
-            && let Some(file) = path()
+            && let Some(file) = file
         {
             if self.entries.is_empty() {
-                Self::clear();
+                Self::clear_file(Some(file));
             } else {
+                if let Some(parent) = file.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
                 let _ = fs::write(file, self.serialize());
             }
         }

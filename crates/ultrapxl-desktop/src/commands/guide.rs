@@ -1,6 +1,6 @@
 //! Scrollable F1 reference. Keep the text in native list items so keyboard
 //! navigation and accessibility tools can read the current bindings.
-use super::{Shortcuts, shortcuts};
+use super::{Settings, shortcuts};
 use crate::{
     settings::{
         CLOSE,
@@ -55,7 +55,7 @@ fn template() -> Vec<u32> {
     dialog.finish()
 }
 
-pub fn show_help(hwnd: HWND, bindings: &Shortcuts, dark: bool) {
+pub fn show_help(hwnd: HWND, bindings: &Settings, dark: bool) {
     let _drawing = paint::Smoothing::start();
     let text = shortcuts::help(bindings);
     let guide = Guide::new(&text, dark);
@@ -156,7 +156,7 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
 
 #[test]
 fn shortcut_dialog_exposes_all_bindings_to_keyboard_navigation() {
-    let guide = Guide::new(&shortcuts::help(&Shortcuts::default()), true);
+    let guide = Guide::new(&shortcuts::help(&Settings::parse("", true)), true);
     // SAFETY: this unshown dialog is destroyed before the guide goes out of scope.
     unsafe {
         let hwnd = CreateDialogIndirectParamW(

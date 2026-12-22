@@ -451,7 +451,11 @@ fn check_timing(hwnd: HWND, dir: &Path) {
             std::thread::sleep(Duration::from_millis(4));
         }
     };
-    pump(&player, &mut props, &mut starts, &|_, n| n > 0);
+    // mpv may report its decoder just after the first restart. Wait for
+    // both asynchronous observations before checking software-only mode.
+    pump(&player, &mut props, &mut starts, &|p, n| {
+        n > 0 && p["hwdec-current"].is_string()
+    });
     assert_eq!(props["hwdec-current"], "no");
     for (key, value) in [
         ("audio-delay", 0.1),

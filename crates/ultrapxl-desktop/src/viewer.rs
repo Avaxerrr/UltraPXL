@@ -56,6 +56,7 @@ pub struct Viewer {
     pub listening: crate::prefs::Listening,
     sound: video::Sound,
     video_rate: u16,
+    autoplay: bool,
     caption_prefs: crate::prefs::CaptionPrefs,
     software_video: bool,
     pub mini: bool,
@@ -119,6 +120,7 @@ impl Viewer {
             listening: Default::default(),
             sound: Default::default(),
             video_rate: 100,
+            autoplay: true,
             caption_prefs: Default::default(),
             software_video: false,
             mini: false,
@@ -595,6 +597,7 @@ impl Viewer {
                 self.workers.release(old);
             }
             let mut movie = video::Movie::new(self.sound);
+            movie.status.paused = !self.autoplay;
             movie.status.speed = self.video_rate;
             movie.status.caption_prefs = self.caption_prefs;
             movie.status.software = self.software_video;
@@ -864,7 +867,11 @@ impl Viewer {
         let order = crate::runtime::Order(prefs.sort, prefs.descending, prefs.listening.mixed);
         if order != self.workers.order {
             self.workers.order = order;
-            return self.gallery.current().map(PathBuf::from);
+            // Apply folder rules at the next open without restarting a
+            // movie or discarding a hand-edited listening queue.
+            if self.audio.is_none() && self.movie.is_none() {
+                return self.gallery.current().map(PathBuf::from);
+            }
         }
         if changed {
             self.refresh_extras();

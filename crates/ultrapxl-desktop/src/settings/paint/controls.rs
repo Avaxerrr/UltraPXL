@@ -3,7 +3,7 @@ use super::*;
 use windows_sys::Win32::UI::{Controls::WM_MOUSELEAVE, Shell::DefSubclassProc};
 
 fn is_list(id: i32) -> bool {
-    matches!(id, SORT | SPEED | ACTION | KEY | ZOOM)
+    LISTS.contains(&id)
 }
 
 pub(super) unsafe extern "system" fn control(
@@ -108,7 +108,7 @@ fn draw_control(hwnd: HWND, dc: HDC, id: i32, data: usize) {
         } else {
             SendMessageW(hwnd, BM_GETSTATE, 0, 0) & BST_PUSHED as isize != 0
         };
-        let sheet = if matches!(id, CLOSE | MEMORY | IDOK | IDCANCEL) {
+        let sheet = if matches!(id, CLOSE | RESET | IDOK | IDCANCEL | GENERAL..=ABOUT) {
             p.title
         } else {
             p.panel
@@ -127,6 +127,33 @@ fn draw_control(hwnd: HWND, dc: HDC, id: i32, data: usize) {
             0
         };
         match id {
+            GENERAL..=ABOUT => {
+                let selected = checked(parent, id);
+                if selected {
+                    c.highlight(rect, p);
+                } else if over || pressed || focus {
+                    c.panel(rect, 6, bg, if focus { p.accent } else { bg });
+                }
+                if focus && selected {
+                    let mut outline = rect;
+                    InflateRect(&mut outline, -c.px(3), -1);
+                    c.panel(outline, 5, p.hover, p.accent);
+                }
+                rect.left += c.px(16);
+                c.text(
+                    label,
+                    rect,
+                    if selected && p.hover == p.accent {
+                        p.on_accent
+                    } else if selected {
+                        p.accent
+                    } else {
+                        ink
+                    },
+                    flags | DT_END_ELLIPSIS,
+                );
+                return;
+            }
             CLOSE => {
                 c.panel(rect, 6, bg, if focus { p.accent } else { bg });
                 c.mark(rect.right / 2, cy, ink, Mark::Close);
@@ -162,7 +189,12 @@ fn draw_control(hwnd: HWND, dc: HDC, id: i32, data: usize) {
                 c.text(label, rect, p.on_accent, flags | DT_CENTER);
                 return;
             }
-            _ if list || matches!(id, IDCANCEL | RESET | CTRL | SHIFT) => {
+            _ if list
+                || matches!(
+                    id,
+                    IDCANCEL | RESET | CTRL | SHIFT | DEFAULTS | UPDATES | LICENSE
+                ) =>
+            {
                 let fill = if over || pressed {
                     bg
                 } else if id == IDCANCEL {
@@ -202,7 +234,9 @@ fn draw_control(hwnd: HWND, dc: HDC, id: i32, data: usize) {
                     right: left + c.px(30),
                     bottom: cy + c.px(8),
                 };
-                let (fill, outline) = if on {
+                let (fill, outline) = if IsWindowEnabled(hwnd) == 0 {
+                    (sheet, p.edge)
+                } else if on {
                     (p.accent, p.accent)
                 } else {
                     (sheet, p.muted)
@@ -213,7 +247,11 @@ fn draw_control(hwnd: HWND, dc: HDC, id: i32, data: usize) {
                 } else {
                     track.left + c.px(8)
                 };
-                let knob = if on { p.on_accent } else { p.muted };
+                let knob = if on && IsWindowEnabled(hwnd) != 0 {
+                    p.on_accent
+                } else {
+                    p.muted
+                };
                 let r = c.px(5);
                 c.panel(
                     RECT {
@@ -229,6 +267,15 @@ fn draw_control(hwnd: HWND, dc: HDC, id: i32, data: usize) {
                 rect.left = track.right + c.px(8);
             }
         }
-        c.text(label, rect, ink, flags);
+        c.text(
+            label,
+            rect,
+            if IsWindowEnabled(hwnd) == 0 {
+                p.muted
+            } else {
+                ink
+            },
+            flags,
+        );
     }
 }

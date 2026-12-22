@@ -10,6 +10,7 @@ use crate::{
 use windows::Win32::Graphics::Direct2D::{
     Common::D2D_RECT_F as Rect, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
 };
+mod queue;
 pub struct Layout {
     pub items: Vec<(Action, Rect)>,
     pub pane: Option<Rect>,
@@ -76,47 +77,23 @@ impl Layout {
             let r = rect(width, top, size, bottom - top - 6.);
             add(Show(panel), w - 24., top + 20., 32., 30.);
             match panel {
-                Panel::Queue | Panel::Lyrics => {
+                Panel::Queue => rows = queue::layout(a, r, compact, &mut add),
+                Panel::Lyrics => {
                     let line = if compact { 28. } else { 36. };
                     rows = ((r.bottom - top - 42.) / line).floor().max(0.) as usize;
-                    let (count, offset) = if panel == Panel::Queue {
-                        add(Add(false), w - 93., top + 20., 94., 30.);
-                        (a.queue.len(), a.offset)
-                    } else {
-                        (
-                            a.source.lines.len(),
-                            a.lyrics_offset.unwrap_or_else(|| {
-                                a.source.line().unwrap_or(0).saturating_sub(rows / 2)
-                            }),
-                        )
-                    };
+                    let count = a.source.lines.len();
+                    let offset = a
+                        .lyrics_offset
+                        .unwrap_or_else(|| a.source.line().unwrap_or(0).saturating_sub(rows / 2));
                     let start = offset.min(count.saturating_sub(rows));
                     for (row, i) in (start..count).take(rows).enumerate() {
                         let cy = top + 42. + (row as f32 + 0.5) * line;
-                        if panel == Panel::Queue {
-                            add(
-                                Select(i),
-                                width + (size - 98.) / 2.,
-                                cy,
-                                size - 114.,
-                                line - 2.,
-                            );
-                            for (j, d) in [-1, 1, 0].into_iter().enumerate() {
-                                if (d == 0 && i == a.queue.index)
-                                    || (d < 0 && i == 0)
-                                    || (d > 0 && i + 1 == count)
-                                {
-                                    continue;
-                                }
-                                add(Move(i, d), w - 81. + j as f32 * 29., cy, 28., line - 2.);
-                            }
-                        } else {
-                            add(Line(i), width + size / 2., cy, size - 20., line - 2.)
-                        }
+                        add(Line(i), width + size / 2., cy, size - 20., line - 2.)
                     }
                 }
                 Panel::Equalizer => {
-                    add(Preset(0), w - 83., top + 20., 74., 30.);
+                    add(PresetMenu, w - 154., top + 20., 78., 30.);
+                    add(Preset(0), w - 76., top + 20., 64., 30.);
                     let height = (r.bottom - r.top - 81.).max(32.);
                     for i in 0..10 {
                         let col = (size - 24.) / 10.;
@@ -184,6 +161,9 @@ impl Layout {
                     36.,
                 )
             }
+        }
+        if w >= 830. {
+            add(Segment, center + 201., y, 44., 36.);
         }
         add(Mute, edge + 12., y, 32., 34.);
         if w >= 620. {
@@ -335,7 +315,7 @@ fn hero(
             .source
             .samples
             .as_ref()
-            .and_then(|s| s.spectrum.get((a.source.time * 20.) as usize))
+            .and_then(|s| s.bands(a.source.time))
     {
         for (i, &v) in levels.iter().enumerate() {
             let height = 2. + v as f32 / 9.;
@@ -349,26 +329,32 @@ fn hero(
     Ok(())
 }
 fn hint(a: &Player) -> Option<String> {
-    Some(match a.hover.or(a.focus)? {
+    let action = a.hover.or(a.focus)?;
+    let label = |s| a.prefs.keys.label(action, s, "  ·  ");
+    Some(match action {
         Toggle if a.ended => "Replay".into(),
         Toggle if a.paused => "Play  ·  Space".into(),
         Toggle => "Pause  ·  Space".into(),
-        Prev => "Previous track  ·  P".into(),
-        Next => "Next track  ·  N".into(),
-        Mute | Volume => format!(
+        Prev => label("Previous track"),
+        Next => label("Next track"),
+        Mute | Volume => label(&format!(
             "{}  ·  {}%",
             if a.prefs.muted { "Muted" } else { "Volume" },
             a.prefs.volume
-        ),
+        )),
         Skip(d) => format!("Seek {d:+} seconds"),
-        Select(i) if i != a.queue.index => "Shift+click to play next".into(),
-        Mini => "Mini player  ·  F8".into(),
-        Shuffle => "Shuffle  ·  S".into(),
-        Repeat => format!(
-            "Repeat {}  ·  R",
-            ["off", "track", "queue"][a.prefs.repeat as usize]
-        ),
-        Speed(_) => "Playback speed  ·  [  ]".into(),
+        Select(_) => "Drag to move  \u{b7}  Shift+click to play next".into(),
+        SavePlaylist => label("Save entire queue"),
+        ClearSearch => "Clear search".into(),
+        FindTrack => label("Search queue"),
+        Mini => label("Mini player"),
+        Shuffle => label("Shuffle"),
+        Repeat => label(["Repeat off", "Repeat track", "Repeat queue"][a.prefs.repeat as usize]),
+        Segment if a.segment_end.is_some() => label("Clear A–B repeat"),
+        Segment if a.segment_start.is_some() => label("Set repeat end (B)"),
+        Segment => label("Set repeat start (A)"),
+        PresetMenu => "Manage equalizer presets".into(),
+        Speed(_) => a.prefs.keys.label(EditSpeed, "Custom speed", "  ·  "),
         Menu => "Playback options".into(),
         Move(_, d) => match d {
             0 => "Remove from queue",
@@ -389,7 +375,10 @@ fn timeline(p: &Paint<'_>, c: &Palette, a: &Player, r: Rect) {
         (a.position() / a.duration().max(0.001)) as f32
     };
     let x = r.left + w * fraction;
-    if let Some(samples) = &a.source.samples {
+    if let Some(samples) = &a.source.samples
+        && !samples.peaks.is_empty()
+        && a.source.duration > 0.
+    {
         let count = (w / 3.).floor() as usize;
         let start = a.queue.current().map_or(0., |t| t.start);
         for i in 0..count {
@@ -412,9 +401,24 @@ fn timeline(p: &Paint<'_>, c: &Palette, a: &Player, r: Rect) {
         p.fill(rect(r.left, y - 2., w, 4.), 2., c.edge);
         p.fill(rect(r.left, y - 2., w * fraction, 4.), 2., c.accent);
     }
+    if let Some(start) = a.segment_start {
+        let at = |time: f64| r.left + w * (time / a.duration().max(0.001)).clamp(0., 1.) as f32;
+        let left = at(start);
+        let marker = |x| {
+            p.fill(rect(x - 1., r.top, 2., h), 1., c.text);
+            p.fill(rect(x - 3., r.top, 6., 4.), 1., c.text);
+        };
+        marker(left);
+        if let Some(end) = a.segment_end {
+            let right = at(end);
+            marker(right);
+            p.fill(rect(left, r.top, (right - left).max(1.), 2.), 1., c.text);
+        }
+    }
     p.fill(rect(x - 1., r.top, 2., h), 1., c.accent);
     p.dot(x, y, 4., c.accent);
     let end = video_time(a.duration());
+    let end_width = p.text.width(&end, Style::Time);
     p.label(
         &video_time(a.position()),
         Style::Time,
@@ -426,17 +430,28 @@ fn timeline(p: &Paint<'_>, c: &Palette, a: &Player, r: Rect) {
         &end,
         Style::Time,
         c.muted,
-        r.right - p.text.width(&end, Style::Time),
+        r.right - end_width,
         r.bottom + 13.,
     );
     let msg = if let Some(err) = a.error {
         err.into()
+    } else if a.scrubbing() {
+        video::clock(a.position(), true)
     } else if let Some((s, _)) = a.notice.filter(|(_, t)| t.elapsed().as_secs() < 3) {
         s.into()
     } else if a.hover == Some(Seek) {
-        video_time(a.cursor as f64 * a.duration())
+        video::clock(a.cursor as f64 * a.duration(), true)
     } else if let Some(hint) = hint(a) {
         hint
+    } else if let Some(start) = a.segment_start {
+        match a.segment_end {
+            Some(end) => format!(
+                "A {}  –  B {}",
+                video::clock(start, true),
+                video::clock(end, true)
+            ),
+            None => format!("A {}  ·  Set B to repeat", video::clock(start, true)),
+        }
     } else if let Some(sleep) = a.sleep {
         format!(
             "Sleep in {} min",
@@ -450,7 +465,9 @@ fn timeline(p: &Paint<'_>, c: &Palette, a: &Player, r: Rect) {
     } else {
         String::new()
     };
-    let msg = shorten(&msg, w - 106., |s| p.text.width(s, Style::Meta));
+    let msg = shorten(&msg, w - 2. * (end_width + 12.), |s| {
+        p.text.width(s, Style::Meta)
+    });
     p.center(
         &msg,
         Style::Meta,
@@ -484,6 +501,20 @@ pub(super) fn draw(
             _ => "Equalizer",
         };
         p.label(label, Style::Label, c.text, r.left + 18., r.top + 20.);
+        if a.panel == Panel::Queue && a.queue.visible_count() == 0 && l.rows > 0 {
+            let message = if a.queue.query().is_empty() {
+                "Queue is empty"
+            } else {
+                "No matching tracks"
+            };
+            p.center(
+                message,
+                Style::Caption,
+                c.muted,
+                (r.left + r.right) * 0.5,
+                (r.top + 76. + r.bottom) * 0.5,
+            );
+        }
         if a.panel == Panel::Lyrics && a.source.lines.is_empty() {
             p.center(
                 "No lyrics found",
@@ -500,6 +531,7 @@ pub(super) fn draw(
         let close = matches!(id, Show(_)) && l.pane.is_some_and(|pane| inside(pane, x, y));
         let active = match id {
             Repeat => a.prefs.repeat != 0,
+            Segment => a.segment_start.is_some(),
             Shuffle => a.queue.shuffled,
             Show(panel) => panel == a.panel && !close,
             Select(i) => a.queue.index == i,
@@ -536,6 +568,7 @@ pub(super) fn draw(
             Prev => icon("\u{e892}"),
             Next => icon("\u{e893}"),
             Shuffle => icon("\u{e8b1}"),
+            Segment => center("A–B"),
             Repeat => icon(if a.prefs.repeat == 1 {
                 "\u{e8ed}"
             } else {
@@ -590,27 +623,11 @@ pub(super) fn draw(
                 Panel::Lyrics => "Lyrics",
                 _ => "Equalizer",
             }),
+            SavePlaylist => center("Save"),
+            FindTrack => queue::field(p, c, a, r),
+            ClearSearch => icon("\u{e711}"),
             Add(_) => center("+ Add track"),
-            Select(i) => {
-                if let Some(t) = a.queue.get(i) {
-                    p.center(
-                        &(i + 1).to_string(),
-                        Style::Meta,
-                        if active { ink } else { c.muted },
-                        r.left + 18.,
-                        y,
-                    );
-                    text(
-                        p,
-                        if active { a.title() } else { t.label() },
-                        Style::Caption,
-                        ink,
-                        r.left + 36.,
-                        y,
-                        r.right - r.left - 42.,
-                    )
-                }
-            }
+            Select(i) => queue::row(p, c, a, r, i, ink),
             Move(_, d) => p.center(
                 match d {
                     -1 => "↑",
@@ -631,6 +648,7 @@ pub(super) fn draw(
                 y,
                 r.right - r.left - 16.,
             ),
+            PresetMenu => center("Presets"),
             Preset(_) => center("Reset"),
             Eq(i) => {
                 let b = a.prefs.bands[i];

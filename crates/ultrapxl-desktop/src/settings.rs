@@ -1,7 +1,10 @@
 //! Modal settings editor. All changes stay in a temporary copy until Save.
 pub(crate) mod layout;
+mod media;
 pub(crate) mod paint;
 use crate::{
+    commands::audio::keys::BINDINGS,
+    commands::shortcuts::VIDEO as VIDEO_KEYS,
     commands::shortcuts::{ACTIONS, Chord, Shortcuts, key_label, keys},
     prefs::{BrowseSpeed, SLIDE_RANGE, Settings, SortBy},
     shell::{warn, wide},
@@ -36,7 +39,87 @@ const SYSTEM: i32 = 120;
 const MEMORY: i32 = 121;
 pub(crate) const CLOSE: i32 = 122;
 
-pub fn show(owner: HWND, mut edit: Settings) -> Option<Settings> {
+pub(crate) const GENERAL: i32 = 200;
+const PHOTOS: i32 = 201;
+pub(crate) const VIDEO: i32 = 202;
+pub(crate) const AUDIO: i32 = 203;
+const SHORTCUTS: i32 = 204;
+const FILES: i32 = 205;
+const ABOUT: i32 = 206;
+const PAGES: [&str; 7] = [
+    "General",
+    "Photos",
+    "Video",
+    "Audio",
+    "Keyboard shortcuts",
+    "File associations",
+    "About",
+];
+const STARTUP: i32 = 130;
+const MIXED: i32 = 131;
+const SCOPE: i32 = 132;
+const DEFAULTS: i32 = 133;
+const UPDATES: i32 = 134;
+const LICENSE: i32 = 135;
+const FORMAT: i32 = 136;
+const TYPES: i32 = 137;
+const V_RATE: i32 = 300;
+const V_SKIP: i32 = 301;
+const V_VOLUME: i32 = 302;
+const V_MUTE: i32 = 303;
+const DECODER: i32 = 304;
+const CAPTION: i32 = 305;
+const SIZE: i32 = 306;
+const AFTER: i32 = 307;
+const MILLI: i32 = 308;
+const RESUME: i32 = 309;
+const AUTOPLAY: i32 = 310;
+const A_RATE: i32 = 400;
+const A_SKIP: i32 = 401;
+const A_VOLUME: i32 = 402;
+const A_MUTE: i32 = 403;
+const FADE: i32 = 404;
+const REPEAT: i32 = 405;
+const GAIN: i32 = 406;
+const EQ: i32 = 407;
+const SCRUB: i32 = 408;
+const AUDIBLE: i32 = 409;
+const SPECTRUM: i32 = 410;
+const REMEMBER: i32 = 411;
+const BAND: i32 = 420;
+const LAST_BAND: i32 = 429;
+const LISTS: &[i32] = &[
+    SORT, SPEED, ZOOM, ACTION, KEY, SCOPE, STARTUP, DECODER, CAPTION, AFTER, FADE, REPEAT, GAIN,
+    EQ, SCRUB, FORMAT,
+];
+fn is_edit(id: i32) -> bool {
+    matches!(
+        id,
+        INTERVAL | V_RATE | V_SKIP | V_VOLUME | A_RATE | A_SKIP | A_VOLUME | SIZE | BAND
+            ..=LAST_BAND
+    )
+}
+fn section(id: i32) -> Option<i32> {
+    Some(match id {
+        DARK | TOP | SYSTEM | STARTUP | MIXED | MEMORY => GENERAL,
+        GRID | STRIP | WHEEL | SORT | DESC | SPEED | INTERVAL | RAW_PREVIEW | KEEP | LOOP
+        | ZOOM => PHOTOS,
+        V_RATE..=AUTOPLAY => VIDEO,
+        A_RATE..=LAST_BAND => AUDIO,
+        SCOPE | KEY | ACTION | CTRL | SHIFT => SHORTCUTS,
+        DEFAULTS | FORMAT | TYPES => FILES,
+        UPDATES | LICENSE => ABOUT,
+        1200..=1206 => id - 1000, // Page labels
+        _ => return None,
+    })
+}
+
+struct Draft {
+    settings: Settings,
+    initial: i32,
+}
+pub fn show(owner: HWND, settings: Settings, initial: i32) -> Option<Settings> {
+    let mut edit = Draft { settings, initial };
     let _drawing = paint::Smoothing::start();
     let template = layout::dialog();
     // SAFETY: the DWORD-aligned template and the editable copy outlive this
@@ -53,7 +136,7 @@ pub fn show(owner: HWND, mut edit: Settings) -> Option<Settings> {
     if result == -1 {
         warn(owner, "Couldn't open the settings window.");
     }
-    (result == IDOK as isize).then_some(edit)
+    (result == IDOK as isize).then_some(edit.settings)
 }
 
 fn check(hwnd: HWND, id: i32, value: bool) {
@@ -84,18 +167,116 @@ fn add(hwnd: HWND, id: i32, text: &str) {
     }
 }
 
+fn current(h: HWND) -> i32 {
+    (GENERAL..=ABOUT)
+        .find(|&id| checked(h, id))
+        .unwrap_or(GENERAL)
+}
+fn page(h: HWND, selected: i32) {
+    // SAFETY: all controls are direct children. Show/hide only changes
+    // visibility, keeping edits and tab order intact across navigation.
+    unsafe {
+        for id in GENERAL..=ABOUT {
+            check(h, id, id == selected)
+        }
+        let mut child = GetWindow(h, GW_CHILD);
+        while !child.is_null() {
+            let id = GetDlgCtrlID(child);
+            if let Some(owner) = section(id) {
+                ShowWindow(
+                    child,
+                    if owner == selected {
+                        SW_SHOWNA
+                    } else {
+                        SW_HIDE
+                    },
+                );
+            }
+            child = GetWindow(child, GW_HWNDNEXT);
+        }
+        ShowWindow(
+            GetDlgItem(h, RESET),
+            if selected <= SHORTCUTS {
+                SW_SHOWNA
+            } else {
+                SW_HIDE
+            },
+        );
+        SetDlgItemTextW(
+            h,
+            RESET,
+            wide(if selected == SHORTCUTS {
+                "&Reset shortcuts"
+            } else {
+                "&Reset section"
+            })
+            .as_ptr(),
+        );
+    }
+    note(h, None);
+    paint::refresh(h);
+}
+fn formats(h: HWND) {
+    let types = match index(h, FORMAT) {
+        0 => ultrapxl_image::EXTENSIONS,
+        1 => ultrapxl_image::RAW_EXTENSIONS,
+        2 => crate::runtime::video::EXTENSIONS,
+        _ => crate::runtime::audio::EXTENSIONS,
+    };
+    let text = types
+        .iter()
+        .map(|ext| format!(".{ext}"))
+        .collect::<Vec<_>>()
+        .join("   ");
+    // SAFETY: the static label copies the text synchronously.
+    unsafe {
+        SetDlgItemTextW(h, TYPES, wide(text).as_ptr());
+    }
+}
 fn load(hwnd: HWND, s: Settings) {
-    check(hwnd, DARK, s.dark);
-    check(hwnd, TOP, s.topmost);
+    general(hwnd, s);
+    for label in ["Restore last window", "Centered window", "Maximized"] {
+        add(hwnd, STARTUP, label)
+    }
+    choose(hwnd, STARTUP, s.startup as usize);
+    for label in ["Photos", "Camera RAW", "Video", "Audio and playlists"] {
+        add(hwnd, FORMAT, label)
+    }
+    choose(hwnd, FORMAT, 0);
+    formats(hwnd);
+    media::init(hwnd, &s);
+    for label in ["Photos and viewer", "Video", "Audio"] {
+        add(hwnd, SCOPE, label)
+    }
+    choose(hwnd, SCOPE, 0);
+    for code in keys() {
+        add(hwnd, KEY, &key_label(code))
+    }
+    actions(hwnd, &s);
+    photos(hwnd, s);
+}
+fn general(h: HWND, s: Settings) {
+    check(h, DARK, s.dark);
+    check(h, TOP, s.topmost);
+    check(h, SYSTEM, s.follow_theme);
+    check(h, MEMORY, s.show_memory);
+    check(h, MIXED, s.listening.mixed);
+    choose(h, STARTUP, s.startup as usize);
+}
+fn photos(hwnd: HWND, s: Settings) {
+    for id in [ZOOM, SORT, SPEED] {
+        // SAFETY: the native list owns its copied strings.
+        unsafe {
+            SendDlgItemMessageW(hwnd, id, CB_RESETCONTENT, 0, 0);
+        }
+    }
     check(hwnd, GRID, s.checkerboard);
     check(hwnd, STRIP, s.thumbnails);
-    check(hwnd, MEMORY, s.show_memory);
     check(hwnd, WHEEL, s.wheel);
     check(hwnd, RAW_PREVIEW, s.raw_preview);
     check(hwnd, DESC, s.descending);
     check(hwnd, KEEP, s.keep_zoom);
     check(hwnd, LOOP, s.loop_slides);
-    check(hwnd, SYSTEM, s.follow_theme);
     for (i, value) in [10, 20, 40].into_iter().enumerate() {
         add(hwnd, ZOOM, &format!("{value}%"));
         if value == s.zoom_percent {
@@ -127,27 +308,52 @@ fn load(hwnd: HWND, s: Settings) {
         SendDlgItemMessageW(hwnd, INTERVAL, EM_SETLIMITTEXT, 6, 0);
         SetDlgItemInt(hwnd, INTERVAL, s.slide_ms, 0);
     }
-    for action in ACTIONS {
-        add(hwnd, ACTION, action.name);
-    }
-    for code in keys() {
-        add(hwnd, KEY, &key_label(code));
-    }
-    choose(hwnd, ACTION, 0);
-    show_chord(hwnd, s.shortcuts);
-    status(hwnd, s.shortcuts);
 }
 
-fn show_chord(hwnd: HWND, shortcuts: Shortcuts) {
-    if let Some(c) = shortcuts.0.get(index(hwnd, ACTION)) {
+fn actions(h: HWND, s: &Settings) {
+    // SAFETY: no owner data is retained by the dropdown.
+    unsafe {
+        SendDlgItemMessageW(h, ACTION, CB_RESETCONTENT, 0, 0);
+    }
+    match index(h, SCOPE) {
+        1 => {
+            for (_, name, _) in VIDEO_KEYS {
+                add(h, ACTION, name)
+            }
+        }
+        2 => {
+            for a in BINDINGS {
+                add(h, ACTION, a.name.trim_start_matches("Audio "))
+            }
+        }
+        _ => {
+            for a in ACTIONS {
+                add(h, ACTION, a.name)
+            }
+        }
+    }
+    choose(h, ACTION, 0);
+    show_chord(h, s);
+}
+fn binding(h: HWND, s: &mut Settings) -> Option<&mut Chord> {
+    let set: &mut [Chord] = match index(h, SCOPE) {
+        1 => &mut s.video_keys.0,
+        2 => &mut s.listening.keys.0,
+        _ => &mut s.shortcuts.0,
+    };
+    set.get_mut(index(h, ACTION))
+}
+fn show_chord(hwnd: HWND, s: &Settings) {
+    let mut copy = *s;
+    if let Some(c) = binding(hwnd, &mut copy) {
         choose(hwnd, KEY, keys().position(|k| k == c.key).unwrap_or(0));
         check(hwnd, CTRL, c.ctrl);
         check(hwnd, SHIFT, c.shift);
     }
 }
 
-fn update_chord(hwnd: HWND, shortcuts: &mut Shortcuts) {
-    let Some(slot) = shortcuts.0.get_mut(index(hwnd, ACTION)) else {
+fn update_chord(hwnd: HWND, s: &mut Settings) {
+    let Some(slot) = binding(hwnd, s) else {
         return;
     };
     let key = keys().nth(index(hwnd, KEY)).unwrap_or(0);
@@ -162,12 +368,25 @@ fn update_chord(hwnd: HWND, shortcuts: &mut Shortcuts) {
     }
 }
 
-fn status(hwnd: HWND, shortcuts: Shortcuts) {
-    note(hwnd, shortcuts.conflict().as_deref());
+fn conflict(s: &Settings) -> Option<String> {
+    s.shortcuts
+        .conflict()
+        .or_else(|| s.video_keys.conflict(&s.shortcuts))
+        .or_else(|| s.listening.keys.conflict())
+}
+
+fn status(hwnd: HWND, s: &Settings) {
+    note(hwnd, conflict(s).as_deref());
 }
 
 fn note(hwnd: HWND, error: Option<&str>) {
-    let text = error.unwrap_or("Choose None to clear a shortcut. Save applies all changes.");
+    let text = error.unwrap_or(match current(hwnd) {
+        AUDIO => "Disabling resume clears saved audio positions.",
+        SHORTCUTS => "Choose None to clear a shortcut.",
+        FILES => "Windows manages default applications.",
+        ABOUT => "",
+        _ => "Save applies changes to all sections.",
+    });
     // SAFETY: the static label stores only a flag for its warning color.
     // SetDlgItemTextW copies the UTF-16 text synchronously.
     unsafe {
@@ -180,8 +399,8 @@ fn note(hwnd: HWND, error: Option<&str>) {
     }
 }
 
-fn collect(hwnd: HWND, s: Settings) -> Result<Settings, (i32, String)> {
-    if let Some(conflict) = s.shortcuts.conflict() {
+fn collect(hwnd: HWND, mut s: Settings) -> Result<Settings, (i32, String)> {
+    if let Some(conflict) = conflict(&s) {
         return Err((KEY, conflict));
     }
     let mut text = [0; 16];
@@ -197,7 +416,13 @@ fn collect(hwnd: HWND, s: Settings) -> Result<Settings, (i32, String)> {
                 "Enter a slideshow interval between 250 and 600000 milliseconds.".into(),
             )
         })?;
+    media::collect(hwnd, &mut s)?;
     Ok(Settings {
+        startup: match index(hwnd, STARTUP) {
+            1 => crate::prefs::Startup::Center,
+            2 => crate::prefs::Startup::Maximized,
+            _ => Default::default(),
+        },
         dark: if checked(hwnd, SYSTEM) {
             crate::prefs::system_dark()
         } else {
@@ -230,27 +455,45 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
     // value across Win32 calls, so reentrant notifications cannot alias &mut.
     unsafe {
         if msg == WM_INITDIALOG {
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, lp);
-            load(hwnd, *(lp as *const Settings));
+            let draft = &*(lp as *const Draft);
+            load(hwnd, draft.settings);
             paint::init(hwnd);
+            page(hwnd, draft.initial);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, lp);
             return 1;
         }
         if msg != WM_COMMAND {
             return paint::dialog(hwnd, msg, wp, lp);
         }
-        let edit = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Settings;
+        let edit = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Draft;
         if edit.is_null() {
             return 0;
         }
-        let mut s = *edit;
+        let mut s = (*edit).settings;
         let id = wp as u16 as i32;
         match (id, (wp >> 16) as u32) {
             (IDOK, 0) => match collect(hwnd, s) {
                 Ok(new) => {
-                    *edit = new;
+                    (*edit).settings = new;
                     EndDialog(hwnd, IDOK as isize);
                 }
                 Err((field, error)) => {
+                    if let Some(target) = section(field) {
+                        page(hwnd, target);
+                    }
+                    if field == KEY {
+                        let scope = if s.shortcuts.conflict().is_some() {
+                            0
+                        } else if s.video_keys.conflict(&s.shortcuts).is_some() {
+                            1
+                        } else {
+                            2
+                        };
+                        if scope != index(hwnd, SCOPE) {
+                            choose(hwnd, SCOPE, scope);
+                            actions(hwnd, &s);
+                        }
+                    }
                     note(hwnd, Some(&error));
                     SendMessageW(hwnd, WM_NEXTDLGCTL, GetDlgItem(hwnd, field) as usize, 1);
                 }
@@ -273,22 +516,66 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
                     }
                 }
             }
-            (INTERVAL, EN_SETFOCUS | EN_KILLFOCUS) => paint::redraw_interval(hwnd),
-            (INTERVAL, EN_CHANGE) => status(hwnd, s.shortcuts),
-            (SORT | SPEED | ZOOM | ACTION | KEY, CBN_CLOSEUP) => {
+            (GENERAL..=ABOUT, 0) => page(hwnd, id),
+            (DEFAULTS, 0) => crate::shell::default_apps(hwnd),
+            (UPDATES, 0) => crate::commands::show_about(hwnd, checked(hwnd, DARK)),
+            (LICENSE, 0) => {
+                let text = concat!(
+                    include_str!("../../../LICENSE"),
+                    "\nOptional runtimes\nSee the video folder for mpv notices and the raw folder for LibRaw notices. Packaged dependency notices are in THIRD-PARTY.txt."
+                );
+                MessageBoxW(
+                    hwnd,
+                    wide(text).as_ptr(),
+                    wide("UltraPXL licenses").as_ptr(),
+                    MB_OK,
+                );
+            }
+            (FORMAT, CBN_SELCHANGE) => formats(hwnd),
+            (EQ, CBN_SELCHANGE) => media::select_preset(hwnd, &s.listening),
+            (SCRUB, CBN_SELCHANGE) => media::enable_preview(hwnd),
+            (SCOPE, CBN_SELCHANGE) => {
+                actions(hwnd, &s);
+                status(hwnd, &s);
+            }
+            (_, EN_SETFOCUS | EN_KILLFOCUS) if is_edit(id) => paint::redraw_edit(hwnd, id),
+            (_, EN_CHANGE) if is_edit(id) => {
+                if (BAND..=LAST_BAND).contains(&id) {
+                    media::match_preset(hwnd, &s.listening)
+                }
+                status(hwnd, &s)
+            }
+            (_, CBN_CLOSEUP) if LISTS.contains(&id) => {
                 windows_sys::Win32::Graphics::Gdi::InvalidateRect(GetDlgItem(hwnd, id), null(), 0);
             }
-            (ACTION, CBN_SELCHANGE) => show_chord(hwnd, s.shortcuts),
+            (ACTION, CBN_SELCHANGE) => show_chord(hwnd, &s),
             (KEY, CBN_SELCHANGE) | (CTRL | SHIFT, 0) => {
-                update_chord(hwnd, &mut s.shortcuts);
-                *edit = s;
-                status(hwnd, s.shortcuts);
+                update_chord(hwnd, &mut s);
+                (*edit).settings = s;
+                status(hwnd, &s);
             }
             (RESET, 0) => {
-                s.shortcuts = Shortcuts::default();
-                *edit = s;
-                show_chord(hwnd, s.shortcuts);
-                status(hwnd, s.shortcuts);
+                let defaults = Settings::parse("", crate::prefs::system_dark());
+                match current(hwnd) {
+                    GENERAL => {
+                        general(hwnd, defaults);
+                        paint::refresh(hwnd);
+                    }
+                    PHOTOS => photos(hwnd, defaults),
+                    VIDEO => media::video(hwnd, defaults.playback),
+                    AUDIO => media::audio(hwnd, &s.listening, defaults.listening),
+                    SHORTCUTS => {
+                        match index(hwnd, SCOPE) {
+                            1 => s.video_keys = Default::default(),
+                            2 => s.listening.keys = Default::default(),
+                            _ => s.shortcuts = Shortcuts::default(),
+                        }
+                        (*edit).settings = s;
+                        show_chord(hwnd, &s);
+                    }
+                    _ => {}
+                }
+                status(hwnd, &s);
             }
             _ => return 0,
         }
@@ -306,8 +593,11 @@ mod tests {
         use windows_sys::Win32::{Foundation::RECT, Graphics::Gdi::*};
         let _drawing = paint::Smoothing::start();
         let template = layout::dialog();
-        let mut edit = Settings::parse("", crate::prefs::system_dark());
-        edit.follow_theme = false;
+        let mut edit = Draft {
+            settings: Settings::parse("", crate::prefs::system_dark()),
+            initial: GENERAL,
+        };
+        edit.settings.follow_theme = false;
         // SAFETY: the test owns this modeless dialog and all messages are
         // synchronous. Read the live surface before the next WM_PAINT.
         unsafe {
@@ -347,9 +637,99 @@ mod tests {
     }
 
     #[test]
+    fn playback_pages_validate_together_and_reset_independently() {
+        use windows_sys::Win32::{Foundation::RECT, UI::Input::KeyboardAndMouse::IsWindowEnabled};
+        let mut edit = Draft {
+            settings: Settings::parse("startup=center\nvideo_key.play=Y", true),
+            initial: AUDIO,
+        };
+        edit.settings.listening.bands[0] = 4;
+        assert!(edit.settings.listening.save_preset(0, Some("My preset")));
+        let template = layout::dialog();
+        // SAFETY: the hidden dialog and its controls live only for the test.
+        unsafe {
+            let h = CreateDialogIndirectParamW(
+                GetModuleHandleW(null()),
+                template.as_ptr().cast(),
+                std::ptr::null_mut(),
+                Some(callback),
+                (&raw mut edit) as isize,
+            );
+            assert!(!h.is_null());
+            assert_eq!(current(h), AUDIO);
+            for selected in GENERAL..=ABOUT {
+                page(h, selected);
+                let mut seen: Vec<(i32, RECT)> = vec![];
+                let mut child = GetWindow(h, GW_CHILD);
+                while !child.is_null() {
+                    let id = GetDlgCtrlID(child);
+                    if let Some(owner) = section(id) {
+                        let visible = GetWindowLongW(child, GWL_STYLE) as u32 & WS_VISIBLE != 0;
+                        assert_eq!(visible, selected == owner, "page {selected} control {id}");
+                        if visible {
+                            let mut r = RECT::default();
+                            GetWindowRect(child, &mut r);
+                            for (other, b) in &seen {
+                                assert!(
+                                    r.left >= b.right
+                                        || r.right <= b.left
+                                        || r.top >= b.bottom
+                                        || r.bottom <= b.top,
+                                    "controls {id} and {other} overlap on page {selected}"
+                                );
+                            }
+                            seen.push((id, r));
+                        }
+                    }
+                    child = GetWindow(child, GW_HWNDNEXT);
+                }
+                assert!(!seen.is_empty());
+            }
+            assert_eq!(index(h, STARTUP), 1);
+            check(h, MIXED, true);
+            check(h, AUTOPLAY, false);
+            SetDlgItemTextW(h, V_RATE, wide("1,25").as_ptr());
+            SetDlgItemInt(h, V_SKIP, 1000, 0);
+            SendMessageW(h, WM_COMMAND, IDOK as usize, 0);
+            assert_eq!(current(h), VIDEO);
+            SetDlgItemInt(h, V_SKIP, 14, 0);
+            choose(h, FADE, 6);
+            choose(h, SCRUB, 3);
+            media::enable_preview(h);
+            assert_eq!(IsWindowEnabled(GetDlgItem(h, AUDIBLE)), 0);
+            SetDlgItemInt(h, BAND, 13, 0);
+            assert!(matches!(collect(h, edit.settings), Err((BAND, _))));
+            SetDlgItemTextW(h, BAND, wide("-7").as_ptr());
+            let s = collect(h, edit.settings).unwrap();
+            assert_eq!(
+                (s.playback.rate, s.playback.skip, s.playback.autoplay),
+                (125, 14, false)
+            );
+            assert_eq!(
+                (s.listening.bands[0], s.listening.fade, s.listening.scrub_ms),
+                (-7, 6, 0)
+            );
+            page(h, AUDIO);
+            SendMessageW(h, WM_COMMAND, RESET as usize, 0);
+            let reset = collect(h, edit.settings).unwrap();
+            assert_eq!(s.playback, reset.playback);
+            assert_eq!(reset.listening.scrub_ms, 90);
+            assert_eq!(reset.listening.bands, [0; 10]);
+            assert!(reset.listening.mixed);
+            assert_eq!(reset.listening.presets().flatten().next().unwrap().1[0], 4);
+            assert_ne!(IsWindowEnabled(GetDlgItem(h, AUDIBLE)), 0);
+            assert_eq!(reset.video_keys, edit.settings.video_keys);
+            DestroyWindow(h);
+        }
+    }
+
+    #[test]
     fn hidden_dialog_round_trips_controls_and_rejects_invalid_input() {
         let template = layout::dialog();
-        let mut edit = Settings::parse("", true);
+        let mut edit = Draft {
+            settings: Settings::parse("", true),
+            initial: GENERAL,
+        };
         // SAFETY: create the same template as the modal editor without
         // showing it, then destroy it before the stack copy goes away.
         unsafe {
@@ -370,29 +750,7 @@ mod tests {
                 );
             }
             let tab_order = [
-                DARK,
-                TOP,
-                GRID,
-                STRIP,
-                WHEEL,
-                RAW_PREVIEW,
-                SYSTEM,
-                KEEP,
-                SORT,
-                DESC,
-                SPEED,
-                INTERVAL,
-                ZOOM,
-                LOOP,
-                ACTION,
-                KEY,
-                CTRL,
-                SHIFT,
-                RESET,
-                MEMORY,
-                IDOK,
-                IDCANCEL,
-                DARK,
+                SYSTEM, DARK, TOP, MEMORY, STARTUP, MIXED, RESET, IDOK, IDCANCEL, GENERAL,
             ];
             for pair in tab_order.windows(2) {
                 let start = GetDlgItem(hwnd, pair[0]);
@@ -415,8 +773,8 @@ mod tests {
             check(hwnd, DARK, false);
             SendMessageW(hwnd, WM_COMMAND, DARK as usize, 0);
             assert!(!checked(hwnd, SYSTEM));
-            assert!(!collect(hwnd, edit).unwrap().dark);
-            assert!(edit.dark); // A preview never applies settings before Save.
+            assert!(!collect(hwnd, edit.settings).unwrap().dark);
+            assert!(edit.settings.dark); // A preview never applies settings before Save.
             assert_ne!(
                 GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_COMPOSITED,
                 0
@@ -427,13 +785,14 @@ mod tests {
                 check(hwnd, SYSTEM, follow);
                 SendMessageW(hwnd, WM_COMMAND, SYSTEM as usize, 0);
                 assert_eq!(checked(hwnd, DARK), system);
-                let pending = collect(hwnd, edit).unwrap();
+                let pending = collect(hwnd, edit.settings).unwrap();
                 assert_eq!(pending.follow_theme, follow);
                 assert_eq!(pending.dark, system);
             }
             check(hwnd, DARK, true);
             SendMessageW(hwnd, WM_COMMAND, DARK as usize, 0);
             assert_eq!(index(hwnd, SPEED), 0);
+            page(hwnd, PHOTOS);
             check(hwnd, GRID, true);
             check(hwnd, STRIP, true);
             check(hwnd, MEMORY, true);
@@ -446,12 +805,13 @@ mod tests {
             check(hwnd, KEEP, true);
             check(hwnd, LOOP, true);
             SetDlgItemInt(hwnd, INTERVAL, 2, 0);
-            assert!(matches!(collect(hwnd, edit), Err((INTERVAL, _))));
+            assert!(matches!(collect(hwnd, edit.settings), Err((INTERVAL, _))));
             SendMessageW(hwnd, WM_COMMAND, IDOK as usize, 0);
             let invalid = || GetWindowLongPtrW(GetDlgItem(hwnd, NOTE), GWLP_USERDATA) != 0;
             assert!(invalid());
             SetDlgItemInt(hwnd, INTERVAL, 750, 0);
             assert!(!invalid());
+            page(hwnd, SHORTCUTS);
             let select = |key| {
                 choose(hwnd, KEY, keys().position(|k| k == key).unwrap());
                 SendMessageW(
@@ -462,11 +822,11 @@ mod tests {
                 );
             };
             select(b'C' as u16); // Ctrl+C already copies.
-            assert!(matches!(collect(hwnd, edit), Err((KEY, _))));
+            assert!(matches!(collect(hwnd, edit.settings), Err((KEY, _))));
             assert!(invalid());
             select(b'Z' as u16);
             assert!(!invalid());
-            let s = collect(hwnd, edit).unwrap();
+            let s = collect(hwnd, edit.settings).unwrap();
             assert_eq!(s.slide_ms, 750);
             assert_eq!(s.zoom_percent, 40);
             assert!(s.keep_zoom && s.loop_slides);
@@ -475,8 +835,34 @@ mod tests {
             assert!(s.show_memory);
             assert!(s.descending && s.thumbnails && s.checkerboard && !s.raw_preview);
             assert_ne!(s.shortcuts, Shortcuts::default());
+            choose(hwnd, SCOPE, 2);
+            actions(hwnd, &edit.settings);
+            choose(hwnd, ACTION, 0); // Audio play / pause
+            SendMessageW(
+                hwnd,
+                WM_COMMAND,
+                ACTION as usize | ((CBN_SELCHANGE as usize) << 16),
+                0,
+            );
+            assert_eq!(keys().nth(index(hwnd, KEY)), Some(b'K' as u16));
+            select(b'N' as u16);
+            assert!(matches!(collect(hwnd, edit.settings), Err((KEY, _))));
+            select(b'C' as u16); // Photo binding has its own context.
+            assert_eq!(
+                collect(hwnd, edit.settings).unwrap().listening.keys.lookup(
+                    b'C' as u16,
+                    false,
+                    false
+                ),
+                Some(crate::commands::audio::Action::Toggle)
+            );
             SendMessageW(hwnd, WM_COMMAND, RESET as usize, 0);
-            assert_eq!(edit.shortcuts, Shortcuts::default());
+            assert_ne!(edit.settings.shortcuts, Shortcuts::default());
+            choose(hwnd, SCOPE, 0);
+            actions(hwnd, &edit.settings);
+            SendMessageW(hwnd, WM_COMMAND, RESET as usize, 0);
+            assert_eq!(edit.settings.shortcuts, Shortcuts::default());
+            assert_eq!(edit.settings.listening.keys, Default::default());
             DestroyWindow(hwnd);
         }
     }

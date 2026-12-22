@@ -233,7 +233,13 @@ impl Options {
                     parent,
                     flags,
                     cmds.len(),
-                    wide(self.prefs.shortcuts.menu_label(cmd, label)).as_ptr(),
+                    wide(self.prefs.video_keys.menu_label(
+                        cmd,
+                        label,
+                        self.movie.as_ref().map_or(10, |s| s.skip),
+                        &self.prefs.shortcuts,
+                    ))
+                    .as_ptr(),
                 );
             };
             let sep = |parent| {
@@ -260,14 +266,14 @@ impl Options {
                 );
                 item(
                     player,
-                    &format!("Back {} s\tJ", s.skip),
+                    &format!("Back {} s", s.skip),
                     Video(Transport::Skip(-i32::from(s.skip))),
                     s.ready,
                     false,
                 );
                 item(
                     player,
-                    &format!("Forward {} s\tL", s.skip),
+                    &format!("Forward {} s", s.skip),
                     Video(Transport::Skip(s.skip.into())),
                     s.ready,
                     false,
@@ -288,7 +294,7 @@ impl Options {
                 );
                 item(
                     player,
-                    "Loop video\tR",
+                    "Loop video",
                     Video(Transport::Loop),
                     true,
                     s.looping,
@@ -303,7 +309,7 @@ impl Options {
                 };
                 item(
                     range,
-                    &format!("{action}\tQ"),
+                    action,
                     Video(Transport::Segment),
                     s.ready && s.duration > 0.,
                     false,
@@ -324,14 +330,14 @@ impl Options {
                     let chapters = group(player, "Chapters");
                     item(
                         chapters,
-                        "Previous chapter\tF6",
+                        "Previous chapter",
                         Video(Transport::NextChapter(false)),
                         s.near_chapter(false).is_some(),
                         false,
                     );
                     item(
                         chapters,
-                        "Next chapter\tF7",
+                        "Next chapter",
                         Video(Transport::NextChapter(true)),
                         s.near_chapter(true).is_some(),
                         false,
@@ -406,7 +412,7 @@ impl Options {
                 }
                 item(
                     player,
-                    "Mute\tM",
+                    "Mute",
                     Video(Transport::Mute),
                     s.audio(),
                     s.sound.muted,
@@ -453,7 +459,7 @@ impl Options {
                     let delay = if sub { s.subtitle_delay } else { s.audio_delay };
                     let timing = group(tracks, &format!("Timing   {delay:+} ms"));
                     for ms in [-1000i32, -500, -50, 0, 50, 500, 1000] {
-                        let mut name = if ms == 0 {
+                        let name = if ms == 0 {
                             "Reset timing".into()
                         } else {
                             format!(
@@ -462,14 +468,6 @@ impl Options {
                                 ms.abs()
                             )
                         };
-                        if ms.abs() == 50 {
-                            name.push_str(match (sub, ms < 0) {
-                                (true, true) => "\tZ",
-                                (true, false) => "\tX",
-                                (false, true) => "\tF3",
-                                (false, false) => "\tF4",
-                            });
-                        }
                         item(
                             timing,
                             &name,
@@ -498,7 +496,7 @@ impl Options {
                 }
                 item(
                     player,
-                    "Picture in picture\tF8",
+                    "Picture in picture",
                     MiniPlayer,
                     s.ready || self.mini,
                     self.mini,

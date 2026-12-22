@@ -578,6 +578,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                             s.speed,
                             s.skip,
                             &a.prefs.shortcuts,
+                            &a.prefs.video_keys,
                         )
                     {
                         return Some(cmd);
@@ -877,7 +878,10 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
             return Err(Error::from_thread());
         }
         let prefs = Settings::load();
-        let (x, y, w, hgt) = if let Some(r) = prefs.bounds {
+        let (x, y, w, hgt) = if let Some(r) = prefs
+            .bounds
+            .filter(|_| prefs.startup != crate::prefs::Startup::Center)
+        {
             (r.left, r.top, r.right - r.left, r.bottom - r.top)
         } else {
             let w = (GetSystemMetrics(SM_CXSCREEN) * 4 / 5).min(1440);
@@ -941,7 +945,9 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
         refresh(hwnd);
         ShowWindow(
             hwnd,
-            if prefs.maximized {
+            if prefs.startup == crate::prefs::Startup::Maximized
+                || (prefs.startup == crate::prefs::Startup::Restore && prefs.maximized)
+            {
                 SW_SHOWMAXIMIZED
             } else {
                 SW_SHOW
@@ -951,7 +957,11 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
         memory_timer(hwnd);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            TranslateMessage(&msg);
+            // Decide before dispatch. A printable shortcut that focuses the
+            // queue search must not also insert itself into the new field.
+            if msg.message != WM_KEYDOWN || msg.hwnd != hwnd || audio::accepts_text() {
+                TranslateMessage(&msg);
+            }
             DispatchMessageW(&msg);
         }
         runtime::shutdown_players();

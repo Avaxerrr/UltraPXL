@@ -6,6 +6,11 @@ These are development previews. The version numbers identify builds used in test
 
 ## Unreleased
 
+- Open **Ctrl+,** to configure photos, video and audio in one window. Choose startup behavior, video autoplay, audio preview timing and separate playback shortcuts. Reset individual sections without losing saved EQ presets.
+
+- Scrub audio live by dragging the waveform. Hear each preview while playing, or stay paused and follow the timestamp, lyrics and spectrum silently.
+- Search and reorder the audio queue, save UTF-8 playlists, name equalizer presets and customize audio shortcuts. Set exact speed and seek intervals, repeat a section with **B** and optionally resume long recordings.
+- Reuse the audio engine across manual changes, limit boosted peaks, smooth crossfades and pause if a selected output disappears. Show cover art in Windows media controls, build waveforms progressively and calculate the spectrum on demand.
 - Updated the welcome illustration with a play symbol in the sun and a waveform in the lake.
 - Added a dedicated audio player with album artwork, waveform seeking, a queue, shuffle, repeat, mini player and Windows media controls. Audio playback uses the optional mpv runtime and continues when minimized.
 - Added local M3U, M3U8 and CUE support, synchronized LRC lyrics, a ten-band equalizer, ReplayGain, output selection, gapless queueing, optional crossfade, a spectrum display and a sleep timer. Photo and movie folders exclude music by default.

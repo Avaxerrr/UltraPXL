@@ -112,7 +112,7 @@ pub(crate) fn keys() -> impl Iterator<Item = u16> {
         .chain(VK_A..=VK_Z)
         .chain(VK_0..=VK_9)
         .chain((VK_F2..=VK_F12).filter(|k| *k != VK_F10))
-        .chain([VK_OEM_COMMA])
+        .chain([VK_OEM_COMMA, VK_OEM_4, VK_OEM_6])
 }
 
 pub(crate) fn key_label(key: u16) -> String {
@@ -120,18 +120,20 @@ pub(crate) fn key_label(key: u16) -> String {
         VK_A..=VK_Z | VK_0..=VK_9 => (key as u8 as char).to_string(),
         VK_F2..=VK_F12 => format!("F{}", key - VK_F1 + 1),
         VK_OEM_COMMA => ",".into(),
+        VK_OEM_4 => "[".into(),
+        VK_OEM_6 => "]".into(),
         _ => "None".into(),
     }
 }
 
 impl Chord {
-    fn label(self) -> String {
+    pub(crate) fn label(self) -> String {
         let ctrl = if self.ctrl { "Ctrl+" } else { "" };
         let shift = if self.shift { "Shift+" } else { "" };
         format!("{ctrl}{shift}{}", key_label(self.key))
     }
 
-    fn parse(text: &str) -> Option<Self> {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
         if text == "None" {
             return Some(Self::default());
         }
@@ -215,16 +217,145 @@ impl Shortcuts {
     }
 }
 
-pub fn video_key(k: u16, speed: u16, skip: u16, bindings: &Shortcuts) -> Option<Command> {
-    use super::Transport::*;
+// Default keys identify the transport operations below. Time and rate
+// deltas are resolved against the current movie on every key press.
+pub(crate) const VIDEO: &[(&str, &str, u16)] = &[
+    ("play", "Play / pause", VK_K),
+    ("back", "Skip backward", VK_J),
+    ("forward", "Skip forward", VK_L),
+    ("mute", "Mute", VK_M),
+    ("repeat", "Repeat video", VK_R),
+    ("section", "A–B repeat", VK_Q),
+    ("slower", "Slower", VK_OEM_4),
+    ("faster", "Faster", VK_OEM_6),
+    ("audio", "Cycle audio tracks", VK_D),
+    ("subs", "Cycle subtitles", VK_S),
+    ("earlier", "Subtitles earlier", VK_Z),
+    ("later", "Subtitles later", VK_X),
+    ("sound_earlier", "Audio earlier", VK_F3),
+    ("sound_later", "Audio later", VK_F4),
+    ("prev", "Previous chapter", VK_F6),
+    ("next", "Next chapter", VK_F7),
+    ("mini", "Mini player", VK_F8),
+    ("decoder", "Switch decoder", VK_F9),
+];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VideoKeys(pub [Chord; VIDEO.len()]);
+impl Default for VideoKeys {
+    fn default() -> Self {
+        Self(std::array::from_fn(|i| Chord {
+            key: VIDEO[i].2,
+            ..Default::default()
+        }))
+    }
+}
+impl VideoKeys {
+    pub fn read(&mut self, id: &str, value: &str) {
+        if let Some(i) = VIDEO.iter().position(|item| item.0 == id)
+            && let Some(c) = Chord::parse(value)
+        {
+            self.0[i] = c;
+        }
+    }
+    pub fn write(&self, text: &mut String) {
+        for ((id, _, _), (c, default)) in
+            VIDEO.iter().zip(self.0.into_iter().zip(Self::default().0))
+        {
+            if c != default {
+                let _ = writeln!(text, "video_key.{id}={}", c.label());
+            }
+        }
+    }
+    pub(super) fn menu_label(
+        &self,
+        cmd: Command,
+        text: &str,
+        skip: u16,
+        viewer: &Shortcuts,
+    ) -> String {
+        if matches!(cmd, Video(_) | MiniPlayer)
+            && !matches!(cmd, Video(Transport::Rate(_) | Transport::Toggle))
+        {
+            for (i, &(_, _, key)) in VIDEO.iter().enumerate() {
+                if video_command(key, 100, skip) == Some(cmd) {
+                    let c = self.0[i];
+                    if self.resolve(c.key, c.ctrl, c.shift, viewer) == Some(key) {
+                        return format!("{text}\t{}", c.label());
+                    }
+                    break;
+                }
+            }
+        }
+        viewer.menu_label(cmd, text)
+    }
+    pub fn conflict(&self, viewer: &Shortcuts) -> Option<String> {
+        for (i, c) in self.0.iter().enumerate() {
+            if c.key == 0 {
+                continue;
+            }
+            if (c.ctrl || c.shift || c.key != VIDEO[i].2)
+                && let Some(j) = viewer.0.iter().position(|v| v == c)
+            {
+                return Some(format!(
+                    "{} already controls {} in the viewer.",
+                    c.label(),
+                    ACTIONS[j].name
+                ));
+            }
+            if c.ctrl && !c.shift && matches!(c.key, VK_O | VK_OEM_COMMA) {
+                return Some(format!("{} is reserved for Open or Settings.", c.label()));
+            }
+            if let Some(j) = self.0[..i].iter().position(|other| other == c) {
+                return Some(format!(
+                    "{} is assigned to both {} and {}.",
+                    c.label(),
+                    VIDEO[j].1,
+                    VIDEO[i].1
+                ));
+            }
+        }
+        None
+    }
+    fn resolve(&self, k: u16, ctrl: bool, shift: bool, bindings: &Shortcuts) -> Option<u16> {
+        let chord = Chord {
+            key: k,
+            ctrl,
+            shift,
+        };
+        if let Some(i) = self.0.iter().position(|&c| c == chord && k != 0) {
+            // Keep existing user-defined viewer overrides of factory keys.
+            if VIDEO[i].2 == k && !ctrl && !shift && bindings.lookup(k, false, false).is_some() {
+                return None;
+            }
+            return Some(VIDEO[i].2);
+        }
+        if ctrl
+            || shift
+            || VIDEO.iter().any(|v| v.2 == k)
+            || bindings.lookup(k, false, false).is_some()
+        {
+            return None;
+        }
+        Some(k)
+    }
+}
+pub fn video_key(
+    k: u16,
+    speed: u16,
+    skip: u16,
+    bindings: &Shortcuts,
+    video: &VideoKeys,
+) -> Option<Command> {
     let ctrl = down(VK_CONTROL);
     let shift = down(VK_SHIFT);
     if ctrl && matches!(k, VK_LEFT | VK_RIGHT) {
-        return Some(Video(Skip(if k == VK_LEFT { -5 } else { 5 })));
+        return Some(Video(Transport::Skip(if k == VK_LEFT { -5 } else { 5 })));
     }
-    if ctrl || shift || bindings.lookup(k, false, false).is_some() {
-        return None;
-    }
+    let k = video.resolve(k, ctrl, shift, bindings)?;
+    video_command(k, speed, skip)
+}
+fn video_command(k: u16, speed: u16, skip: u16) -> Option<Command> {
+    use super::Transport::*;
     Some(Video(match k {
         VK_MEDIA_PLAY_PAUSE | VK_K | VK_SPACE => Toggle,
         VK_F6 => NextChapter(false),
@@ -306,10 +437,27 @@ fn resolve(key: u16, bindings: &Shortcuts, ctrl: bool, shift: bool, pan: bool) -
     })
 }
 
-pub fn help(bindings: &Shortcuts) -> String {
+pub fn help(prefs: &Settings) -> String {
+    let bindings = &prefs.shortcuts;
     let mut text = String::from(
-        "Previous / next\tLeft / Right or Page Up / Down\nTIFF page / icon\tCtrl+Page Up / Down\nFirst / last\tHome / End\nZoom\tCtrl+wheel or + / −\nBrowse\tShift+wheel or mouse Back / Forward\nFit and center\tDouble-click photo\nPan zoomed photo\tDrag or arrows (Ctrl+arrows if locked)\nControls\tTab / Shift+Tab, Enter or Space\nLeave controls\tEsc\nStop / exit fullscreen\tEsc\nSlideshow on photos\tSpace\nNext animation frame\t.\nProperties\tAlt+Enter\nMore options\tRight-click or Shift+F10\n\nVideo defaults\nZoom video\tCtrl+wheel or + / −\nPan zoomed video\tDrag the picture\nPlay / pause / replay\tSpace or K\nSkip interval\tJ / L (right-click skip to adjust)\nMilliseconds\tClick elapsed time\nSpeed control\tClick the speed label\nSkip 5 seconds\tCtrl+Left / Right\nJump to 0–90%\t0–9\nVolume / mute\tUp / Down or wheel, M\nSlower / faster\t[ / ]\nLoop current video\tR\nA-B repeat\tQ (start, end, clear)\nChapters\tF6 / F7\nMini player\tF8\nSwitch decoder\tF9\nSubtitles earlier / later\tZ / X\nAudio earlier / later\tF3 / F4\nPrevious / next frame\t, / .\nAudio / subtitles\tD / S\n\nCustomizable in Settings\n",
+        "Previous / next\tLeft / Right or Page Up / Down\nTIFF page / icon\tCtrl+Page Up / Down\nFirst / last\tHome / End\nZoom\tCtrl+wheel or + / −\nBrowse\tShift+wheel or mouse Back / Forward\nFit and center\tDouble-click photo\nPan zoomed photo\tDrag or arrows (Ctrl+arrows if locked)\nControls\tTab / Shift+Tab, Enter or Space\nLeave controls\tEsc\nStop / exit fullscreen\tEsc\nSlideshow on photos\tSpace\nNext animation frame\t.\nProperties\tAlt+Enter\nMore options\tRight-click or Shift+F10\n\nVideo\nZoom video\tCtrl+wheel or + / −\nPan zoomed video\tDrag the picture\nPlay / pause / replay\tSpace\nSkip interval\tRight-click skip to adjust\nMilliseconds\tClick elapsed time\nSpeed control\tClick the speed label\nSkip 5 seconds\tCtrl+Left / Right\nJump to 0–90%\t0–9\nVolume\tUp / Down or wheel\nPrevious / next frame\t, / .\n",
     );
+    for (&(_, name, key), c) in VIDEO.iter().zip(prefs.video_keys.0) {
+        let label = if prefs.video_keys.resolve(c.key, c.ctrl, c.shift, bindings) == Some(key) {
+            c.label()
+        } else {
+            "None".into()
+        };
+        let _ = writeln!(text, "{name}\t{label}");
+    }
+    text.push_str("\nAudio\nPlay / pause\tSpace\nSeek\tLeft / Right\nPrevious / next\tCtrl+Left / Right\nVolume\tUp / Down\nSettings\tCtrl+,\n");
+    for (a, c) in super::audio::keys::BINDINGS
+        .iter()
+        .zip(prefs.listening.keys.0)
+    {
+        let _ = writeln!(text, "{}\t{}", a.name, c.label());
+    }
+    text.push_str("\nViewer shortcuts\n");
     for (a, c) in ACTIONS.iter().zip(bindings.0) {
         let extra = match a.command {
             Info if resolve(VK_I, bindings, true, false, false) == Some(Info) && c == a.default => {
@@ -333,6 +481,32 @@ pub fn help(bindings: &Shortcuts) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn video_bindings_drive_transport_menu_and_help() {
+        let s = Settings::parse("video_key.back=Shift+Y\nvideo_key.repeat=None", false);
+        let keys = &s.video_keys;
+        let viewer = &s.shortcuts;
+        assert_eq!(keys.resolve(VK_J, false, false, viewer), None);
+        let key = keys.resolve(VK_Y, false, true, viewer).unwrap();
+        let cmd = video_command(key, 100, 31).unwrap();
+        assert_eq!(cmd, Video(Transport::Skip(-31)));
+        assert_eq!(keys.menu_label(cmd, "Back", 31, viewer), "Back\tShift+Y");
+        assert_eq!(
+            keys.menu_label(Video(Transport::Loop), "Repeat", 31, viewer),
+            "Repeat"
+        );
+        assert!(help(&s).contains("Skip backward\tShift+Y"));
+        let mut duplicate = *keys;
+        for value in ["K", "Ctrl+C", "Ctrl+,"] {
+            duplicate.read("back", value);
+            assert!(duplicate.conflict(viewer).is_some());
+        }
+        let old = Settings::parse("key.info=J", true);
+        assert_eq!(
+            old.video_keys.resolve(VK_J, false, false, &old.shortcuts),
+            None
+        );
+    }
     #[test]
     fn defaults_are_unique_and_fixed_actions_are_reserved() {
         let s = Shortcuts::default();

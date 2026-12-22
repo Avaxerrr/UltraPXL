@@ -557,11 +557,48 @@ impl Viewer {
             volume: playback.volume,
             muted: playback.muted,
         };
+        self.autoplay = playback.autoplay;
         self.video_rate = playback.rate;
         self.caption_prefs = playback.captions;
         self.software_video = playback.software;
         self.configure_time(playback.skip, playback.precise);
         self.positions = playback.remember.then(Positions::load);
+    }
+    pub(crate) fn apply_playback(&mut self, old: Playback, new: Playback) {
+        if old.remember != new.remember {
+            self.remember_positions(new.remember)
+        }
+        self.configure_time(new.skip, new.precise);
+        if old.volume != new.volume {
+            self.sound.volume = new.volume
+        }
+        if old.muted != new.muted {
+            self.sound.muted = new.muted
+        }
+        self.autoplay = new.autoplay;
+        self.video_rate = new.rate;
+        self.software_video = new.software;
+        self.caption_prefs = new.captions;
+        if let Some(m) = &mut self.movie {
+            if old.volume != new.volume || old.muted != new.muted {
+                let previous = m.status.sound.volume;
+                m.status.sound = self.sound;
+                m.sound(previous);
+            }
+            if old.rate != new.rate {
+                m.control(Transport::Rate(new.rate))
+            }
+            if old.software != new.software {
+                m.control(Transport::Software(new.software))
+            }
+            if old.captions != new.captions {
+                m.status.caption_prefs = new.captions;
+                m.apply_captions();
+            }
+            if old.after != new.after && m.status.looping {
+                m.control(Transport::Loop)
+            }
+        }
     }
     pub fn configure_time(&mut self, skip: u16, precise: bool) {
         self.video_skip = skip.clamp(1, 999);
@@ -659,7 +696,13 @@ impl Viewer {
                     .is_some_and(crate::runtime::video::supported)
             });
         if let Some(d) = delta {
-            return self.advance(d, Instant::now());
+            // Play on open controls manual browsing. Following an explicit
+            // play-next preference continues the current playback session.
+            let advanced = self.advance(d, Instant::now());
+            if advanced && let Some(next) = &mut self.movie {
+                next.pause(false);
+            }
+            return advanced;
         }
         if mode == AfterVideo::RepeatFolder {
             movie.seek(0.);
@@ -860,6 +903,27 @@ mod tests {
         m.message(json!({"name":"pause","data":true})).unwrap();
         m.message(json!({"name":"eof-reached","data":true}))
             .unwrap();
+    }
+
+    #[test]
+    fn autoplay_applies_to_manual_opens_and_preserves_explicit_next_video() {
+        let mut v = movie_gallery();
+        let old = Playback::default();
+        let new = Playback {
+            autoplay: false,
+            skip: 23,
+            rate: 125,
+            ..old
+        };
+        v.apply_playback(old, new);
+        assert!(!v.video().unwrap().paused);
+        v.navigate(2);
+        let status = v.video().unwrap();
+        assert!(status.paused);
+        assert_eq!((status.speed, status.skip), (125, 23));
+        reach_end(&mut v);
+        assert!(v.follow_video(AfterVideo::RepeatFolder));
+        assert!(!v.video().unwrap().paused);
     }
 
     #[test]

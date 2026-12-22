@@ -5,7 +5,7 @@ fn decoded_audio_analysis() {
     let path = PathBuf::from(std::env::var_os("ULTRAPXL_ANALYSIS").unwrap());
     let cancel = ultrapxl_image::Cancellation::default();
     let now = Instant::now();
-    let job = analysis::Job::start(0, path.clone(), 30., false).unwrap();
+    let job = analysis::Job::start(0, path.clone(), 30., false, true).unwrap();
     let mut waveform = false;
     for r in &job.rx {
         if let analysis::Result::Wave(samples) = r {
@@ -15,18 +15,46 @@ fn decoded_audio_analysis() {
                 samples.spectrum.len(),
                 now.elapsed()
             );
+            if samples.spectrum.len() < 590 {
+                continue;
+            }
             assert!((590..=610).contains(&samples.spectrum.len()));
             assert!(samples.spectrum[5][5] > samples.spectrum[5][1]);
             waveform = true;
         }
     }
     assert!(waveform);
-    let frame = crate::runtime::video::preview::artwork(
+    let (frame, png) = crate::runtime::video::preview::artwork(
         &path.with_file_name("audio-fixtures").join("01.mp3"),
         &cancel,
     )
     .expect("attached art");
     assert_eq!(frame.width, 512);
+    assert!(png.starts_with(b"\x89PNG"));
+    let long = path.with_file_name("long.flac");
+    let start = Instant::now();
+    let run = |path: PathBuf| {
+        analysis::Job::start(0, path, 1861., false, false)
+            .unwrap()
+            .rx
+            .iter()
+            .filter_map(|r| match r {
+                analysis::Result::Wave(w) => Some(w),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let results = run(long.clone());
+    let last = results.last().unwrap();
+    assert_eq!(last.peaks.len(), 1600);
+    assert!(last.spectrum.is_empty());
+    eprintln!(
+        "31 min waveform in {:?}, {} updates",
+        start.elapsed(),
+        results.len()
+    );
+    let hit = run(long);
+    assert!(Arc::ptr_eq(last, &hit[0]));
 }
 
 #[test]
@@ -56,7 +84,13 @@ fn decoded_audio_formats() {
                 match v["name"].as_str().unwrap_or_default() {
                     "audio-codec-name" => codec = data.as_str().unwrap().into(),
                     "current-ao" => output = data == "null",
-                    "audio-params" => rate = data["samplerate"].as_u64().unwrap_or_default(),
+                    "audio-params" => {
+                        rate = data["samplerate"].as_u64().unwrap_or_default();
+                        if path.ends_with("hires.flac") {
+                            assert_eq!(rate, 192000);
+                            assert_eq!(data["channel-count"], 8, "{data}");
+                        }
+                    }
                     "time-pos" if data.as_f64().unwrap() > 1.9 && seek => {
                         advanced = true;
                         break;
@@ -78,7 +112,7 @@ fn decoded_audio_formats() {
         assert!(!codec.is_empty() && output && rate > 0 && advanced);
         count += 1;
     }
-    assert!(count >= 22);
+    assert!(count >= 24);
 }
 
 /// Measure a continuous two-file render independently of the audio device.
@@ -152,4 +186,13 @@ fn decoded_audio_output() {
         assert!((0.47..0.53).contains(&(peak(output) / peak(&base))))
     }
     assert!((74000..79500).contains(&rate.len()));
+    let mut prefs = crate::prefs::Listening::default();
+    prefs.volume = 200;
+    let filters = crate::viewer::audio::filters(prefs);
+    let boost = render("boost", &format!("--af={filters}"));
+    let loud = render("loud", &format!("--af=lavfi=[volume=8],{filters}"));
+    eprintln!("200% peak {}, overload peak {}", peak(&boost), peak(&loud));
+    assert!((1.98..2.02).contains(&(peak(&boost) / peak(&base))));
+    assert!((0.96..0.995).contains(&(peak(&loud) / 32768.)));
+    assert!(loud.iter().all(|v| v.unsigned_abs() < 32767));
 }

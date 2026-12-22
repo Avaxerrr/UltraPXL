@@ -1,14 +1,33 @@
 //! Windows system transport controls belong to the viewer window, including
 //! during gapless switches and fades between two audio outputs.
+use std::sync::Arc;
 use windows::{
     Foundation::TypedEventHandler,
     Media::*,
+    Storage::Streams::{IRandomAccessStream, RandomAccessStreamReference},
     Win32::{Foundation::HWND, System::WinRT::ISystemMediaTransportControlsInterop},
+    Win32::{
+        System::WinRT::{BSOS_DEFAULT, CreateRandomAccessStreamOverStream},
+        UI::Shell::SHCreateMemStream,
+    },
     core::{Result, factory},
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 pub const BUTTON: u32 = WM_APP + 37;
+// Share the bounded PNG from the cover worker without temporary files or
+// re-encoding on the UI thread. Windows takes its own copy of these bytes.
+fn thumbnail(bytes: &[u8]) -> Option<RandomAccessStreamReference> {
+    // SAFETY: the slice is live for the memory stream constructor and its
+    // length is limited by the 512px extraction pipe. Both streams use COM ownership.
+    let stream: IRandomAccessStream = unsafe {
+        let memory = SHCreateMemStream(Some(bytes))?;
+        CreateRandomAccessStreamOverStream(&memory, BSOS_DEFAULT).ok()?
+    };
+    RandomAccessStreamReference::CreateFromStream(&stream).ok()
+}
+
 pub struct Transport {
+    art: Option<Arc<Vec<u8>>>,
     controls: SystemMediaTransportControls,
     token: i64,
     status: Option<MediaPlaybackStatus>,
@@ -48,10 +67,18 @@ impl Transport {
             controls,
             token,
             status: None,
+            art: None,
             label: Default::default(),
         })
     }
-    pub fn update(&mut self, playing: bool, title: &str, artist: &str, album: &str) -> Result<()> {
+    pub fn update(
+        &mut self,
+        playing: bool,
+        title: &str,
+        artist: &str,
+        album: &str,
+        art: Option<&Arc<Vec<u8>>>,
+    ) -> Result<()> {
         let status = if playing {
             MediaPlaybackStatus::Playing
         } else {
@@ -61,14 +88,23 @@ impl Transport {
             self.controls.SetPlaybackStatus(status)?;
             self.status = Some(status);
         }
-        if self.label.0 != title || self.label.1 != artist || self.label.2 != album {
+        if self.art.as_ref().map(Arc::as_ptr) != art.map(Arc::as_ptr)
+            || self.label.0 != title
+            || self.label.1 != artist
+            || self.label.2 != album
+        {
             let display = self.controls.DisplayUpdater()?;
+            display.ClearAll()?;
             display.SetType(MediaPlaybackType::Music)?;
             let props = display.MusicProperties()?;
             props.SetTitle(&title.into())?;
             props.SetArtist(&artist.into())?;
             props.SetAlbumTitle(&album.into())?;
+            if let Some(image) = art.and_then(|bytes| thumbnail(bytes)) {
+                let _ = display.SetThumbnail(&image);
+            }
             display.Update()?;
+            self.art = art.cloned();
             self.label = (title.into(), artist.into(), album.into());
         }
         Ok(())
