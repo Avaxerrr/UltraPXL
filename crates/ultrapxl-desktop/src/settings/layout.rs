@@ -120,6 +120,34 @@ pub(super) fn dialog() -> Vec<u32> {
             title,
         );
     }
+    for (id, y, label) in [
+        (OPEN_PHOTO, 55, "Opening photos"),
+        (OPEN_VIDEO, 81, "Opening videos"),
+        (OPEN_AUDIO, 107, "Opening audio"),
+    ] {
+        t.label(WINDOWS, [134, y + 3, 98, 12], label);
+        t.list(id, 239, y, 188);
+    }
+    t.check(
+        FRONT,
+        [130, 138, 298, 16],
+        "Bring reused windows to the front",
+    );
+    t.check(
+        PAUSE_MUSIC,
+        [130, 161, 298, 16],
+        "Pause music when video playback starts",
+    );
+    t.check(
+        RESUME_MUSIC,
+        [143, 182, 284, 16],
+        "Resume music when the video ends or closes",
+    );
+    t.label(
+        WINDOWS,
+        [134, 211, 290, 34],
+        "These choices apply to files opened from Explorer. Hold Shift to open a separate window.",
+    );
     t.check(SYSTEM, [130, 55, 153, 16], "Follow Windows theme");
     t.check(DARK, [286, 55, 142, 16], "&Dark theme");
     t.check(TOP, [130, 78, 153, 16], "Always on &top");

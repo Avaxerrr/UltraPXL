@@ -430,6 +430,7 @@ fn resolve(key: u16, bindings: &Shortcuts, ctrl: bool, shift: bool, pan: bool) -
             return bindings
                 .lookup(key, ctrl, shift)
                 .or_else(|| match (key, ctrl, shift) {
+                    (VK_O, true, true) => bindings.alias(Click(Open)),
                     (VK_I, true, false) => bindings.alias(Info),
                     (VK_RETURN | VK_F, false, false) => bindings.alias(Click(Fullscreen)),
                     _ => None,

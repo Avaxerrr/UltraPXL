@@ -6,14 +6,16 @@ use crate::{
     commands::audio::keys::BINDINGS,
     commands::shortcuts::VIDEO as VIDEO_KEYS,
     commands::shortcuts::{ACTIONS, Chord, Shortcuts, key_label, keys},
-    prefs::{BrowseSpeed, SLIDE_RANGE, Settings, SortBy},
+    prefs::{BrowseSpeed, Opening, Reuse, SLIDE_RANGE, Settings, SortBy},
     shell::{warn, wide},
 };
 use std::ptr::null;
 use windows_sys::Win32::{
     Foundation::HWND,
     System::LibraryLoader::GetModuleHandleW,
-    UI::{Controls::EM_SETLIMITTEXT, WindowsAndMessaging::*},
+    UI::{
+        Controls::EM_SETLIMITTEXT, Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*,
+    },
 };
 
 pub(crate) const DARK: i32 = 101;
@@ -43,14 +45,22 @@ pub(crate) const GENERAL: i32 = 200;
 const PHOTOS: i32 = 201;
 pub(crate) const VIDEO: i32 = 202;
 pub(crate) const AUDIO: i32 = 203;
-const SHORTCUTS: i32 = 204;
-const FILES: i32 = 205;
-const ABOUT: i32 = 206;
-const PAGES: [&str; 7] = [
+const WINDOWS: i32 = 204;
+const SHORTCUTS: i32 = 205;
+const FILES: i32 = 206;
+const ABOUT: i32 = 207;
+const OPEN_PHOTO: i32 = 140;
+const OPEN_VIDEO: i32 = 141;
+const OPEN_AUDIO: i32 = 142;
+const PAUSE_MUSIC: i32 = 143;
+const RESUME_MUSIC: i32 = 144;
+const FRONT: i32 = 145;
+const PAGES: [&str; 8] = [
     "General",
     "Photos",
     "Video",
     "Audio",
+    "Window behavior",
     "Keyboard shortcuts",
     "File associations",
     "About",
@@ -93,7 +103,7 @@ const BAND: i32 = 420;
 const LAST_BAND: i32 = 429;
 const LISTS: &[i32] = &[
     SORT, SPEED, ZOOM, ACTION, KEY, SCOPE, STARTUP, DECODER, CAPTION, AFTER, FADE, REPEAT, GAIN,
-    EQ, SCRUB, FORMAT, STORAGE,
+    EQ, SCRUB, FORMAT, STORAGE, OPEN_PHOTO, OPEN_VIDEO, OPEN_AUDIO,
 ];
 fn is_edit(id: i32) -> bool {
     matches!(
@@ -112,7 +122,8 @@ fn section(id: i32) -> Option<i32> {
         SCOPE | KEY | ACTION | CTRL | SHIFT => SHORTCUTS,
         DEFAULTS | FORMAT | TYPES => FILES,
         UPDATES | LICENSE => ABOUT,
-        1200..=1206 => id - 1000, // Page labels
+        OPEN_PHOTO..=FRONT => WINDOWS,
+        1200..=1207 => id - 1000, // Page labels
         _ => return None,
     })
 }
@@ -238,6 +249,16 @@ fn formats(h: HWND) {
 }
 fn load(hwnd: HWND, s: Settings) {
     general(hwnd, s);
+    for id in OPEN_PHOTO..=OPEN_AUDIO {
+        for label in [
+            "New window",
+            "Reuse same media type",
+            "Reuse most recent window",
+        ] {
+            add(hwnd, id, label);
+        }
+    }
+    opening(hwnd, s.opening);
     for label in ["Restore last window", "Centered window", "Maximized"] {
         add(hwnd, STARTUP, label)
     }
@@ -265,6 +286,17 @@ fn load(hwnd: HWND, s: Settings) {
     }
     actions(hwnd, &s);
     photos(hwnd, s);
+}
+fn opening(h: HWND, s: Opening) {
+    choose(h, OPEN_PHOTO, s.photos as usize);
+    choose(h, OPEN_VIDEO, s.videos as usize);
+    choose(h, OPEN_AUDIO, s.audio as usize);
+    check(h, PAUSE_MUSIC, s.pause);
+    check(h, RESUME_MUSIC, s.resume);
+    check(h, FRONT, s.focus);
+    unsafe {
+        EnableWindow(GetDlgItem(h, RESUME_MUSIC), s.pause as i32);
+    }
 }
 fn general(h: HWND, s: Settings) {
     check(h, DARK, s.dark);
@@ -428,6 +460,19 @@ fn collect(hwnd: HWND, mut s: Settings) -> Result<Settings, (i32, String)> {
             )
         })?;
     media::collect(hwnd, &mut s)?;
+    let mode = |id| match index(hwnd, id) {
+        1 => Reuse::Same,
+        2 => Reuse::Recent,
+        _ => Reuse::New,
+    };
+    s.opening = Opening {
+        photos: mode(OPEN_PHOTO),
+        videos: mode(OPEN_VIDEO),
+        audio: mode(OPEN_AUDIO),
+        pause: checked(hwnd, PAUSE_MUSIC),
+        resume: checked(hwnd, RESUME_MUSIC),
+        focus: checked(hwnd, FRONT),
+    };
     Ok(Settings {
         startup: match index(hwnd, STARTUP) {
             1 => crate::prefs::Startup::Center,
@@ -491,6 +536,11 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
                     {
                         page(hwnd, GENERAL);
                         note(hwnd, Some(&e));
+                        return 1;
+                    }
+                    if new.opening != s.opening && new.opening.save().is_err() {
+                        page(hwnd, WINDOWS);
+                        note(hwnd, Some("Could not save window behavior."));
                         return 1;
                     }
                     (*edit).settings = new;
@@ -573,6 +623,13 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
                 (*edit).settings = s;
                 status(hwnd, &s);
             }
+            (PAUSE_MUSIC, 0) => {
+                EnableWindow(
+                    GetDlgItem(hwnd, RESUME_MUSIC),
+                    checked(hwnd, PAUSE_MUSIC) as i32,
+                );
+                paint::refresh(hwnd);
+            }
             (RESET, 0) => {
                 let defaults = Settings::parse("", crate::prefs::system_dark());
                 match current(hwnd) {
@@ -581,6 +638,7 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
                         choose(hwnd, STORAGE, 0);
                         paint::refresh(hwnd);
                     }
+                    WINDOWS => opening(hwnd, defaults.opening),
                     PHOTOS => photos(hwnd, defaults),
                     VIDEO => media::video(hwnd, defaults.playback),
                     AUDIO => media::audio(hwnd, &s.listening, defaults.listening),
@@ -706,6 +764,14 @@ mod tests {
                 assert!(!seen.is_empty());
             }
             assert_eq!(index(h, STARTUP), 1);
+            assert_eq!(index(h, OPEN_PHOTO), 0);
+            assert_eq!(index(h, OPEN_VIDEO), 1);
+            assert_eq!(index(h, OPEN_AUDIO), 1);
+            choose(h, OPEN_AUDIO, 2);
+            check(h, FRONT, false);
+            let policy = collect(h, edit.settings).unwrap().opening;
+            assert_eq!(policy.audio, Reuse::Recent);
+            assert!(!policy.focus);
             check(h, MIXED, true);
             check(h, AUTOPLAY, false);
             SetDlgItemTextW(h, V_RATE, wide("1,25").as_ptr());

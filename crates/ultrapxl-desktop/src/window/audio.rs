@@ -207,6 +207,7 @@ fn key(hwnd: HWND, k: u16, repeat: bool) {
         VK_APPS => Menu,
         _ => match keys.lookup(k, ctrl, shift) {
             Some(action) => action,
+            None if k == VK_O && ctrl && shift => Open,
             None if with(|a| {
                 a.prefs.shortcuts.lookup(k, ctrl, shift) == Some(Command::Click(ui::Button::Edit))
             }) =>

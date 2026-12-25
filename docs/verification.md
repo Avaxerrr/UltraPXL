@@ -33,6 +33,28 @@ The final workspace passed 306 standard tests in each profile. Separate checks c
 
 Before publication, exercise an older installed copy through a real release download on a clean Windows machine. Include a slow connection, multiple viewer windows, interrupted installation and removal. The private-hive checks cannot establish Windows reputation prompts, a real registered user's settings or hosted runner behavior.
 
+## Window reuse and Explorer
+
+Run [Test-Windows.ps1](../tools/Test-Windows.ps1) against a release with the media tools. It creates a temporary portable profile, silent tracks and short videos. The native test passed separate photo launches, same-type and recent-window reuse, a disabled owner, a forced new player, playlist replacement, queue append and six simultaneous song launches. Reopening a playing track preserved its position and queue. Music paused across video replacement and resumed on close. With two videos open, closing one kept music paused until the other ended naturally.
+
+In Windows Sandbox, both per-user and all-users setup registered the expected icon resources for PNG, MP4, WAV, MP3, M3U and UltraPXL projects. Both scopes passed verification, Explorer Play and Add to queue, minimized player reuse and uninstall. The per-user test also selected the first and third files in Explorer and confirmed that Next skipped the unselected track and wrapped. Saving **Window behavior** changed the next launch without restarting the viewer. The app and music title icons were checked in the installed viewer.
+
+The installer tests used a local SetupWeave build with association verbs. Select audio extensions in setup to exercise the menus. Explorer can issue separate Play requests for each item. Requests less than one second apart share a selection, so two deliberate rapid Play commands can also combine. These checks leave Windows default apps alone and do not measure how quickly Explorer refreshes an existing icon cache.
+
+With **Reuse most recent window**, Explorer's first Play request used to lose its selection marker when a photo window switched to music. A second request then replaced the first track. The regression test opens a photo and sends two Play requests. A separate Windows Sandbox check selected the first and third songs in Explorer. The same process played the first, advanced to the third and wrapped to the first.
+
+### Media icons and taskbar grouping
+
+With the original grouping, Windows Sandbox combined an open photo, song and video under one landscape icon. The updated build showed a separate landscape, musical note and play button on the taskbar and in Alt+Tab. A second audio and video window joined their respective groups. With recent-window reuse enabled, 18 consecutive changes between music, video and photos stayed in one process. The native test checks icon changes on the same window handle. A hidden-window regression test reads back the group and relaunch properties and checks that all are cleared on returning to photos.
+
+During a concurrent build the previous 1.5-second handoff limit allowed extra windows on a busy desktop. A launch now waits up to four seconds for the receiving window. A disabled or unresponsive viewer can still cause a separate window. This check used an unpinned app and silent local files. Existing user pins and shell icon caches were not modified.
+
+### Explorer editing and thumbnail badges
+
+In Windows Sandbox, a portrait MP4 initially showed the main landscape badge over the video thumbnail. Upgrading the installer changed the badge on that same thumbnail to the violet play button. A fresh copy also showed the video badge. The test checked the registered overlay resources for PNG, DNG, MP4, WAV, M3U and project files. Removing the video badge registration and edit command in the disposable guest and running repair restored both. Uninstall removed the entries for both installation scopes.
+
+Explorer’s **Edit with UltraPXL** action opened a PNG, MP4 and WAV directly in Quick Edit while a music player stayed on the same track. Playlists and projects had no extra edit action. [Test-Editor.ps1](../tools/Test-Editor.ps1) checks direct launches with and without saved edits, no extra viewer, clean exit and unchanged source bytes.
+
 ## Settings and playback preferences
 
 The hidden Win32 dialog tests check page visibility, overlapping controls, tab order, input validation, per-section reset, saved EQ presets and independent shortcuts. Preference tests cover earlier profiles and round trips for the new options. Run `cargo test --locked -p ultrapxl-desktop -- settings::tests optional_media video_bindings_drive autoplay_applies`.

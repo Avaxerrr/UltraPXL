@@ -535,7 +535,14 @@ impl Viewer {
             self.identify();
         }
     }
+    pub fn play_selection(&mut self, paths: Vec<PathBuf>) {
+        if let Some(first) = paths.first() {
+            self.gallery.open(first.clone());
+            self.listen(first.clone(), paths);
+        }
+    }
     fn listen(&mut self, path: PathBuf, queue: Vec<PathBuf>) {
+        let current = self.audio.take();
         self.reset_for_load();
         self.session += 1;
         self.workers.stop_photos();
@@ -549,13 +556,18 @@ impl Viewer {
         if let Some((_, old)) = self.photo.take() {
             self.workers.release(old)
         }
-        self.audio = Some(Box::new(audio::Player::open(
-            self.window,
-            path,
-            self.listening,
-            self.workers.order,
-            queue,
-        )));
+        self.audio = Some(if let Some(mut player) = current {
+            player.replace(path, self.workers.order, queue);
+            player
+        } else {
+            Box::new(audio::Player::open(
+                self.window,
+                path,
+                self.listening,
+                self.workers.order,
+                queue,
+            ))
+        });
         self.identify();
     }
     fn begin(&mut self, previous: Option<(PathBuf, Arc<Photo>)>) {

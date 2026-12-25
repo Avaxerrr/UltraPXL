@@ -1,5 +1,7 @@
 //! Small, version-independent preferences. No file names are stored.
 mod audio;
+mod opening;
+pub use opening::{Opening, Reuse};
 mod positions;
 use crate::commands::Shortcuts;
 pub use audio::Listening;
@@ -135,6 +137,7 @@ pub enum Startup {
 
 #[derive(Clone, Copy)]
 pub struct Settings {
+    pub opening: Opening,
     pub playback: Playback,
     pub video_keys: crate::commands::shortcuts::VideoKeys,
     pub startup: Startup,
@@ -195,10 +198,14 @@ impl Settings {
         let text = path()
             .and_then(|p| fs::read_to_string(p).ok())
             .unwrap_or_default();
-        Self::parse(&text, system_dark())
+        Self {
+            opening: Opening::load(),
+            ..Self::parse(&text, system_dark())
+        }
     }
     pub(crate) fn parse(text: &str, dark: bool) -> Self {
         let mut settings = Self {
+            opening: Opening::default(),
             playback: Playback::default(),
             video_keys: Default::default(),
             startup: Startup::default(),
@@ -417,10 +424,24 @@ impl Settings {
         self.shortcuts.write(&mut text);
         text
     }
-    pub fn save(&self) {
+    pub fn save(mut self, initial_playback: Playback, initial_audio: Listening) {
         if let (Some(file), Some(r)) = (path(), self.bounds) {
+            // A photo window often outlives both players. Preserve the
+            // settings of each player that this window did not change.
+            if let Ok(text) = fs::read_to_string(&file) {
+                let latest = Self::parse(&text, self.dark);
+                if self.playback == initial_playback {
+                    self.playback = latest.playback;
+                }
+                if self.listening == initial_audio {
+                    self.listening = latest.listening;
+                }
+            }
             let _ = fs::create_dir_all(file.parent().unwrap());
-            let _ = fs::write(file, self.serialize(r));
+            let temp = file.with_extension(format!("{}.tmp", std::process::id()));
+            if fs::write(&temp, self.serialize(r)).is_ok() && fs::rename(&temp, file).is_err() {
+                let _ = fs::remove_file(temp);
+            }
         }
     }
 }

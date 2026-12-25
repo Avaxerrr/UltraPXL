@@ -154,6 +154,14 @@ flowchart LR
 
 Keep fields private to the module that maintains their invariants. Use functions for calculations, enums for a fixed set of actions and outcomes, and traits where implementations actually vary. Avoid an application-wide service locator, shared mutable viewer singleton, generic event bus, or a miscellaneous `utils.rs`. Pass the smallest inputs required. Split a file when it acquires a second independent responsibility.
 
+## Opening files across windows
+
+[Window handoff](../crates/ultrapxl-desktop/src/window/instances.rs) serializes startup discovery with a short per-profile mutex. Each viewer owns one top-level window. Window properties identify the executable and profile, current media type and activation order. A secondary launch checks the target process path and sends a bounded UTF-16 list of absolute paths with a synchronous Windows copy-data message. The receiver validates the sender and file types before taking ownership. A timeout or disabled window allows a separate viewer. No tray process or polling service runs.
+
+The viewer changes its small and large window icons when the media type changes. Audio and video windows set separate, profile-specific taskbar identities and relaunch icons through the Windows property store. Returning to photos or the welcome screen clears those properties and restores normal app grouping. The relaunch command contains only the executable path. Playback ticks do no taskbar property writes.
+
+Video playback changes notify peer windows. The audio session tracks whether it paused for video and drops that state on manual playback, track selection, device removal or sleep expiry. Direct song replacements keep the existing decoder process. A new selection discards the previous queue scan and load token.
+
 ## Distribution and background updates
 
 [Preferences](../crates/ultrapxl-desktop/src/prefs.rs) choose the portable Data directory when the adjacent marker is present. The [update worker](../crates/ultrapxl-desktop/src/runtime/updates.rs) uses WinHTTP with timeouts, a bounded response and a shared in-process request lock. A manual check reads release metadata only. Automatic checks require an installed receipt and a matching per-user InstallLocation. Program Files installations use manual checks and administrator-run upgrades. Settings always stay in each user profile unless portable mode is active.

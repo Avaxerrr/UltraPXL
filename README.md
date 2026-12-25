@@ -25,6 +25,10 @@ Both downloads include the runtime files needed for camera RAW. Keep the `raw` a
 
 Drag a file into the window or press **Ctrl+O**. Use **F1** for shortcuts and **Ctrl+,** for settings. File associations never remove features. Windows leaves default app choices to you.
 
+Photos open in separate windows. Opening a video or song from Explorer reuses its player. Adjust each media type in **Settings → Window behavior**, or hold **Shift** for a separate window. [How window reuse works](docs/interface.md#opening-files-and-reusing-windows)
+
+Select file types during setup to enable **Edit with UltraPXL** in Explorer. Audio tracks also get **Play with UltraPXL** and **Add to UltraPXL queue**. On Windows 11, look under **Show more options**.
+
 ## One window for your media
 
 | | What you can do |

@@ -6,6 +6,9 @@ These are development previews. The version numbers identify builds used in test
 
 ## 0.2.0 — Unreleased preview
 
+- Added separate photo, video, music and project icons for files and Explorer thumbnail badges. Music and video now have their own taskbar groups. The taskbar icon follows the media in each window.
+- Added **Edit with UltraPXL** for a single file in Explorer and `--edit` for direct editing without opening a player. Explorer also offers actions to play or queue selected songs.
+- Added window reuse settings for each media type, a separate-window override and automatic music pause and resume during video playback.
 - Fixed occasional missed volume changes above 100% while audio or video playback filters were being rebuilt.
 - Added a media-themed installer with **Just me** and **All users** choices, plus a portable ZIP with settings beside the program. Both editions include RAW decoding, playback and editing runtimes.
 - Bundled the x64 Vulkan loader required by the playback and export engines, including when they use software decoding.

@@ -121,8 +121,8 @@ function Assert-EditorText([int]$Id, [string]$Expected) {
     if ($actual -cne $Expected) { throw "Control $Id expected '$Expected', got '$actual'." }
 }
 
-function Open-TestEditor([switch]$FromProject) {
-    if (!$FromProject) { $ui.Post($viewer, 0x100, 0x59) } # key.edit=Y
+function Open-TestEditor([switch]$AlreadyOpen) {
+    if (!$AlreadyOpen) { $ui.Post($viewer, 0x100, 0x59) } # key.edit=Y
     Wait-EditorCondition "$kind editor opening" { $ui.Find('#32770','UltraPXL Quick Edit') -ne [IntPtr]::Zero }
     $h = $ui.Find('#32770','UltraPXL Quick Edit')
     $ui.Hide($h)
@@ -205,15 +205,25 @@ function Test-EditorTrim {
     }
 }
 
-function Invoke-EditorSession([string]$File, [scriptblock]$Run) {
+function Invoke-EditorSession([string]$File, [scriptblock]$Run, [switch]$Direct) {
     $old = $env:LOCALAPPDATA
     try {
         $env:LOCALAPPDATA = $work
-        $child = Start-Process -FilePath $exe -WindowStyle Hidden -WorkingDirectory $work -PassThru -ArgumentList ('"{0}"' -f $File)
+        $arguments = '"{0}"' -f $File
+        if ($Direct) { $arguments = "--edit $arguments" }
+        $child = Start-Process -FilePath $exe -WindowStyle Hidden -WorkingDirectory $work -PassThru -ArgumentList $arguments
     } finally { $env:LOCALAPPDATA = $old }
     try {
         if (!$child.WaitForInputIdle(10000)) { throw 'Startup timeout.' }
         $ui = [UltraPxlEditorTest]::new($child.Id)
+        if ($Direct) {
+            $dialog = Open-TestEditor -AlreadyOpen
+            if ($ui.Find('UltraPXL.Viewer','') -ne [IntPtr]::Zero) { throw 'Direct edit also opened a viewer.' }
+            & $Run
+            $ui.Post($dialog, 0x111, 2) # Closing the standalone dialog also exits the process.
+            if (!$child.WaitForExit(6000) -or $child.ExitCode) { throw 'Direct editor did not exit cleanly.' }
+            return
+        }
         Wait-EditorCondition 'hidden viewer' { $ui.Find('UltraPXL.Viewer','') -ne [IntPtr]::Zero }
         $viewer = $ui.Find('UltraPXL.Viewer','')
         if ([IO.Path]::GetExtension($File) -ne '.upxl') { Start-Sleep -Milliseconds 700 }
@@ -229,6 +239,8 @@ function Invoke-EditorSession([string]$File, [scriptblock]$Run) {
 function Invoke-EditorCase([string]$Kind, [string]$Source) {
     $before = (Get-FileHash -LiteralPath $Source).Hash
     $sidecar = "$Source.upxl"
+    Invoke-EditorSession $Source -Direct {}
+    if (Test-Path -LiteralPath $sidecar) { throw 'Direct edit saved an untouched file.' }
     Invoke-EditorSession $Source {
         $dialog = Open-TestEditor
         if ($Kind -eq 'photo') { Test-EditorPhoto } else { Test-EditorTrim }
@@ -266,9 +278,18 @@ function Invoke-EditorCase([string]$Kind, [string]$Source) {
         }
         Close-TestEditor
     }
+    Invoke-EditorSession $Source -Direct {
+        if ($Kind -eq 'photo') {
+            Assert-EditorText 640 '1.25'
+            Assert-EditorText 641 '-12'
+        } else {
+            Assert-EditorText 641 '1.25'
+            Assert-EditorText 642 '4.5'
+        }
+    }
     if ($Kind -eq 'photo') {
         Invoke-EditorSession $sidecar {
-            $dialog = Open-TestEditor -FromProject
+            $dialog = Open-TestEditor -AlreadyOpen
             Assert-EditorText 640 '1.25'
             Assert-EditorText 641 '-12'
             Close-TestEditor

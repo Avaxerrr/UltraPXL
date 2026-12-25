@@ -8,9 +8,25 @@ See [input defaults](#input-defaults) for shortcuts. For manual checks on real d
 
 The viewer, thumbnail strip, information panel, right-click menu, Settings and F1 guide use neutral gray surfaces. Blue accents, checkmarks and short bars identify active controls and selections. The logo, app icon and opening illustration retain their colors across themes. On the welcome screen, a play symbol in the sun and a waveform reflected in the lake hint at video and audio support. A dot accompanies the temporary camera preview label while RAW development runs. Playback errors use an exclamation mark.
 
+## Opening files and reusing windows
+
+By default, opening a file from Explorer or the command line gives each photo a new window. Videos share a video player and audio files share a music player. Opening the current song or video again brings it back without restarting it. A playlist replaces the queue. Project files open in a separate editing session.
+
+- In **Settings → Window behavior**, choose a new window, reuse the same media type, or reuse the most recently active viewer for each media type. The last option can switch a window between photos, music and video. A window with a modal dialog such as Quick Edit is unavailable for reuse. Installed and portable copies stay independent.
+- Hold **Shift** while opening a file for a new window. Inside UltraPXL use **Ctrl+Shift+O** with the default shortcuts. Ordinary **Open**, drag and drop, and folder navigation keep targeting their current window.
+- A reused player keeps its window mode and playback settings. Minimized players restore. You can turn off bringing reused windows to the front.
+- Starting a video pauses music in a separate player. It stays paused across video changes. Only music automatically paused by UltraPXL can resume when the last video ends or closes. You can disable either behavior.
+- During setup, select the audio file types you use. In Explorer choose **Play with UltraPXL** for a selection of songs or **Add to UltraPXL queue** to append them. On Windows 11 look under **Show more options**. Adding to an empty player starts playback. The audio actions apply to individual tracks, not playlist files.
+
+The blue landscape represents photos, the violet play button represents video, the teal musical notes represent audio and playlists, and the orange pencil represents Quick Edit projects. When UltraPXL is the default app for a registered type, Explorer uses that icon both for files without a thumbnail and for the small badge on available thumbnails. The badge depends on Explorer’s **Display file icon on thumbnails** setting.
+
+Music and video get their own taskbar groups so you can switch directly between them and your photos. When you switch media in one window, its icon and taskbar group follow the selection. The welcome screen and photos use the main UltraPXL icon. An existing pinned shortcut can keep its original icon alongside the running player.
+
+From a terminal, use `UltraPXL.exe --new-window "movie.mp4"`, `UltraPXL.exe --play "one.mp3" "two.flac"`, or `UltraPXL.exe --enqueue "next.wav"`. Explorer can send one Play request per selected item. UltraPXL groups Play requests arriving less than a second apart. Use one command with multiple paths for explicit ordering.
+
 ## Settings
 
-Press **Ctrl+,** from the welcome screen or viewer. During playback the dialog opens to **Video** or **Audio**. **Save** applies all sections together. **Cancel**, Escape and the close button discard the draft, including theme previews and resets. Invalid values take you back to the field that needs attention. UltraPXL writes preferences on normal exit.
+Press **Ctrl+,** from the welcome screen or viewer. During playback the dialog opens to **Video** or **Audio**. **Save** applies all sections together. **Cancel**, Escape and the close button discard the draft, including theme previews and resets. Invalid values take you back to the field that needs attention. Window behavior applies on Save. UltraPXL writes most other preferences on normal exit.
 
 | Section | What you can change |
 | --- | --- |
@@ -18,6 +34,7 @@ Press **Ctrl+,** from the welcome screen or viewer. During playback the dialog o
 | Photos | Set sorting, held-key speed, wheel behavior, zoom, RAW previews, transparency, thumbnails and slideshows. Sorting preserves the active playback queue until you reopen the folder. |
 | Video | Set speed, seek step, volume, mute, automatic or software decoding, milliseconds, subtitle size and style. **Play on open** controls manual browsing. Choose separately whether to stop at the end, play the next video or repeat the folder. |
 | Audio | Set speed, seek step, volume, mute, gapless transitions or crossfade, repeat, ReplayGain, ten EQ bands, spectrum and scrubbing. Choose a saved preset here or name one in the player. |
+| Window behavior | Choose which windows to reuse, whether to bring them forward and when video pauses or resumes music. |
 | Keyboard shortcuts | Select **Photos and viewer**, **Video** or **Audio**. Press **F1** in the viewer to see current bindings. |
 | File associations | Inspect recognized extensions and open Windows Default apps. Windows manages the actual associations. |
 | About | See the version, check for the optional playback engine, view license information or open the update dialog. |
@@ -25,6 +42,8 @@ Press **Ctrl+,** from the welcome screen or viewer. During playback the dialog o
 Audio and video have separate playback preferences. Saved volume tops out at 100%. Higher gain is temporary. Turning off resume and saving clears positions for that media type. **Reset section** restores only the displayed section. Audio reset keeps named EQ presets. **Reset shortcuts** restores just the selected group.
 
 ## Quick Edit
+
+In Explorer, right-click a single photo, camera RAW file, video or audio track and choose **Edit with UltraPXL**. On Windows 11, look under **Show more options**. The installer adds this action for the file types you select. You can keep another app as the default. Quick Edit opens on its own, leaves other players alone and exits when you close it. The portable equivalent is `UltraPXL.exe --edit "My clip.mp4"`.
 
 Choose the pencil in the title bar, **⋯ → Quick Edit** or **Ctrl+Shift+E** on a local file. Playback pauses while the editor is open. A new editing session starts from the current photo orientation, movie time or audio track. A marked A–B range or CUE excerpt initializes the trim. Existing edits for the same source take precedence.
 

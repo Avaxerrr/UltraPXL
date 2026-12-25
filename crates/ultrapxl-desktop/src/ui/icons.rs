@@ -5,25 +5,6 @@ use super::{
 };
 use windows::core::Result;
 
-pub(super) fn logo(p: &Paint<'_>, x: f32, y: f32) -> Result<()> {
-    p.fill(rect(x - 10., y - 10., 20., 20.), 5., 0x1067c8);
-    p.dot(x + 4.5, y - 4.5, 1.8, 0xc7f3ff);
-    p.polygon(
-        &[(x - 8., y + 5.), (x - 2., y - 6.), (x + 4., y + 5.)],
-        0xffffff,
-    )?;
-    p.polygon(
-        &[
-            (x - 2., y - 6.),
-            (x + 2., y + 1.),
-            (x + 4., y - 2.),
-            (x + 8., y + 5.),
-            (x - 4., y + 5.),
-        ],
-        0x72ceff,
-    )
-}
-
 /// The app mark's ridgelines, a play symbol in the sun and a waveform reflected in the lake.
 pub(super) fn illustration(p: &Paint<'_>, x: f32, y: f32, c: &super::Palette) -> Result<()> {
     let at = |u: f32, v: f32| (x + u, y + v);

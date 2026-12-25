@@ -108,12 +108,61 @@ impl Model<'_> {
 
 #[derive(Default)]
 pub(super) struct Resources {
+    logo: Option<(usize, bool, ID2D1Bitmap)>,
     pub(super) album: Option<(Arc<ultrapxl_image::Frame>, ID2D1Bitmap)>,
     tiles: Vec<(Arc<Image>, ID2D1Bitmap)>,
     grid: Option<(bool, ID2D1BitmapBrush)>,
 }
 
 impl Resources {
+    pub(super) fn logo(&mut self, p: &Paint<'_>, m: &Model<'_>, bounds: D2D_RECT_F) -> Result<()> {
+        let kind = if m.audio.is_some() {
+            2
+        } else if m.video.is_some() {
+            1
+        } else {
+            0
+        };
+        if self
+            .logo
+            .as_ref()
+            .is_none_or(|(id, linear, _)| *id != kind || *linear != p.linear)
+        {
+            let mut pixels = *[
+                include_bytes!(concat!(env!("OUT_DIR"), "/UltraPXL.bgra")),
+                include_bytes!(concat!(env!("OUT_DIR"), "/Video.bgra")),
+                include_bytes!(concat!(env!("OUT_DIR"), "/Audio.bgra")),
+            ][kind];
+            if p.linear {
+                for pixel in pixels.as_chunks_mut::<4>().0 {
+                    let a = pixel[3] as f32;
+                    if a > 0. {
+                        for c in &mut pixel[..3] {
+                            let s = *c as f32 / a;
+                            let value = if s <= 0.04045 {
+                                s / 12.92
+                            } else {
+                                ((s + 0.055) / 1.055).powf(2.4)
+                            };
+                            *c = (value * a).round() as u8;
+                        }
+                    }
+                }
+            }
+            self.logo = Some((kind, p.linear, bitmap(p.target, 40, 40, &pixels, 96.)?));
+        }
+        // SAFETY: cached only for the lifetime of the current render target.
+        unsafe {
+            p.target.DrawBitmap(
+                &self.logo.as_ref().unwrap().2,
+                Some(&bounds),
+                1.,
+                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                None,
+            );
+        }
+        Ok(())
+    }
     pub(super) fn cover(
         &mut self,
         rt: &ID2D1RenderTarget,

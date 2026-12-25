@@ -191,7 +191,7 @@ impl Ui {
         if let Some(a) = m.audio {
             audio::draw(&p, m, &colors, a, &mut self.panels)?;
             if !m.fullscreen {
-                title(&p, m, &colors, &layout)?;
+                title(&p, m, &colors, &layout, &mut self.panels)?;
                 for control in &layout.controls {
                     button(&p, m, &colors, control)?;
                 }
@@ -204,7 +204,7 @@ impl Ui {
             inspection::draw(&p, m, &colors);
         }
         if !m.fullscreen {
-            title(&p, m, &colors, &layout)?;
+            title(&p, m, &colors, &layout, &mut self.panels)?;
         }
         if m.empty || m.error.is_some() {
             empty(&p, m, &colors, &layout)?;
@@ -374,11 +374,17 @@ fn wordmark(p: &Paint<'_>, m: &Model<'_>, c: &Palette, style: Style, left: f32, 
     );
 }
 
-fn title(p: &Paint<'_>, m: &Model<'_>, c: &Palette, l: &Layout) -> Result<()> {
+fn title(
+    p: &Paint<'_>,
+    m: &Model<'_>,
+    c: &Palette,
+    l: &Layout,
+    resources: &mut panels::Resources,
+) -> Result<()> {
     let y = TITLE_HEIGHT / 2.;
     p.fill(rect(0., 0., m.w, TITLE_HEIGHT), 0., c.title);
     p.fill(rect(0., TITLE_HEIGHT - 1., m.w, 1.), 0., c.edge);
-    icons::logo(p, 24., y)?;
+    resources.logo(p, m, rect(14., y - 10., 20., 20.))?;
     let branded = m.w >= 520. || m.title.is_empty();
     let start = if branded {
         wordmark(p, m, c, Style::Label, 42., y);

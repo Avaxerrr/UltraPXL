@@ -87,6 +87,7 @@ pub struct Player {
     queued: Option<usize>,
     started: bool,
     pub paused: bool,
+    video_pause: bool,
     pub ended: bool,
     pub ready: bool,
     pub error: Option<&'static str>,
@@ -113,23 +114,9 @@ impl Player {
         order: Order,
         queue: Vec<PathBuf>,
     ) -> Self {
-        // Start the selected track without waiting for a potentially large
-        // folder to finish enumerating. Playlists resolve on the worker.
-        let selected = (queue.is_empty() && audio::song(&path)).then(|| Track::file(path.clone()));
-        let (tx, rx) = mpsc::channel();
-        let _ = std::thread::Builder::new()
-            .name("audio queue".into())
-            .spawn(move || {
-                let _ = tx.send(if queue.is_empty() {
-                    audio::list::scan(path, order)
-                } else {
-                    (queue.into_iter().map(Track::file).collect(), 0)
-                });
-                audio::wake(window)
-            });
         let mut player = Self {
             window,
-            scan: Some(rx),
+            scan: None,
             prefs,
             queue: Queue::default(),
             source: Source::default(),
@@ -141,6 +128,7 @@ impl Player {
             queued: None,
             started: false,
             paused: false,
+            video_pause: false,
             ended: false,
             ready: false,
             error: None,
@@ -159,11 +147,71 @@ impl Player {
             notice: None,
             pending_file: None,
         };
-        if let Some(track) = selected {
-            player.queue = Queue::new(vec![track], 0);
-            player.play(0, 0.);
-        }
+        player.replace(path, order, queue);
         player
+    }
+    pub fn replace(&mut self, path: PathBuf, order: Order, queue: Vec<PathBuf>) {
+        self.remember_track();
+        self.source = Source::default();
+        self.scan = None;
+        self.pending_file = None;
+        self.outgoing = None;
+        self.focus = None;
+        if !queue.is_empty() {
+            self.queue = Queue::new(queue.into_iter().map(Track::file).collect(), 0);
+            self.play(0, 0.);
+            return;
+        }
+        // Start the selected song immediately. Discard late scans from
+        // previous opens and keep the audio endpoint for direct replacements.
+        if audio::song(&path) {
+            self.queue = Queue::new(vec![Track::file(path.clone())], 0);
+            self.play(0, 0.);
+        } else {
+            self.deck = None;
+            self.queue = Queue::default();
+            self.reset(0);
+        }
+        let (tx, rx) = mpsc::channel();
+        self.scan = Some(rx);
+        let window = self.window;
+        let _ = std::thread::Builder::new()
+            .name("audio queue".into())
+            .spawn(move || {
+                let _ = tx.send(audio::list::scan(path, order));
+                audio::wake(window);
+            });
+    }
+    pub fn enqueue(&mut self, paths: Vec<PathBuf>) {
+        // An explicit queue takes precedence over a pending folder scan.
+        self.scan = None;
+        let empty = self.queue.len() == 0;
+        for path in paths {
+            self.queue.add(Track::file(path), false);
+        }
+        if empty {
+            self.play(0, 0.);
+        } else {
+            self.plan();
+        }
+        self.panel = Panel::Queue;
+    }
+    pub fn video_focus(&mut self, playing: bool, policy: crate::prefs::Opening) {
+        if playing && policy.pause {
+            if !self.paused && !self.ended && self.error.is_none() && self.deck.is_some() {
+                self.video_pause = true;
+                self.paused = true;
+                self.set("pause", true);
+            }
+        } else if std::mem::take(&mut self.video_pause)
+            && policy.resume
+            && self.paused
+            && !self.ended
+            && self.error.is_none()
+        {
+            self.paused = false;
+            self.set("pause", false);
+        }
     }
     pub fn title(&self) -> &str {
         if let Some(t) = self.queue.current()
@@ -202,6 +250,7 @@ impl Player {
         self.queued = None;
     }
     fn reset(&mut self, index: usize) {
+        self.video_pause = false;
         self.remember_track();
         self.resume.reset();
         self.clear_segment();
@@ -437,7 +486,7 @@ impl Player {
                             };
                         self.progress()
                     }
-                    "pause" => self.paused = data == true,
+                    "pause" if !self.video_pause => self.paused = data == true,
                     "eof-reached" if data == true && self.ready => {
                         self.ended = true;
                         self.paused = true;
@@ -529,6 +578,7 @@ impl Player {
                                 && !self.devices.iter().any(|(name, _)| name == &self.device)
                             {
                                 // Never switch from a removed headset to speakers while playing.
+                                self.video_pause = false;
                                 self.paused = true;
                                 self.set("pause", true);
                                 self.device = "auto".into();
@@ -640,6 +690,7 @@ impl Player {
         }
         if self.sleep.is_some_and(|t| t <= Instant::now()) {
             self.sleep = None;
+            self.video_pause = false;
             self.set("pause", true);
             self.paused = true;
         }
@@ -798,6 +849,7 @@ impl Player {
         match action {
             Toggle if self.ended || self.error.is_some() => self.play(self.queue.index, 0.),
             Toggle => {
+                self.video_pause = false;
                 self.paused = !self.paused;
                 self.set(
                     "pause",
@@ -1178,6 +1230,34 @@ mod tests {
         wait(&mut p, |p| {
             p.source.cover.is_some() && p.source.samples.is_some() && p.position() > 0.1
         });
+        let policy = crate::prefs::Opening::default();
+        p.video_focus(true, policy);
+        assert!(p.paused && p.video_pause);
+        p.video_focus(false, policy);
+        assert!(!p.paused);
+        p.act(Toggle);
+        p.video_focus(true, policy);
+        p.video_focus(false, policy);
+        assert!(p.paused && !p.video_pause);
+        p.act(Toggle);
+        p.video_focus(true, policy);
+        p.video_focus(
+            false,
+            crate::prefs::Opening {
+                resume: false,
+                ..policy
+            },
+        );
+        assert!(p.paused && !p.video_pause);
+        p.act(Toggle);
+        let process = p.deck.as_ref().unwrap().pid();
+        p.replace(album.join("03.opus"), Order::default(), Vec::new());
+        wait(&mut p, |p| p.source.codec == "opus" && p.position() > 0.1);
+        p.replace(album.join("01.mp3"), Order::default(), Vec::new());
+        wait(&mut p, |p| {
+            p.source.cover.is_some() && p.source.samples.is_some() && p.position() > 0.1
+        });
+        assert_eq!(p.deck.as_ref().unwrap().pid(), process);
         assert_eq!(p.title(), "Deep Water");
         assert_eq!(p.artist(), "Studio Sessions");
         assert_eq!(p.queue.len(), 3);

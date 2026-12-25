@@ -20,9 +20,35 @@ $setup = Join-Path $out "UltraPXL-$version-Setup-x64.exe"
 foreach ($file in $zip,$setup,"$zip.sha256","$setup.sha256","$setup.sig") {
     if (Test-Path -LiteralPath $file) { throw "Choose a fresh output directory. $file already exists." }
 }
+# Rust embeds dependency source locations even when debug symbols are
+# stripped. Append remappings to each workspace's existing static CRT flags.
+$sources = [ordered]@{
+    profile = [Environment]::GetFolderPath('UserProfile')
+    cargo = $env:CARGO_HOME
+    viewer = $root
+    setup = $weave
+}
+$flags = @(foreach ($source in $sources.GetEnumerator()) {
+    if ($source.Value) { "--remap-path-prefix=$($source.Value)=/$($source.Key)" }
+})
+$configFlag = 'target.x86_64-pc-windows-msvc.rustflags=' + (ConvertTo-Json -InputObject $flags -Compress)
+function Assert-PortableBuildPaths([string]$Binary) {
+    $bytes = [IO.File]::ReadAllBytes($Binary)
+    $text = [Text.Encoding]::Latin1.GetString($bytes)
+    foreach ($path in $sources.Values) {
+        if (!$path) { continue }
+        foreach ($encoding in [Text.Encoding]::UTF8, [Text.Encoding]::Unicode) {
+            $needle = [Text.Encoding]::Latin1.GetString($encoding.GetBytes("$path\"))
+            if ($text.Contains($needle, [StringComparison]::Ordinal)) {
+                throw "Local source path embedded in $Binary. Check for overriding Rust flags."
+            }
+        }
+    }
+}
 Push-Location -LiteralPath $root
-try { cargo build --release --locked --workspace } finally { Pop-Location }
+try { cargo build --config $configFlag --release --locked --workspace } finally { Pop-Location }
 if ($LASTEXITCODE) { throw 'UltraPXL build failed' }
+Assert-PortableBuildPaths "$release/UltraPXL.exe"
 if (!(Test-Path -LiteralPath "$release/raw/libraw-parallel.dll")) {
     & "$PSScriptRoot/Install-LibRaw.ps1" -TargetDirectory $target -Parallel
 }
@@ -36,8 +62,9 @@ try {
     $env:SETUP_VERSION=$version
     $env:SETUP_ICON=$icon.FullName
     $env:CARGO_TARGET_DIR=Join-Path $target 'setupweave'
-    cargo build --release --locked --workspace
+    cargo build --config $configFlag --release --locked --workspace
     if ($LASTEXITCODE) { throw 'SetupWeave build failed' }
+    Assert-PortableBuildPaths "$env:CARGO_TARGET_DIR/release/installer-runtime.exe"
     $builder=Join-Path $env:CARGO_TARGET_DIR 'release/installer-builder.exe'
 } finally {
     $env:SETUP_PRODUCT,$env:SETUP_ICON,$env:SETUP_VERSION,$env:CARGO_TARGET_DIR=$old
@@ -90,12 +117,30 @@ files = $(ConvertTo-Json -InputObject $files -Compress)
 primary_name = "Photos"
 enabled = true
 argument_separator = false
+default_icon = 1
+thumbnail_overlays = true
 "@
 foreach($name in $groups.Keys){
  if($name -ne 'Photos'){$toml += "`n[[associations.groups]]`nname = `"$name`""}
  $toml+="`nextensions = "+(ConvertTo-Json -InputObject $groups[$name] -Compress)
 }
 
+$toml+="`n[associations.icons]"
+foreach ($item in @{Video=2; Audio=3; Playlists=3; Projects=4}.GetEnumerator()) {
+    foreach ($ext in $groups[$item.Key]) { $toml+="`n$ext = $($item.Value)" }
+}
+foreach ($item in @{play='Play with UltraPXL'; enqueue='Add to UltraPXL queue'}.GetEnumerator()) {
+    $toml+="`n[associations.verbs.$($item.Key)]`nlabel = `"$($item.Value)`"`nextensions = "+(ConvertTo-Json -InputObject $groups.Audio -Compress)
+}
+$editable = @($groups.Photos + $groups['Camera RAW'] + $groups.Video + $groups.Audio)
+$toml += @"
+
+[associations.verbs.edit]
+label = "Edit with UltraPXL"
+single = true
+icon = 4
+extensions = $(ConvertTo-Json -InputObject $editable -Compress)
+"@
 $config=Join-Path $stage 'installer.toml'
 $toml | Set-Content -LiteralPath $config -Encoding utf8
 & $builder build --config $config --source $payload --output $setup --json

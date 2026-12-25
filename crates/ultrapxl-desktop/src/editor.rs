@@ -198,6 +198,46 @@ pub(crate) struct Selection {
     pub peaks: Option<Arc<crate::runtime::audio::analysis::Samples>>,
 }
 
+impl Selection {
+    /// Direct Explorer edits use the same source probe as saved projects.
+    /// Never open a player, enumerate the folder or resolve a playlist.
+    pub(crate) fn direct(files: &[PathBuf]) -> Option<Self> {
+        let [path] = files else { return None };
+        let kind = if crate::runtime::audio::song(path) {
+            Kind::Audio
+        } else if crate::runtime::video::supported(path) {
+            Kind::Video
+        } else if ultrapxl_image::supported(path) {
+            Kind::Photo
+        } else {
+            return None;
+        };
+        Some(Self {
+            kind,
+            path: path.clone(),
+            ..Default::default()
+        })
+    }
+}
+
+#[test]
+fn direct_edits_accept_one_source_file() {
+    for (name, kind) in [
+        ("My photo.JpG", Kind::Photo),
+        ("photo.dng", Kind::Photo),
+        ("clip.MKV", Kind::Video),
+        ("曲.flac", Kind::Audio),
+    ] {
+        let s = Selection::direct(&[name.into()]).unwrap();
+        assert_eq!((s.kind, s.path), (kind, PathBuf::from(name)));
+    }
+    for name in ["album.m3u", "tracks.cue", "song.upxl", "other.txt"] {
+        assert!(Selection::direct(&[name.into()]).is_none());
+    }
+    assert!(Selection::direct(&[]).is_none());
+    assert!(Selection::direct(&["a.png".into(), "b.jpg".into()]).is_none());
+}
+
 pub(crate) fn is_project(path: &Path) -> bool {
     path.extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("upxl"))

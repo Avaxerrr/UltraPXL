@@ -40,6 +40,7 @@ mod actions;
 use actions::{dispatch, menu, open, slides};
 
 mod hold;
+pub(crate) mod instances;
 
 mod audio;
 mod pointer;
@@ -53,6 +54,8 @@ struct App {
     music: Option<transport::Transport>,
     renderer: Renderer,
     prefs: Settings,
+    initial_playback: crate::prefs::Playback,
+    initial_audio: crate::prefs::Listening,
     restore: Option<WINDOWPLACEMENT>,
     scroll: f32,
     held: Option<hold::HeldKey>,
@@ -182,6 +185,7 @@ fn refresh(hwnd: HWND) {
     }
     video::sync(hwnd);
     audio::sync(hwnd);
+    instances::update_role(hwnd);
     update_title(hwnd);
     // Don't spend a synchronized present drawing the old image just to
     // flash an opening label. READY always schedules the new image at once.
@@ -285,6 +289,9 @@ fn paint(hwnd: HWND) {
 // guarantees message-specific pointer validity for the duration of the call.
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
+        if let Some(result) = instances::handle(hwnd, msg, wp, lp) {
+            return result;
+        }
         if audio::handle(hwnd, msg, wp, lp) {
             return 0;
         }
@@ -456,6 +463,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 } else if changed {
                     repaint(hwnd);
                 }
+                instances::video_changed(hwnd);
                 video::deliver_capture(hwnd);
             }
             WM_TIMER if wp == adjust::DISMISS => adjust::dismiss(hwnd),
@@ -837,7 +845,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         maximized: p.showCmd == SW_SHOWMAXIMIZED as u32,
                         ..a.prefs
                     }
-                    .save()
+                    .save(a.initial_playback, a.initial_audio)
                 });
                 with(|a| a.viewer.close_video());
                 DestroyWindow(hwnd);
@@ -855,11 +863,22 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     0
 }
 
-pub fn run(paths: Vec<PathBuf>) -> Result<()> {
+pub fn run(mut paths: Vec<PathBuf>) -> Result<()> {
     // SAFETY: initialize the native window and run all UI and COM work on
     // the calling STA. Worker messages contain no borrowed memory.
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        if paths.first().is_some_and(|p| p.as_os_str() == "--edit") {
+            if let Some(source) = crate::editor::Selection::direct(&paths[1..]) {
+                crate::editor::show(null_mut(), source, None, Settings::load().dark);
+            } else {
+                shell::warn(
+                    null_mut(),
+                    "Choose one photo, video or audio file for Quick Edit.",
+                );
+            }
+            return Ok(());
+        }
         let h = GetModuleHandleW(null());
         let name = w!("UltraPXL.Viewer");
         let icon = std::ptr::without_provenance::<u16>(1);
@@ -878,6 +897,9 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
             return Err(Error::from_thread());
         }
         let prefs = Settings::load();
+        let Some(launch) = instances::launch(&mut paths, prefs.opening) else {
+            return Ok(());
+        };
         let (x, y, w, hgt) = if let Some(r) = prefs
             .bounds
             .filter(|_| prefs.startup != crate::prefs::Startup::Center)
@@ -920,7 +942,9 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
             .first()
             .filter(|p| crate::editor::is_project(p))
             .cloned();
-        if project.is_none() {
+        if launch.selection {
+            viewer.play_selection(paths);
+        } else if project.is_none() {
             viewer.open_queue(paths);
         }
         let mut renderer = Renderer::new()?;
@@ -931,6 +955,8 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                 music: None,
                 renderer,
                 prefs,
+                initial_playback: prefs.playback,
+                initial_audio: prefs.listening,
                 restore: None,
                 scroll: 0.,
                 held: None,
@@ -943,6 +969,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
                 last_pointer: None,
             })
         });
+        instances::register(hwnd, launch);
         DragAcceptFiles(hwnd, 1);
         if prefs.topmost {
             actions::pin(hwnd, true);

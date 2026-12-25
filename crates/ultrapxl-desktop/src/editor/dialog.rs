@@ -289,7 +289,12 @@ pub(crate) fn show(owner: HWND, mut s: Selection, mut path: Option<PathBuf>, dar
     // SAFETY: state and template live through the private modal loop. Native
     // notifications can re-enter the callback but never alias a mutable borrow.
     unsafe {
-        let dpi = windows_sys::Win32::UI::HiDpi::GetDpiForWindow(owner).max(96) as i32;
+        let dpi = if owner.is_null() {
+            windows_sys::Win32::UI::HiDpi::GetDpiForSystem()
+        } else {
+            windows_sys::Win32::UI::HiDpi::GetDpiForWindow(owner)
+        }
+        .max(96) as i32;
         let mut monitor = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,
             ..Default::default()
@@ -316,7 +321,12 @@ pub(crate) fn show(owner: HWND, mut s: Selection, mut path: Option<PathBuf>, dar
             shell::warn(owner, "Could not create Quick Edit.");
             return;
         }
-        EnableWindow(owner, 0);
+        crate::window::instances::set_icon(h, 4);
+        if owner.is_null() {
+            crate::window::instances::editor_group(h, true);
+        } else {
+            EnableWindow(owner, 0);
+        }
         ShowWindow(h, SW_SHOW);
         let mut msg = MSG::default();
         while IsWindow(h) != 0 && !state.borrow().done {
@@ -386,9 +396,15 @@ pub(crate) fn show(owner: HWND, mut s: Selection, mut path: Option<PathBuf>, dar
             }
         }
         state.borrow_mut().stop_sample();
-        EnableWindow(owner, 1);
+        if owner.is_null() {
+            crate::window::instances::editor_group(h, false);
+        } else {
+            EnableWindow(owner, 1);
+        }
         DestroyWindow(h);
-        SetActiveWindow(owner);
+        if !owner.is_null() {
+            SetActiveWindow(owner);
+        }
     }
 }
 

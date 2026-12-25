@@ -111,8 +111,20 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
         Click(Edit) => quick_edit(hwnd, None),
         Click(Open) => {
             slides(hwnd, false);
+            let separate = commands::down(VK_SHIFT);
             if let Some(path) = shell::open(hwnd, false) {
-                open(hwnd, path);
+                if separate {
+                    if let Err(e) = std::env::current_exe().and_then(|exe| {
+                        std::process::Command::new(exe)
+                            .arg("--new-window")
+                            .arg(&path)
+                            .spawn()
+                    }) {
+                        shell::warn(hwnd, &e.to_string());
+                    }
+                } else {
+                    open(hwnd, path);
+                }
             }
         }
         Click(Retry) => {
@@ -222,6 +234,7 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
             if let Some((bindings, dark)) = with(|a| {
                 let mut prefs = a.prefs;
                 prefs.listening = a.viewer.listening;
+                prefs.opening = crate::prefs::Opening::load();
                 Some((prefs, a.viewer.dark))
             }) {
                 commands::show_help(hwnd, &bindings, dark);
@@ -309,6 +322,9 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
                     v.audio_events();
                 });
                 apply(hwnd, new);
+                if prefs.opening != new.opening {
+                    instances::policy_changed(hwnd);
+                }
                 audio::sync(hwnd);
             }
         }
