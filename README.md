@@ -11,7 +11,7 @@ Open a file and start browsing its folder. Compare two shots at full resolution,
 
 **[Download Windows installer · 89.7 MiB](https://github.com/Avaxerrr/UltraPXL/releases/download/v0.2.0/UltraPXL-0.2.0-Setup-x64.exe)** &nbsp; · &nbsp; **[Download portable ZIP · 100.1 MiB](https://github.com/Avaxerrr/UltraPXL/releases/download/v0.2.0/UltraPXL-0.2.0-Portable-x64.zip)**
 
-**Windows 10 and 11 x64** · [Get started](#get-started) · [Formats](docs/formats.md) · [Keyboard shortcuts](docs/interface.md#input-defaults) · [Privacy](PRIVACY.md)
+**Windows 10 and 11 x64** · [Website](https://avaxerrr.github.io/UltraPXL/) · [Get started](#get-started) · [Formats](docs/formats.md) · [Keyboard shortcuts](docs/interface.md#input-defaults) · [Privacy](PRIVACY.md)
 
 ![UltraPXL displaying a mountain sunrise with the photo toolbar and zoom controls](docs/screenshots/photo.webp)
 

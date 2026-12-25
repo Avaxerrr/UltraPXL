@@ -1,0 +1,6 @@
+UltraPXL screenshots and application icon — UltraPXL (ultrapxl-license.txt)
+Sample scenes, cover artwork and mountain backdrop generated with OpenAI image generation.
+The music player uses a silent test track with fictional metadata.
+Inter — The Inter Project Authors (inter-license.txt)
+Lucide — Lucide Contributors (lucide-license.txt)
+GitHub mark — GitHub Octicons (octicons-license.txt)

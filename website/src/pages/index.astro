@@ -1,0 +1,117 @@
+---
+import { Image as Photo, Clapperboard, Music, SlidersHorizontal, ArrowUpRight, ArrowRight, PackageOpen, ChevronRight, Plus, Menu, X, Maximize2, ChevronsLeftRight, ShieldCheck, Cpu, FolderOpen, Download } from '@lucide/astro';
+import octicons from '@primer/octicons';
+import {latest, repository} from '../release.mjs';
+import '../style.css';
+const release = await latest();
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const docs = repository + '/blob/main/';
+const views = [
+  {key:'photo', label:'Photos', icon:Photo, alt:'UltraPXL showing a sunrise over snow-covered peaks', title:'Find the sharpest shot.', text:'Browse in folder order, then press C to compare two photos. Zoom and pan both together, down to actual pixels.'},
+  {key:'video', label:'Video', icon:Clapperboard, alt:'Video playback with a surfer framed by a breaking wave and the timeline below', title:'Land on the right frame.', text:'Preview frames as you scrub, switch subtitles or audio tracks, and loop a section. Press F8 for picture in picture.'},
+  {key:'audio', label:'Audio', icon:Music, alt:'Music player with orange album artwork, a queue, lyrics and equalizer controls', title:'Keep the album playing.', text:'Queue a folder or playlist, adjust the equalizer and press F8 for the mini player. Playback continues when minimized.'},
+  {key:'edit', label:'Quick Edit', icon:SlidersHorizontal, alt:'Quick Edit showing a mountain scene in color and black and white', title:'Try a different look.', text:'Drag the divider to compare a monochrome edit with the original. You can also crop photos, mark up screenshots and trim clips.'},
+];
+const formats = [
+ ['Photos', 'JPEG, PNG, WebP, GIF, SVG, TIFF, HEIC, AVIF, JPEG XL and camera RAW'],
+ ['Video', 'MP4, MOV, M4V, MKV, WebM, AVI, WMV and MPEG-TS'],
+ ['Audio', 'MP3, FLAC, WAV, AAC, M4A, Ogg and Opus'],
+];
+const questions = [
+ ['Which download should I choose?', 'Choose the installer for Start menu shortcuts, Explorer integration and a choice of personal or all-users installation. For a copy you can move between PCs, extract the entire portable ZIP into a writable folder and run UltraPXL.exe.'],
+ ['Can I use UltraPXL offline?', 'Yes. Browsing, playback and editing work offline. The Just me installation checks GitHub for updates. You can switch to manual checks in More → About UltraPXL. Portable and All users installations only check when asked.'],
+ ['How fast is photo browsing?', 'On one Windows PC, a v0.2.0 preview recorded a median of 101 ms to load and draw a photo in Fit mode. The test covered 57 selections across ten JPEGs from 1.1 to 90.4 megapixels. The working set peaked at 555.5 MiB. Results vary by file and hardware.'],
+ ['Will editing change my originals?', 'Quick Edit saves your adjustments in a small .upxl project. Keep the original file with it. Export writes a separate image, video or audio file you can share.'],
+ ['Can I open more than one window?', 'Photos open separately by default. Videos reuse the video player, and songs reuse the music player. Hold Shift while opening a file to get another window, or change the defaults in Settings → Window behavior.'],
+ ['Why might Windows show an unknown publisher?', 'The Windows binaries do not have Authenticode signatures. You can compare the SHA-256 hash of your download with the checksum on GitHub. The automatic updater also checks a separate installer signature.'],
+];
+---
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>UltraPXL — Photo viewer, video and music player for Windows</title>
+  <meta name="description" content="Browse full-resolution photos, play video and music, and make quick edits in one free, open-source Windows app. No account or library import required." />
+  <meta property="og:title" content="UltraPXL — Your media, in focus." />
+  <meta property="og:description" content="A native Windows app for photos, video, music and quick edits." />
+  <meta property="og:image" content={new URL(base+'photo.webp', Astro.site).href}/>
+  <link rel="canonical" href={new URL(base, Astro.site)}/>
+  <link rel="icon" type="image/png" href={base+'icon.png'}/>
+  <noscript><style>.tabs,.enlarge,.compare,.menu{display:none!important}nav{display:flex!important;position:static!important;flex-wrap:wrap}header{flex-wrap:wrap}</style></noscript>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="wrap">
+    <a class="brand" href={base}><img width="34" height="34" src={base+'icon.png'} alt="" />UltraPXL</a>
+    <nav id="nav" aria-label="Main">
+      <a href="#features">Features</a>
+      <a href="#formats">Formats</a>
+      <a href="#download">Download</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <a class="github" href={repository}><Fragment set:html={octicons['mark-github'].toSVG({height:20})}/> GitHub <ArrowUpRight size={16}/></a>
+    <button type="button" class="menu" aria-label="Navigation menu" aria-expanded="false" aria-controls="nav"><Menu/><X/></button>
+  </header>
+  <main id="main">
+    <section class="hero">
+      <img class="mist" src={base+'mist.webp'} alt="" fetchpriority="low"/>
+      <a class="version" href={release.url}><span></span>UltraPXL {release.tag} <ChevronRight size={14}/></a>
+      <h1>Your media, <em>in focus.</em></h1>
+      <p class="intro">Browse photos, play video and music, and make quick edits.<br/> All in one free, open-source app for Windows.</p>
+      <div class="actions">
+        <a class="primary" href={release.setup.href}><svg aria-hidden="true" fill="currentColor" width="18" height="18" viewBox="0 0 19 19"><path d="M0 0h9v9H0zm10 0h9v9h-9zM0 10h9v9H0zm10 0h9v9h-9z"/></svg>Download for Windows</a>
+        <a class="secondary" href={release.portable.href}><PackageOpen size={19}/>Portable ZIP</a>
+      </div>
+      <p class="compat">Windows 10 &amp; 11 <span>·</span> 64-bit <span>·</span> {release.setup.size} installer</p>
+      <div id="features" class="showcase">
+        <div class="tabs" role="tablist" aria-label="App screenshots">
+          {views.map(({key,label,icon:Icon},i) => <button type="button" id={'tab-'+key} role="tab" aria-selected={i===0?'true':'false'} tabindex={i===0?0:-1} aria-controls={'view-'+key}><Icon size={18}/>{label}</button>)}
+        </div>
+        {views.map(({key,label,alt,title,text},i) =>
+          <div class="panel" id={'view-'+key} role="tabpanel" aria-labelledby={'tab-'+key} hidden={i!==0}>
+            <div class="window">
+              <img class="shot" src={base+key+'.webp'} width="1344" height="674" alt={alt} fetchpriority={i===0?'high':'low'} loading={i===0?'eager':'lazy'}/>
+              {key==='edit' && <div class="compare">
+                <img src={base+'mono.webp'} width="1344" height="674" alt="" loading="lazy"/>
+                <span><ChevronsLeftRight size={34}/></span>
+                <input type="range" min="0" max="100" value="38" aria-label="Percentage of original color visible"/>
+              </div>}
+              <button type="button" class="enlarge" aria-label={'Enlarge '+label+' screenshot'}><Maximize2 size={18}/></button>
+            </div>
+            <h2>{title}</h2><p>{text}</p>
+          </div>
+        )}
+      </div>
+    </section>
+    <section class="benefits wrap" aria-label="How UltraPXL works">
+      <article><FolderOpen/><h3>Start with a folder</h3><p>Open a file or drop it onto the window. Browse what’s beside it without importing a library.</p></article>
+      <article><Cpu/><h3>Built for Windows</h3><p>UltraPXL preloads nearby photos when memory allows. Playback and export tools start on demand.</p><a href={docs+'docs/verification.md#distribution-preview'}>See performance tests <ArrowUpRight/></a></article>
+      <article><ShieldCheck/><h3>Your files stay local</h3><p>View, play and edit offline. No account, ads, usage analytics or media uploads.</p><a href={docs+'PRIVACY.md'}>Read the privacy guide <ArrowUpRight/></a></article>
+    </section>
+    <section id="formats" class="split wrap">
+      <div><h2>File formats</h2><p>Playback depends on the codecs inside each file. Some camera formats open as previews.</p><a href={docs+'docs/formats.md'}>Full format guide <ArrowUpRight/></a></div>
+      <div>{formats.map(([label,types],i)=>{const Icon=views[i].icon;return <article class="row"><h3><Icon size={20}/>{label}</h3><p>{types}</p></article>})}</div>
+    </section>
+    <section id="download">
+      <div class="wrap split">
+        <div><h2>Get UltraPXL</h2><p>{release.tag} for Windows 10 &amp; 11 x64</p><a href={release.url}>Release notes and checksums <ArrowUpRight/></a></div>
+        <div>
+          <a class="edition" href={release.setup.href}><Download/><div><h3>Windows installer</h3><p>Automatic updates with “Just me”</p></div><span>{release.setup.size}</span><ArrowRight/></a>
+          <a class="edition" href={release.portable.href}><PackageOpen/><div><h3>Portable ZIP</h3><p>Extract and run without installation</p></div><span>{release.portable.size}</span><ArrowRight/></a>
+        </div>
+      </div>
+    </section>
+    <section class="wrap split" id="faq">
+      <div><h2>Common questions</h2><a href={repository+'/issues'}>Report an issue <ArrowUpRight/></a></div>
+      <div>{questions.map(([q,a])=><details><summary>{q}<Plus size={20}/></summary><p>{a}</p></details>)}</div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href={base}><img width="28" height="28" src={base+'icon.png'} alt=""/>UltraPXL</a>
+    <a href={repository}>GitHub</a><a href={docs+'docs/interface.md'}>User guide</a><a href={docs+'PRIVACY.md'}>Privacy</a><a href={docs+'LICENSE'}>MIT license</a><a href={base+'credits.txt'}>Credits</a>
+  </footer>
+  <dialog aria-label="Screenshot preview"><button type="button" aria-label="Close preview"><X/></button></dialog>
+  <script src="../interactions.ts"></script>
+</body>
+</html>
