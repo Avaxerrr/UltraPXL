@@ -916,7 +916,13 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
         viewer.contrast = ui::high_contrast();
         viewer.workers.watch_folders();
         viewer.configure(&prefs);
-        viewer.open_queue(paths);
+        let project = paths
+            .first()
+            .filter(|p| crate::editor::is_project(p))
+            .cloned();
+        if project.is_none() {
+            viewer.open_queue(paths);
+        }
         let mut renderer = Renderer::new()?;
         renderer.display.refresh(hwnd, false);
         APP.with(|slot| {
@@ -955,6 +961,9 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
         );
         UpdateWindow(hwnd);
         memory_timer(hwnd);
+        if let Some(path) = project {
+            open(hwnd, path);
+        }
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             // Decide before dispatch. A printable shortcut that focuses the

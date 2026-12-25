@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 semver = "1"
 serde_json = "1"
+serde = { version = "1", features = ["derive"] }
 kamadak-exif = "0.6.2"
 ultrapxl-core = { path = "../ultrapxl-core" }
 ultrapxl-image = { path = "../ultrapxl-image" }

@@ -14,7 +14,7 @@ Press **Ctrl+,** from the welcome screen or viewer. During playback the dialog o
 
 | Section | What you can change |
 | --- | --- |
-| General | Follow Windows or choose a theme, stay on top, display RAM usage, restore the last window or open centered or maximized. Include audio in mixed folders on the next open. |
+| General | Follow Windows or choose a theme, stay on top, display RAM usage, restore the last window or open centered or maximized. Include audio in mixed folders on the next open. Choose manual project saving or automatic saving beside the source or in the local library. |
 | Photos | Set sorting, held-key speed, wheel behavior, zoom, RAW previews, transparency, thumbnails and slideshows. Sorting preserves the active playback queue until you reopen the folder. |
 | Video | Set speed, seek step, volume, mute, automatic or software decoding, milliseconds, subtitle size and style. **Play on open** controls manual browsing. Choose separately whether to stop at the end, play the next video or repeat the folder. |
 | Audio | Set speed, seek step, volume, mute, gapless transitions or crossfade, repeat, ReplayGain, ten EQ bands, spectrum and scrubbing. Choose a saved preset here or name one in the player. |
@@ -23,6 +23,48 @@ Press **Ctrl+,** from the welcome screen or viewer. During playback the dialog o
 | About | See the version, check for the optional playback engine, view license information or open the update dialog. |
 
 Audio and video have separate playback preferences. Saved volume tops out at 100%. Higher gain is temporary. Turning off resume and saving clears positions for that media type. **Reset section** restores only the displayed section. Audio reset keeps named EQ presets. **Reset shortcuts** restores just the selected group.
+
+## Quick Edit
+
+Choose the pencil in the title bar, **⋯ → Quick Edit** or **Ctrl+Shift+E** on a local file. Playback pauses while the editor is open. A new editing session starts from the current photo orientation, movie time or audio track. A marked A–B range or CUE excerpt initializes the trim. Existing edits for the same source take precedence.
+
+Pick a tool on the left and adjust its settings on the right. Drag sliders for a live preview or type precise values beside them. The actions below the preview change with the media. A blue dot beside the filename marks unsaved edits. **Undo**, **Redo**, **Reset**, **Save edits** and **Export** stay at the top.
+
+Choose **Output** to select a format and quality. **Advanced** shows options for the selected format, and **Presets** stores combinations for reuse. From an editing tool, **Export** opens Output first. From Output or Advanced it opens the review. Press **Esc** to cancel an export in progress.
+
+| Action | How it works |
+| --- | --- |
+| Save edits · **Ctrl+S** | Write a versioned JSON `.upxl` project. By default `Mountain.jpg` gets a neighboring `Mountain.jpg.upxl`. No duplicate image or movie is stored. |
+| Save as · **Ctrl+Shift+S** | Keep a separate version of the project. Open that file explicitly to return to the version. |
+| Export · **Ctrl+Shift+E** inside Quick Edit | Select the format and options, then click **Export** to review conversion details. Choose an unused filename. A completed copy plays or opens without the project or original. |
+| Undo and redo | Use **Ctrl+Z**, **Ctrl+Y** or **Ctrl+Shift+Z**. Reset restores the source appearance. The current session retains up to 50 undo steps. |
+| Compare | Hold **Space** outside fields, dropdowns and switches or click **Original** on a photo or video. Click again to return to the edited preview. |
+| Presets | Save the current export options under a name. Settings are also remembered per format after successful export. **Recommended** resets the selected format. |
+
+**Project storage.** Manual saving is the default. In **Settings → General → Quick Edit projects**, choose automatic saving on close beside the original or in the local library under `%LOCALAPPDATA%\UltraPXL\Edits`. Opening an original for normal viewing always shows the original. Enter Quick Edit to restore matching edits, or open a project through the file dialog, drag and drop or command line. A project references its source by filename when the files are together. Keep both files together when moving them. If the source moves separately, locate a matching copy when prompted. File identification checks size and sampled content. A project is not a backup. Projects can include paths, tags, labels and the positions of obscured content. Share the finished export when that information is private. Reselect replacement artwork after loading a project.
+
+### Crop photos and videos
+
+Choose **Crop** to see the full picture with a grid around the current selection. Drag an edge or corner to resize the frame. Drag inside a smaller frame to reposition it. **Crop ratio** centers a new frame and keeps that proportion as you resize. Choose **Free** to unlock it. **Exact crop** shows the selection in original source pixels before rotation or flips. Press **Esc** during a drag to cancel that movement.
+
+**Apply crop** or **Enter** shows the result. **Edit crop** returns to the full image and lets you expand the same selection again. **Clear crop** restores the full frame. Changing tools, saving a project or exporting uses the current selection even if the grid is visible. Straightening, resizing and markup appear in the result preview.
+
+### Photos
+
+Adjust exposure, brightness, contrast, saturation, temperature, highlights, shadows, sharpness and denoise. Crop precedes rotation, flips and straightening. Zero width or height derives that dimension automatically. Set the percentage for proportional resizing. Where available, page and animation frame indexes start at zero. Only one rendered page or frame is exported.
+
+**Markup** supports pen strokes, arrows, rectangles, text labels, blur and pixelation. Choose a tool and drag across the picture. Click the color swatch or enter a six-digit hex color. Enter text before placing a label. Check marks again after changing geometry. Use **Test compression** for a temporary full export, actual encoded file size and a scaled preview. See [photo encoders and precision limits](formats.md#quick-edit-photo-formats).
+
+### Video and audio
+
+Drag the timeline handles or enter start and end in seconds. An end of 0 means through the end. Choose **Keep range** to trim or **Remove range** to cut out the middle. Click the timeline to position the playhead. In video, comma and period step by the nominal frame interval outside text fields. Accuracy varies with frame timing and indexes. **Play preview** renders up to six seconds from the playhead. It uses the optional mpv runtime and can produce sound.
+
+- Movies support crop, rotation, flips, resize, brightness, contrast, saturation, speed, gain, mute, normalization and fades. Choose MP4, MKV, MOV, WebM, animated WebP, GIF or a PNG frame from the selection start. Choosing an audio format extracts sound.
+- Audio supports trims, speed, gain, normalization, fades, tags and JPEG or PNG covers. Choose FLAC, WAV, MP3, M4A, AAC, Opus, Ogg or AIFF. Tag and cover support vary by container.
+- **Automatic** can copy compatible streams without encoding. **Stream copy** cuts at packet or keyframe boundaries and may include adjacent material. **Lossless** rejects incompatible conversions. Lossless encoding preserves the rendered result at the selected precision. It cannot undo earlier compression. Inspect the review before exporting. Tagged HDR video requires stream copy.
+- The **Advanced** panel adapts to each format. A zero rate, bitrate or keyframe interval uses the encoder default. Target file sizes are estimates. Hardware encoding is optional and requires a compatible NVIDIA device and FFmpeg build.
+
+Editing needs a regular file on a local fixed drive. See [runtime setup](../CONTRIBUTING.md#quick-edit-setup) and [verification](verification.md#quick-edit-audio-and-video-exports) for supported combinations and test limits.
 
 ## Windowed layout
 
@@ -123,7 +165,7 @@ Show a keyboard focus outline and distinguish errors with text and icons. Respec
 
 See [key mappings](../crates/ultrapxl-desktop/src/commands/shortcuts.rs) and [action handlers](../crates/ultrapxl-desktop/src/window/actions.rs). Focused buttons have an outline and an accessible name. The frame uses Windows high-contrast colors when enabled. Check keyboard, Narrator and Snap behavior on the intended Windows configuration.
 
-The [settings dialog](../crates/ultrapxl-desktop/src/settings.rs) supports 22 viewer actions, 18 video actions and 19 audio actions with Ctrl and Shift modifiers. Conflicts within a group are rejected. Audio can reuse viewer keys. Existing viewer overrides take priority over default video keys. Alternative keys for fullscreen, image information and clockwise rotation follow the default bindings. Custom assignments take priority. The arrows, Page Up and Page Down, Home and End, + and −, Space, Escape, Delete, Alt+Enter, F1 and menu keys remain fixed.
+The [settings dialog](../crates/ultrapxl-desktop/src/settings.rs) supports 23 viewer actions, 18 video actions and 19 audio actions with Ctrl and Shift modifiers. Conflicts within a group are rejected. Audio can reuse viewer keys. Existing viewer overrides take priority over default video keys. Alternative keys for fullscreen, image information and clockwise rotation follow the default bindings. Custom assignments take priority. The arrows, Page Up and Page Down, Home and End, + and −, Space, Escape, Delete, Alt+Enter, F1 and menu keys remain fixed.
 
 ### Audio playback
 

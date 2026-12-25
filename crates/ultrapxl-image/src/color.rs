@@ -154,6 +154,42 @@ pub(crate) fn cmyk(bytes: &[u8]) -> Result<Arc<Transform8BitExecutor>, String> {
         .map_err(|_| INVALID.into())
 }
 
+/// Straight RGBA16 working pixels. Avoid rounding through the display transform.
+pub(crate) fn apply_rgb16(bytes: &[u8], pixels: &mut [u16]) -> Result<(), String> {
+    let source = profile(bytes, DataColorSpace::Rgb)?;
+    let srgb = ColorProfile::new_srgb();
+    if is_srgb(&source, &srgb) {
+        return Ok(());
+    }
+    let t = source
+        .create_transform_16bit(Layout::Rgb, &srgb, Layout::Rgb, options())
+        .map_err(|_| INVALID)?;
+    let mut input = vec![0u16; BLOCK * 3];
+    let mut output = vec![0u16; BLOCK * 3];
+    for part in pixels.chunks_mut(BLOCK * 4) {
+        let end = part.len() / 4 * 3;
+        for (rgb, p) in input
+            .as_chunks_mut::<3>()
+            .0
+            .iter_mut()
+            .zip(part.as_chunks::<4>().0)
+        {
+            rgb.copy_from_slice(&p[..3]);
+        }
+        t.transform(&input[..end], &mut output[..end])
+            .map_err(|_| INVALID)?;
+        for (p, rgb) in part
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(output.as_chunks::<3>().0)
+        {
+            p[..3].copy_from_slice(rgb);
+        }
+    }
+    Ok(())
+}
+
 /// Look for an ICC profile on supported file types, leaving the input at
 /// the start. Malformed or non-RGB tags never prevent opening a photo.
 pub(crate) fn embedded(reader: &mut BufReader<File>) -> Option<Transform> {

@@ -22,6 +22,7 @@ pub enum Action {
     Level(i32),
     Rate(i32),
     Speed(u16),
+    QuickEdit,
     EditSpeed,
     EditSkip,
     SavePreset(usize),
@@ -157,6 +158,7 @@ impl MenuState {
                 menu
             } else {
                 item(menu, "Open…\tCtrl+O", Open, false);
+                item(menu, "Quick Edit…\tCtrl+Shift+E", QuickEdit, false);
                 item(menu, "Play queue", Show(Panel::Queue), false);
                 let queue = group(menu, "Manage queue");
                 item(queue, "Add track…", Add(false), false);

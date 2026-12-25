@@ -269,6 +269,30 @@ pub(crate) fn frame(hwnd: HWND, msg: u32, wp: usize, lp: isize, title: &str, dar
     }
 }
 
+pub(crate) fn editor_switch(hwnd: HWND, id: i32, dark: bool) {
+    // SAFETY: use the same keyboard-accessible checkbox style as Settings.
+    unsafe {
+        SetWindowSubclass(
+            GetDlgItem(hwnd, id),
+            Some(control),
+            id as usize,
+            1 + dark as usize,
+        );
+    }
+}
+
+pub(crate) fn editor_choice(hwnd: HWND, id: i32, dark: bool) {
+    // SAFETY: this is a native dropdown using the same visuals as settings.
+    unsafe {
+        let row = area(hwnd, 0, 0, 0, 14).bottom;
+        let combo = GetDlgItem(hwnd, id);
+        dropdown::init(hwnd, combo);
+        SendMessageW(combo, CB_SETITEMHEIGHT, 0, row as isize);
+        SendMessageW(combo, CB_SETITEMHEIGHT, usize::MAX, (row - 6) as isize);
+        SetWindowSubclass(combo, Some(control), SORT as usize, 1 + dark as usize);
+    }
+}
+
 pub(super) fn init(hwnd: HWND) {
     let dark = checked(hwnd, DARK);
     frame_init(hwnd, dark);
@@ -326,7 +350,7 @@ pub(super) fn redraw_edit(hwnd: HWND, id: i32) {
     }
 }
 
-pub(super) fn dialog(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> isize {
+pub(crate) fn dialog(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> isize {
     // SAFETY: DCs and item data supplied by Win32 are valid for this call.
     unsafe {
         match msg {

@@ -8,7 +8,7 @@ pub(crate) use files::local_revision;
 use files::speculative_revision;
 pub use files::{Revision, revision};
 pub mod audio;
-mod media;
+pub(crate) mod media;
 pub(crate) use media::shutdown_players;
 pub mod playback;
 pub mod precision;

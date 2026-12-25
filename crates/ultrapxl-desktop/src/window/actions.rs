@@ -17,6 +17,10 @@ pub(super) fn slides(hwnd: HWND, start: bool) {
 pub(super) fn open(hwnd: HWND, path: PathBuf) {
     hold::cancel(hwnd);
     slides(hwnd, false);
+    if crate::editor::is_project(&path) {
+        quick_edit(hwnd, Some(path));
+        return;
+    }
     with(|a| a.viewer.open(path));
     refresh(hwnd);
 }
@@ -104,6 +108,7 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
                 with(|a| a.viewer.subtitles(&path));
             }
         }
+        Click(Edit) => quick_edit(hwnd, None),
         Click(Open) => {
             slides(hwnd, false);
             if let Some(path) = shell::open(hwnd, false) {
@@ -411,4 +416,53 @@ fn apply(hwnd: HWND, prefs: Settings) {
     if let Some(path) = reopen {
         open(hwnd, path);
     }
+}
+
+fn quick_edit(hwnd: HWND, project: Option<PathBuf>) {
+    use crate::editor::{self, Kind, Selection};
+    hold::cancel(hwnd);
+    slides(hwnd, false);
+    let selection = with(|a| {
+        let v = &mut a.viewer;
+        let mut s = Selection::default();
+        if let Some(p) = &mut v.audio {
+            if p.ready && !p.paused && !p.ended {
+                p.act(commands::audio::Action::Toggle)
+            }
+            if let Some(track) = p.queue.current() {
+                s.kind = Kind::Audio;
+                s.path = track.path.clone();
+                s.duration = p.source.duration;
+                s.at = p.source.time;
+                s.peaks = p.source.samples.clone();
+                s.edits.start = track.start + p.segment_start.unwrap_or_default();
+                s.edits.end = p
+                    .segment_end
+                    .map(|v| v + track.start)
+                    .or(track.end)
+                    .unwrap_or_default();
+            }
+        } else if let Some(m) = v.video() {
+            s.kind = Kind::Video;
+            s.path = v.gallery.current()?.into();
+            s.duration = m.duration;
+            s.at = m.time;
+            s.edits.start = m.segment_start.unwrap_or_default();
+            s.edits.end = m.segment_end.unwrap_or_default();
+            if m.ready && !m.paused && !m.ended {
+                v.transport(commands::Transport::Toggle)
+            }
+        } else if let Some((path, p, turns)) = v.file() {
+            s.path = path;
+            s.dim = (p.image.width, p.image.height);
+            s.edits.turns = turns;
+            s.edits.page = v.page().map_or(0, |p| p.index);
+        }
+        Some(s)
+    })
+    .unwrap_or_default();
+    if project.is_some() || !selection.path.as_os_str().is_empty() {
+        editor::show(hwnd, selection, project, with(|a| a.viewer.dark));
+    }
+    refresh(hwnd);
 }

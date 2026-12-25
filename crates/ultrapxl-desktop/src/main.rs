@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 mod benchmark;
 mod commands;
+mod editor;
 mod prefs;
 mod render;
 mod runtime;

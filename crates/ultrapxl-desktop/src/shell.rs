@@ -105,7 +105,7 @@ pub fn open(hwnd: HWND, subtitles: bool) -> Option<PathBuf> {
         wide("Subtitles\0*.srt;*.ass;*.ssa;*.vtt;*.sub;*.idx;*.sup\0")
     } else {
         wide(format!(
-            "All supported media\0{patterns};{video};{audio}\0Audio and playlists\0{audio}\0Images\0{patterns}\0Videos\0{video}\0All files\0*.*\0"
+            "All supported media\0{patterns};{video};{audio};*.upxl\0UltraPXL edits\0*.upxl\0Audio and playlists\0{audio}\0Images\0{patterns}\0Videos\0{video}\0All files\0*.*\0"
         ))
     };
     let mut spec = OPENFILENAMEW {

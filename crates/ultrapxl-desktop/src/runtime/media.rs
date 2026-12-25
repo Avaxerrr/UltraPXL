@@ -39,9 +39,9 @@ pub(crate) fn shutdown_players() {
         }
     }
 }
-pub(super) struct TrackedChild(Child);
+pub(crate) struct TrackedChild(Child);
 impl TrackedChild {
-    pub(super) fn spawn(command: &mut Command) -> io::Result<Self> {
+    pub(crate) fn spawn(command: &mut Command) -> io::Result<Self> {
         // Hold the launch guard until the child is registered. Shutdown runs
         // after the message loop, so normal UI work never waits on launch.
         let closing = CLOSING.lock().unwrap();

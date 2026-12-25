@@ -2,6 +2,7 @@
 
 pub mod animation;
 pub mod color;
+pub mod edit;
 mod engine;
 mod precision;
 pub use precision::Linear;

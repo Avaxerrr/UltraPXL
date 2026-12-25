@@ -88,6 +88,7 @@ impl Model<'_> {
             Right => "Rotate right",
             Fullscreen if self.fullscreen => "Exit fullscreen",
             Fullscreen => "Fullscreen",
+            Edit => "Quick Edit",
             Delete => "Move to Recycle Bin",
             Menu => "More options",
         }

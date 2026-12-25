@@ -28,6 +28,10 @@ Download the Windows ZIP from [Releases](https://github.com/Avaxerrr/UltraPXL/re
 
 Run `UltraPXL.exe` and drop in a photo. Double-click to fit the image, press **Ctrl+,** for [photo, video and audio settings](docs/interface.md#settings), press **F1** for shortcuts, or open [⋯ → About UltraPXL](docs/interface.md#about-and-updates) to check for updates.
 
+## Quick Edit in the development build
+
+Open a local photo, video or track and select the pencil or press **Ctrl+Shift+E**. [Quick Edit](docs/interface.md#quick-edit) can crop, adjust and mark up a photo, trim a recording, extract sound or export a different format. **Save edits** writes a small `.upxl` project that needs the original. **Export** makes an independent copy. For audio, video and some image outputs, see the [optional FFmpeg setup](CONTRIBUTING.md#quick-edit-setup).
+
 ## Audio playback in the development build
 
 Open a song or drop several tracks into UltraPXL. The [audio player](docs/interface.md#audio-playback) uses the same [optional mpv setup](CONTRIBUTING.md#video-setup) as video. It builds a queue without importing a library and keeps playing when minimized. Press **Q** for the queue, **Ctrl+F** to search, **Ctrl+S** to save a playlist, **E** for the equalizer, **L** for lyrics and **F8** for the mini player. See [audio formats and playlist limits](docs/formats.md#local-audio).

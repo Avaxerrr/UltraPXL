@@ -78,6 +78,7 @@ fn perform(hwnd: HWND, action: Action) {
         Full => frame::fullscreen(hwnd),
         Open => dispatch(hwnd, Command::Click(ui::Button::Open)),
         Theme => dispatch(hwnd, Command::Theme),
+        QuickEdit => dispatch(hwnd, Command::Click(ui::Button::Edit)),
         Settings => dispatch(hwnd, Command::Preferences),
         Reveal => dispatch(hwnd, Command::Reveal),
         Mixed => {
@@ -157,6 +158,7 @@ fn key(hwnd: HWND, k: u16, repeat: bool) {
         return;
     };
     let action = match k {
+        VK_E if ctrl && shift => QuickEdit,
         VK_F1 => return dispatch(hwnd, Command::Help),
         VK_TAB => {
             with(|a| {
@@ -205,6 +207,12 @@ fn key(hwnd: HWND, k: u16, repeat: bool) {
         VK_APPS => Menu,
         _ => match keys.lookup(k, ctrl, shift) {
             Some(action) => action,
+            None if with(|a| {
+                a.prefs.shortcuts.lookup(k, ctrl, shift) == Some(Command::Click(ui::Button::Edit))
+            }) =>
+            {
+                QuickEdit
+            }
             None => return,
         },
     };

@@ -27,6 +27,7 @@ const fn action(
 
 pub(crate) const ACTIONS: &[Action] = &[
     action("open", "Open file", Click(Open), VK_O, true, false),
+    action("edit", "Quick Edit", Click(Edit), VK_E, true, true),
     action("reload", "Reload file", Click(Retry), VK_F2, false, false),
     action("reveal", "Show in folder", Reveal, VK_E, true, false),
     action("info", "File information", Info, VK_I, false, false),
@@ -187,7 +188,7 @@ impl Shortcuts {
         }
         None
     }
-    fn lookup(&self, key: u16, ctrl: bool, shift: bool) -> Option<Command> {
+    pub(crate) fn lookup(&self, key: u16, ctrl: bool, shift: bool) -> Option<Command> {
         let key = match key {
             VK_NUMPAD0..=VK_NUMPAD9 => VK_0 + (key - VK_NUMPAD0),
             _ => key,
@@ -450,7 +451,7 @@ pub fn help(prefs: &Settings) -> String {
         };
         let _ = writeln!(text, "{name}\t{label}");
     }
-    text.push_str("\nAudio\nPlay / pause\tSpace\nSeek\tLeft / Right\nPrevious / next\tCtrl+Left / Right\nVolume\tUp / Down\nSettings\tCtrl+,\n");
+    text.push_str("\nAudio\nPlay / pause\tSpace\nSeek\tLeft / Right\nPrevious / next\tCtrl+Left / Right\nVolume\tUp / Down\nSettings\tCtrl+,\nQuick Edit\tCtrl+Shift+E\n");
     for (a, c) in super::audio::keys::BINDINGS
         .iter()
         .zip(prefs.listening.keys.0)

@@ -702,3 +702,59 @@ The original goals are ambitious. Start with a fixed local 12 MP JPEG in Fit mod
 Run formatting, Clippy, workspace tests, and a release build on Windows for each change. Run portable core tests separately. Inspect the Cargo dependency graph for forbidden edges and keep the core free of native dependencies. Use controlled hardware for performance comparisons. Shared CI timings can flag trends but cannot certify 180 Hz performance.
 
 Reject a change that risks file loss, shows obsolete content, blocks the window on I/O, or leaks resources under repeated navigation. Review timing and size targets against recorded baselines before turning them into hard release limits.
+
+## Quick Edit in the Windows app
+
+Run [Test-Editor.ps1](../tools/Test-Editor.ps1) with the [development setup](../CONTRIBUTING.md). The test uses a temporary profile, generates silent media, drives native controls, saves and reopens projects and compares original file hashes. Use `-PhotoOnly` for the photo path without a playback runtime. For the extra encoder checks run `cargo test --release --locked -p ultrapxl-desktop -- --ignored editor:: --test-threads=1` with FFmpeg installed beside the release build under `video`.
+
+In a separate native dialog check, a 960 × 540 pattern with exposure, crop and an arrow exported as a 658 × 317 PNG. The compression test reported 15.3 KiB and the exported copy was 15,687 bytes. A 1.25–3.75 second selection with a brightness change produced 1280 × 720 H.264 with stereo AAC at 48 kHz. The container reported 2.52 seconds including stream timing offsets. The same selection with +0.25 dB gain exported to 2.50 seconds of stereo FLAC. All three files decoded and their originals retained identical SHA-256 hashes. These checks cover file output and timing. The silent UI fixtures do not measure listening quality.
+
+A release run opened and closed the photo editor 12 times in one hidden viewer. After closes 2, 6 and 12 the process held 217 handles, 17 GDI objects and 18 USER objects. Working set at those samples was 22.1, 22.2 and 22.2 MiB. Two idle intervals of 1.1 seconds registered no extra process CPU time at the sample precision. A separate video check sent 66 drag updates with a reversal, sampled the preview every third update and observed 17 distinct frames before releasing the pointer. Playback of the silent preview started and stopped without closing the main player. These are short local checks on small generated sources.
+
+### Editor layout and interaction
+
+The `native_editor_layout_keeps_actions_and_controls_reachable` test opens hidden native dialogs for all three media types at 7, 8 and 9 points. It checks for control overlaps and clipping, verifies the draggable title area and header hit testing, then seeks to the center of each timeline. The crop tests cover all eight resize handles, the opposite anchors, bounds, aspect locking, moving and enlarging a saved crop, exact pixel entry and conversion through every combination of quarter turns and flips.
+
+At 125% scaling on a Windows desktop the updated editor measured 1328 × 830. Release checks covered undo, redo, hold-to-compare with Space, the system color picker, a square crop, the export review and playback of short silent video and audio previews. Seven stationary points remained stable across 1,560 samples during dark-theme timeline, slider and crop drags and a second video pass in light mode. The video timeline produced 14 distinct preview frames in the dark pass and 10 in the light pass. These are sampled changes during a drag, not playback frame rates. The automated layout check does not simulate moving across physical monitors with different scaling.
+
+In an isolated eight-cycle photo editor run, closes 2, 5 and 8 returned to 249 process handles, 17 GDI objects and 21 USER objects. Working set after each close was 27.18, 27.25 and 27.27 MiB respectively. Both exposure drags registered 40 distinct values. Run drag checks separately from other native dialog tests because another window can interrupt mouse capture.
+
+### Adjustable crop frame
+
+In the Windows release dialog, a 960 × 540 PNG and a 1280 × 720 silent MP4 opened with their full frame selected. The checks resized from a corner, moved the selection, undid and redid the move, applied it and expanded it again. After clearing the crop, they set a square ratio, resized from the top edge, cancelled a drag with Esc and applied with Enter. Closing and reopening each saved project restored the selected source coordinates. Neither source hash changed.
+
+The 469 × 469 photo export matched every RGB pixel in the selected source region. The video crop measured 625 × 625, with the H.264 encoder path adding one column and row of padding for a 626 × 626 output. The exported video decoded successfully. A separate light-theme drag check sampled 313 video frames and 270 photo frames from the editor window. Seven fixed background points stayed unchanged throughout the drags.
+
+### Quick Edit redraw checks
+
+The `editor_keeps_its_surface_during_native_control_updates` test exercises a nested background erase, partial presentation and full print on a hidden native dialog. For a live check, drag the playhead, brightness and crop in a video, exposure in a photo, and the playhead and gain in an audio track. Reverse the drag and check that the surrounding panels and labels stay visible while the preview updates.
+
+Before the tool rail redesign, in a 1240 × 798 Windows release dialog, repeated sampling of seven stationary pixels during the original video timeline and brightness drags detected background changes in 164 of 345 and 144 of 277 samples respectively. With buffered painting, none of 5,242 samples across the six dark-theme cases or 2,164 samples in the two light-theme video cases changed at those points. The video preview continued updating during both timeline tests. Sampling does not cover every frame or every display driver.
+
+The editor holds one extra memory DC and one compatible bitmap while open, roughly 3.8 MiB of pixel storage at this size and 32 bits per pixel. An eight-cycle photo check saw 23 GDI objects while open, up from 21. After closes 2, 5 and 8 the process returned to 17 GDI objects, 18 USER objects and 224 handles. Two identical 78-message photo slider sequences took 3.17 and 3.38 seconds before the change and 2.80 and 2.85 seconds after, including 8 ms waits between synchronous input messages. These timings include other machine activity and are not display latency measurements.
+
+## Quick Edit audio and video exports
+
+Follow [Quick Edit setup](../CONTRIBUTING.md#quick-edit-setup) with a full FFmpeg build. The [integration test](../crates/ultrapxl-desktop/src/editor/av/tests.rs) uses `video\ffmpeg.exe` beside the test executable or `target\video-tools\ffmpeg.exe` in a development checkout. The generated picture, silent video and audio sweep stay in temporary files or pipes. The test never sends the sweep to an audio device.
+
+```powershell
+cargo test --locked -p ultrapxl-desktop editor::av::tests
+cargo test --locked -p ultrapxl-desktop silent_av_exports -- --ignored --nocapture
+```
+
+On a Windows x64 run with FFmpeg `N-130505-g065ec55e1`, MP4 stream copy preserved the H.264 packet payloads byte for byte. MKV remux and trim kept both audio tracks and a subtitle track. Removing the middle second of a three-second movie, cropping, turning, flipping, adjusting color and setting 125% speed produced a 96 × 128 result within 120 ms of the expected 1.6 seconds. The test also generated animated WebP, GIF, a PNG still and short playable previews.
+
+The software encoder comparison used the first 12 frames of a 192 × 128, 24 fps H.264 test pattern. PSNR used all bytes of the decoded eight-bit YUV 4:2:0 planes against the same source frames. These values describe this one synthetic clip and build. They do not predict quality rankings across other material, bitrates or hardware encoders.
+
+| Encoder | Container | YUV PSNR |
+| --- | --- | ---: |
+| H.264 | MP4 | 44.92 dB |
+| HEVC | MP4 | 44.25 dB |
+| AV1 | MP4 | 43.79 dB |
+| VP9 | WebM | 45.41 dB |
+| ProRes HQ | MOV | 41.62 dB |
+| FFV1 | MKV | Exact match |
+
+For a 48 kHz mono FLAC sweep, WAV trim and removal matched the selected source samples exactly after decoding to signed 32-bit PCM. The first half-second also matched exactly after ALAC, floating-point WAV and PCM AIFF export. MP3, AAC, M4A AAC, Vorbis and Opus decoded with the expected peak range. Other checks covered 44.1 kHz stereo conversion with dither, a normalized FLAC with fades, gain, limiting and attached artwork, audio extraction, blocked source overwrite, malformed input and cancelling a running FFmpeg child.
+
+**Limits.** Stream-copy trims can retain material outside the selection at keyframe or packet boundaries. Use precise encoding for private cuts. Removing an interior section joins the first audio track. Timing changes can omit incompatible subtitles. Frame stepping based on nominal frame rate is approximate for variable-rate sources. The review checks available encoders and reports known conversions from FFmpeg input diagnostics. Tagged PQ/BT.2020 test video was allowed for stream copy and rejected for resizing. Untagged HDR cannot be reliably identified. Hardware encoding requires a working NVIDIA encoder and driver. The software checks above do not cover NVENC.

@@ -28,6 +28,7 @@ use windows::core::Result;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
     Open,
+    Edit,
     Menu,
     Minimize,
     Maximize,

@@ -70,6 +70,9 @@ impl Keys {
             if c.key == 0 {
                 continue;
             }
+            if c.ctrl && c.shift && c.key == VK_E {
+                return Some("Ctrl+Shift+E opens Quick Edit.".into());
+            }
             if c.ctrl && !c.shift && matches!(c.key, VK_O | VK_OEM_COMMA) {
                 return Some(format!("{} is reserved for Open or Settings.", c.label()));
             }

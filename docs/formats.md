@@ -70,3 +70,25 @@ When memory permits, UltraPXL prepares one neighbor on open. Ordinary photos use
 UltraPXL keeps every decoded pixel in RAM so you can zoom and pan without reopening the file. For eligible large, opaque images it stores one byte per grayscale pixel or three per color pixel. A 12,288 × 12,288 grayscale photo then needs 144 MiB for the pixels instead of 576 MiB. The viewer expands visible tiles as it sends them to the GPU. Fit can require the whole image initially. After a pause, eligible large images keep a screen-sized Fit copy on the GPU. The full-resolution CPU frame remains ready for zooming. See [memory and timing measurements](verification.md#desktop-results-for-0116).
 
 For example, a 12,316 × 4,218 JPEG expands to about 198 MiB in memory (width × height × 4 bytes), regardless of its compressed file size. That buffer stays available while the photo is on screen. To compare idle memory across viewers, open the same photo, let preloading settle and measure the same [memory counter](verification.md#benchmark-mode) in each process.
+
+## Quick Edit photo formats
+
+The editor reads the original file on a worker for each export. Slider previews reuse one scaled copy with a maximum side of 1,440 pixels. The editor applies the crop to the oriented source, then rotates, flips and straightens it. It applies adjustments and markup before the final resize. The live preview approximates resampling, fine lines, sharpening and noise reduction at screen size. Use the compression preview to inspect an actual encode. Size estimates vary with image content.
+
+JPEG, PNG, WebP, BMP and supported TIFF, QOI, farbfeld and Netpbm images use a separate straight-alpha RGBA16 working buffer. PNG and TIFF can keep 16-bit integer samples down to the last bit during exact crops and right-angle rotations. Other decoders and selected animation frames or later pages can use the viewer’s 8-bit SDR rendering. Check the export summary for that fallback. It can limit HDR highlights, gamut and depth. RAW exports use developed pixels, PSD uses the merged preview and SVG uses the rasterized rendering. Export writes one still, including when selecting a frame or page. Frame and page indexes start at zero.
+
+| Output | Options and limits |
+| --- | --- |
+| PNG | Lossless 8- or 16-bit RGB or RGBA. Compression level changes encoding effort. Supports DPI, RGB ICC and selected EXIF fields. |
+| JPEG | 8-bit with quality, chroma subsampling, progressive encoding, DPI, RGB ICC and selected EXIF fields. Transparent areas use the chosen background. |
+| TIFF | Uncompressed 8- or 16-bit RGB or RGBA with optional RGB ICC. |
+| BMP | Uncompressed 8-bit RGB with a solid background. |
+| WebP | Lossless in Auto and Lossless modes. Other modes use the optional FFmpeg encoder with reduced chroma resolution. Prefer lossless for colored text and sharp graphics. Supports transparency, RGB ICC and selected EXIF fields. |
+| JPEG XL | Requires FFmpeg with libjxl. Auto and Lossless use lossless encoding. Other modes use the quality value. Supports transparency. |
+| AVIF | Requires FFmpeg with libaom-av1. Lossy 8- or 10-bit output with a solid background. |
+
+For JPEG input and output, **Auto** with the original quality setting, automatic chroma and unchanged DPI can preserve the original JPEG coefficients. This works for eligible YCbCr files up to 16 MiB and 32 megapixels with compatible quarter turns, flips and block-aligned crops. The exact grid depends on chroma sampling. A typical 4:2:0 image uses 16 × 16 blocks. The editor checks for exact geometry before offering this path. Other edits require a new encode. Choose **Lossless** to reject a lossy encode, or export a PNG or TIFF to preserve the rendered pixels. Lossless encoding cannot recover detail already missing from the source.
+
+When supported, **Keep metadata** retains selected camera, author and date fields. **Keep location** controls GPS fields. New files omit the original thumbnail, camera maker notes and unrelated application metadata. Review metadata separately before sharing sensitive material. Blur and pixelation obscure content but can leave recognizable detail. Unsupported output profiles use an sRGB conversion for recognized RGB input profiles. An export can still look different in programs that ignore color profiles.
+
+The photo editor limits both source and output to 32,768 pixels per side and 67,108,864 pixels in total. Memory headroom checks can lower these limits. Optional photo encoders use the same local editing runtime as video export. Run `cargo test --locked -p ultrapxl-desktop optional_photo_encoders -- --ignored` with the runtime available to check AVIF, JPEG XL and lossy WebP.

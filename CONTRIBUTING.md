@@ -28,11 +28,24 @@ For Windows x64, build the release and install 7-Zip. Run the [video setup scrip
 .\tools\Test-Video.ps1 -FFmpeg 'C:\Tools\ffmpeg.exe'
 ```
 
-The second command is optional. It needs FFmpeg with the encoders in the script. It creates silent test files under `target` and runs a dedicated release test against the real player. Add `-SwitchRounds 6` to open, seek and play 108 clips on one connection, reversing direction after each pass. FFmpeg.exe is only a fixture generator. See [video verification](docs/verification.md#local-video-playback).
+The second command is optional. It needs FFmpeg with the encoders in the script. It creates silent test files under `target` and runs a dedicated release test against the real player. Add `-SwitchRounds 6` to open, seek and play 108 clips on one connection, reversing direction after each pass. This playback test uses FFmpeg only to generate fixtures. See [video verification](docs/verification.md#local-video-playback).
 
 Setup checks SHA-256 for a pinned [mpv Windows build](https://github.com/zhongfly/mpv-winbuild/releases/tag/2026-12-21-af4a2cd749), its executable and two upstream notices. Keep the entire `video` folder beside UltraPXL. Close the viewer and move that folder aside to remove or replace it. The installer copies a prepared folder and records the files for removal. Explorer registration continues to advertise image extensions only.
 
 The portable packager includes the setup script and leaves the third-party executable out of the ZIP. UltraPXL uses the [mpv JSON interface](https://mpv.io/manual/master/#json-ipc) of a separate program. The [upstream copyright file](https://github.com/mpv-player/mpv/blob/af4a2cd749/Copyright) describes GPL-2.0-or-later as the default. Treat this build as GPL software. Review corresponding source, dependency licenses and notices before any redistribution. The local setup is for end users and testing.
+
+### Quick Edit setup
+
+For video and audio editing and optional image encoders, install a trusted standalone Windows x64 build of FFmpeg. Install [mpv](#video-setup) first if you plan to use playback. Its installer expects an empty destination with no existing `video` directory.
+
+```powershell
+.\tools\Install-Editor.ps1 -FFmpeg 'C:\Tools\ffmpeg.exe'
+.\tools\Install-Editor.ps1 -FFmpeg 'C:\Tools\ffmpeg.exe' -Release .\target\debug
+```
+
+The [local setup script](tools/Install-Editor.ps1) copies the supplied executable, optionally checks its digest with `-Sha256` before running it, and verifies its `-version` response. It makes no downloads. Use a full static build with your chosen codecs and filters. The script copies no supporting DLLs. Available encoders vary by build. Run `.\target\release\video\ffmpeg.exe -hide_banner -encoders` to inspect a local installation. Run `.\tools\Test-Editor.ps1` from the checkout to check native editing with generated silent media or use `-PhotoOnly` without optional runtimes. For upgrades, close UltraPXL and move the old `video\ffmpeg.exe` aside first.
+
+The ZIP packager and per-user installer both exclude FFmpeg. Run the setup script separately after installation with `-Release` pointing to the folder containing the installed `UltraPXL.exe`. Remove the local FFmpeg copy separately when uninstalling. Retain the source and notices for your build and review its license, codec dependencies and distribution terms before sharing a runtime.
 
 ### Camera RAW setup
 

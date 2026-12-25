@@ -16,7 +16,7 @@ use windows_sys::Win32::{
     UI::{Controls::EM_SETLIMITTEXT, WindowsAndMessaging::*},
 };
 
-const DARK: i32 = 101;
+pub(crate) const DARK: i32 = 101;
 const TOP: i32 = 102;
 const GRID: i32 = 103;
 const STRIP: i32 = 104;
@@ -57,6 +57,9 @@ const PAGES: [&str; 7] = [
 ];
 const STARTUP: i32 = 130;
 const MIXED: i32 = 131;
+const STORAGE: i32 = 138;
+use crate::editor::project::{self, Storage};
+const MODES: [Storage; 3] = [Storage::Manual, Storage::Sidecar, Storage::Library];
 const SCOPE: i32 = 132;
 const DEFAULTS: i32 = 133;
 const UPDATES: i32 = 134;
@@ -90,7 +93,7 @@ const BAND: i32 = 420;
 const LAST_BAND: i32 = 429;
 const LISTS: &[i32] = &[
     SORT, SPEED, ZOOM, ACTION, KEY, SCOPE, STARTUP, DECODER, CAPTION, AFTER, FADE, REPEAT, GAIN,
-    EQ, SCRUB, FORMAT,
+    EQ, SCRUB, FORMAT, STORAGE,
 ];
 fn is_edit(id: i32) -> bool {
     matches!(
@@ -101,7 +104,7 @@ fn is_edit(id: i32) -> bool {
 }
 fn section(id: i32) -> Option<i32> {
     Some(match id {
-        DARK | TOP | SYSTEM | STARTUP | MIXED | MEMORY => GENERAL,
+        DARK | TOP | SYSTEM | STARTUP | MIXED | MEMORY | STORAGE => GENERAL,
         GRID | STRIP | WHEEL | SORT | DESC | SPEED | INTERVAL | RAW_PREVIEW | KEEP | LOOP
         | ZOOM => PHOTOS,
         V_RATE..=AUTOPLAY => VIDEO,
@@ -239,6 +242,14 @@ fn load(hwnd: HWND, s: Settings) {
         add(hwnd, STARTUP, label)
     }
     choose(hwnd, STARTUP, s.startup as usize);
+    for label in [
+        "Manual save",
+        "Auto · Beside original",
+        "Auto · Local library",
+    ] {
+        add(hwnd, STORAGE, label)
+    }
+    choose(hwnd, STORAGE, project::storage() as usize);
     for label in ["Photos", "Camera RAW", "Video", "Audio and playlists"] {
         add(hwnd, FORMAT, label)
     }
@@ -474,6 +485,14 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
         match (id, (wp >> 16) as u32) {
             (IDOK, 0) => match collect(hwnd, s) {
                 Ok(new) => {
+                    let mode = MODES.get(index(hwnd, STORAGE)).copied().unwrap_or_default();
+                    if mode != project::storage()
+                        && let Err(e) = project::set_storage(mode)
+                    {
+                        page(hwnd, GENERAL);
+                        note(hwnd, Some(&e));
+                        return 1;
+                    }
                     (*edit).settings = new;
                     EndDialog(hwnd, IDOK as isize);
                 }
@@ -559,6 +578,7 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
                 match current(hwnd) {
                     GENERAL => {
                         general(hwnd, defaults);
+                        choose(hwnd, STORAGE, 0);
                         paint::refresh(hwnd);
                     }
                     PHOTOS => photos(hwnd, defaults),
@@ -750,7 +770,7 @@ mod tests {
                 );
             }
             let tab_order = [
-                SYSTEM, DARK, TOP, MEMORY, STARTUP, MIXED, RESET, IDOK, IDCANCEL, GENERAL,
+                SYSTEM, DARK, TOP, MEMORY, STARTUP, MIXED, STORAGE, RESET, IDOK, IDCANCEL, GENERAL,
             ];
             for pair in tab_order.windows(2) {
                 let start = GetDlgItem(hwnd, pair[0]);

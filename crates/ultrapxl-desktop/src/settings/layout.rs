@@ -29,6 +29,13 @@ impl Template {
         t
     }
 
+    pub(crate) fn point_size(&mut self, points: u16) {
+        // DS_SETFONT point size follows the title and its terminator.
+        if let Some(size) = self.0[13..].iter().position(|&v| v == 0) {
+            self.0[14 + size] = points;
+        }
+    }
+
     pub(crate) fn item(&mut self, id: i32, class: u16, flags: u32, area: [u16; 4], label: &str) {
         if self.0.len() % 2 == 1 {
             self.0.push(0);
@@ -128,6 +135,13 @@ pub(super) fn dialog() -> Vec<u32> {
         GENERAL,
         [134, 169, 291, 34],
         "Applies the next time you open a folder. Your current play queue stays in place.",
+    );
+    t.label(GENERAL, [134, 207, 98, 12], "Quick Edit projects");
+    t.list(STORAGE, 239, 204, 188);
+    t.label(
+        GENERAL,
+        [134, 225, 292, 22],
+        "Auto saves on close. Exports always create a separate file.",
     );
     t.check(GRID, [130, 53, 151, 16], "Transparency &grid");
     t.check(STRIP, [282, 53, 147, 16], "Thumbnail stri&p");

@@ -563,6 +563,7 @@ impl Options {
                 sep(menu);
             }
             item(menu, "&Open file…", Click(Open), true, false);
+            item(menu, "&Quick Edit…", Click(Edit), file_ok, false);
             item(menu, "Reload file", Click(Retry), self.selected, false);
             item(menu, "Show in &folder", Reveal, file_ok, false);
             let file = group(menu, "&File actions");

@@ -6,6 +6,15 @@ These are development previews. The version numbers identify builds used in test
 
 ## Unreleased
 
+- Photo and video cropping now opens with an adjustable frame, eight handles, a thirds grid and a dimmed surround. Reopen a crop to expand or reposition it against the original.
+
+- Redesigned Quick Edit around a larger preview with a tool rail, contextual controls, switches, color picker, crop guides and dedicated video and audio timelines. Save and Export remain available in the header.
+
+- Fixed gray flashes in Quick Edit during slider adjustments, cropping and timeline drags. The preview and labels stay visible while controls update.
+
+- Added Quick Edit for local photos, single videos and audio tracks. Save non-destructive `.upxl` projects, undo changes, compare previews and export an independent file with format-specific options. **Ctrl+Shift+E** opens the editor.
+- Added optional local FFmpeg setup and generated-media checks for editing, export quality and original-file protection.
+
 - Open **Ctrl+,** to configure photos, video and audio in one window. Choose startup behavior, video autoplay, audio preview timing and separate playback shortcuts. Reset individual sections without losing saved EQ presets.
 
 - Scrub audio live by dragging the waveform. Hear each preview while playing, or stay paused and follow the timestamp, lyrics and spectrum silently.

@@ -22,6 +22,7 @@ $files = [ordered]@{
     'UltraPXL.exe' = $exe.FullName
     'LICENSE' = (Get-Item -LiteralPath (Join-Path $graph.workspace_root 'LICENSE')).FullName
     # Fetch the third-party player separately. Do not redistribute a local copy.
+    'Install-Editor.ps1' = Join-Path $PSScriptRoot 'Install-Editor.ps1'
     'Install-Video.ps1' = Join-Path $PSScriptRoot 'Install-Video.ps1'
     'Install-UltraPXL.ps1' = Join-Path $PSScriptRoot 'Install-UltraPXL.ps1'
 }

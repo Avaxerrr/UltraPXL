@@ -42,6 +42,20 @@ fn header(input: &mut JpegDecoder<ZCursor<&[u8]>>) -> Option<(u32, u32)> {
     Some((w, h))
 }
 
+/// Exact grid for the supported three-component fast path. Do not
+/// assume 4:2:0 for 4:4:4 or portrait images.
+pub(super) fn edit_grid(bytes: &[u8]) -> Option<(u32, u32)> {
+    let mut input = decoder(bytes);
+    header(&mut input)?;
+    match input.info()?.sample_ratio {
+        SampleRatios::None => Some((8, 8)),
+        SampleRatios::H => Some((16, 8)),
+        SampleRatios::V => Some((8, 16)),
+        SampleRatios::HV => Some((16, 16)),
+        _ => None,
+    }
+}
+
 pub(super) fn decode(
     reader: &mut BufReader<File>,
     request: &mut Request<'_, impl FnOnce(usize) -> bool>,

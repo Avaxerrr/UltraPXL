@@ -45,7 +45,7 @@ The following scope is proposed. Each row describes a user-visible acceptance co
 
 ### File safety
 
-- Viewing, zooming, and rotating never write back to the image. Permanent edits would need a separate design.
+- Viewing, zooming, and rotating never write back to the image. The development build keeps [Quick Edit](interface.md#quick-edit) recipes separate and exports finished media to a new file.
 - Commands that act on a file require a matching selection and displayed image. Disable them while a new selection is pending. For deletion, capture the intended file, confirm with its filename, and recheck its identity before acting.
 - Request recycling only. If unavailable, cancel with an explanation. Never silently switch to permanent deletion. On confirmed success, remove the item from the affected folder. If it is still selected, choose the next file, the previous file, or the empty state. Preserve any newer selection.
 - Release read handles after decoding. If a file changes while open, invalidate obsolete previews and textures. Reopening a replaced file must show the new contents.

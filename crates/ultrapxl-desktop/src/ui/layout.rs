@@ -87,17 +87,20 @@ impl Layout {
         };
         let ready = m.has_image && !m.loading && m.error.is_none();
         if !m.fullscreen {
-            for id in [Close, Maximize, Minimize, Menu, Open, Delete, Right, Left] {
-                if (m.empty && matches!(id, Open | Delete | Left | Right))
+            for id in [
+                Close, Maximize, Minimize, Menu, Open, Edit, Delete, Right, Left,
+            ] {
+                if (m.empty && matches!(id, Open | Edit | Delete | Left | Right))
                     || ((m.video.is_some() || m.audio.is_some())
                         && matches!(id, Delete | Left | Right))
+                    || (id == Edit && m.w < 530.)
                     || (m.w < 620. && matches!(id, Delete | Left | Right))
                 {
                     continue;
                 }
                 let width = match id {
                     Open if m.w >= 560. => 78.,
-                    Menu | Open | Delete | Right | Left => 36.,
+                    Menu | Open | Edit | Delete | Right | Left => 36.,
                     _ => 46.,
                 };
                 l.title_end -= width;
@@ -109,7 +112,13 @@ impl Layout {
                 l.controls.push(Control {
                     id,
                     bounds,
-                    enabled: ready || !matches!(id, Delete | Right | Left),
+                    enabled: if id == Edit {
+                        ready
+                            || m.video.is_some_and(|s| s.ready)
+                            || m.audio.is_some_and(|p| p.ready)
+                    } else {
+                        ready || !matches!(id, Delete | Right | Left)
+                    },
                 });
                 if matches!(id, Minimize | Open) {
                     l.title_end -= 8.;
