@@ -302,21 +302,31 @@ fn panorama_keeps_both_ends_and_center_seam_at_actual_size() -> Result<()> {
     v.view.actual();
     for (dx, first) in [(0., 16256), (40000., 0), (-40000., 32512)] {
         v.view.pan(dx, 0.);
-        let p = capture(&surface, &mut renderer, &v)?;
-        if p.backend != "flip" {
-            return Ok(());
-        }
-        assert_eq!(p.upload, "tiles");
-        let pixels = p.capture.unwrap();
-        let start = 256 * 96 * 4;
-        for i in 0..256 {
-            let offset = start + i * 4;
-            assert_eq!(
-                &pixels[offset..offset + 3],
-                &row[(first + i) * 4..(first + i) * 4 + 3],
-                "column {}",
-                first + i
-            );
+        // A 32K panorama can fit in one bitmap on some Direct2D targets.
+        // Check the device's normal path and always exercise the tile seam.
+        for force_tiles in [false, true] {
+            renderer.force_tiles = force_tiles;
+            let p = capture(&surface, &mut renderer, &v)?;
+            if p.backend != "flip" {
+                return Ok(());
+            }
+            if force_tiles {
+                assert_eq!(p.upload, "tiles");
+            }
+            let pixels = p.capture.unwrap();
+            let start = 256 * 96 * 4;
+            for i in 0..256 {
+                let offset = start + i * 4;
+                assert_eq!(
+                    &pixels[offset..offset + 3],
+                    &row[(first + i) * 4..(first + i) * 4 + 3],
+                    "column {}",
+                    first + i
+                );
+            }
+            if p.upload == "tiles" {
+                break;
+            }
         }
     }
     Ok(())
