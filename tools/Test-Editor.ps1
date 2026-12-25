@@ -30,6 +30,8 @@ public sealed class UltraPxlEditorTest {
     static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
     [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
     [DllImport("user32")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32")] static extern bool IsWindowEnabled(IntPtr hwnd);
+    [DllImport("user32")] static extern short GetAsyncKeyState(int key);
     [DllImport("user32")] static extern bool ShowWindow(IntPtr hwnd, int how);
     [DllImport("user32")] static extern IntPtr GetDlgItem(IntPtr hwnd, int id);
     [DllImport("user32", CharSet=CharSet.Unicode)]
@@ -62,6 +64,12 @@ public sealed class UltraPxlEditorTest {
     }
     public void Hide(IntPtr h) {
         if (Owns(h)) ShowWindow(h, 0);
+    }
+    public bool ReadyForShortcut(IntPtr h) {
+        // The editor is modal. Wait for the owner to be enabled again
+        // and for Ctrl, Shift and Alt to clear before sending plain Y.
+        return Owns(h) && IsWindowEnabled(h) && GetAsyncKeyState(0x11) >= 0
+            && GetAsyncKeyState(0x10) >= 0 && GetAsyncKeyState(0x12) >= 0;
     }
     public void Post(IntPtr h, uint msg, int key) {
         if (!Owns(h) || !PostMessage(h, msg, (IntPtr)key, IntPtr.Zero))
@@ -122,8 +130,12 @@ function Assert-EditorText([int]$Id, [string]$Expected) {
 }
 
 function Open-TestEditor([switch]$AlreadyOpen) {
-    if (!$AlreadyOpen) { $ui.Post($viewer, 0x100, 0x59) } # key.edit=Y
-    Wait-EditorCondition "$kind editor opening" { $ui.Find('#32770','UltraPXL Quick Edit') -ne [IntPtr]::Zero }
+    if (!$AlreadyOpen) {
+        Wait-EditorCondition "$kind viewer ready for Edit shortcut" { $ui.ReadyForShortcut($viewer) }
+        $ui.Post($viewer, 0x100, 0x59) # key.edit=Y
+        $ui.Post($viewer, 0x101, 0x59)
+    }
+    Wait-EditorCondition "$kind editor opening for $File" { $ui.Find('#32770','UltraPXL Quick Edit') -ne [IntPtr]::Zero }
     $h = $ui.Find('#32770','UltraPXL Quick Edit')
     $ui.Hide($h)
     # Switching pages is ignored during source probing. A changed action
