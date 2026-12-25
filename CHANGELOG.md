@@ -6,6 +6,7 @@ These are development previews. The version numbers identify builds used in test
 
 ## 0.2.0 — Unreleased preview
 
+- Fixed occasional missed volume changes above 100% while audio or video playback filters were being rebuilt.
 - Added a media-themed installer with **Just me** and **All users** choices, plus a portable ZIP with settings beside the program. Both editions include RAW decoding, playback and editing runtimes.
 - Bundled the x64 Vulkan loader required by the playback and export engines, including when they use software decoding.
 - Fixed startup on Windows systems missing `VCRUNTIME140.dll`. The viewer links the C runtime statically and full packages carry private dependencies for camera RAW.

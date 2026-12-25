@@ -228,6 +228,7 @@ fn run(
     let mut replacing = false;
     let mut loaded = false;
     let mut paused = false;
+    let mut gain = GainUpdates::default();
     let mut pending = Vec::new();
     let mut buf = [0u8; 16384];
     let mut interaction = start;
@@ -268,7 +269,12 @@ fn run(
                         seeking = true;
                         keyframe = cmd[2] == "absolute+keyframes";
                     }
-                    send(&mut server, cmd).map_err(|_| FAILED)?;
+                    let id = match cmd[0].as_str() {
+                        Some("screenshot-to-file") => 543,
+                        Some("loadfile") => 2,
+                        _ => 0,
+                    };
+                    gain.send(&mut server, cmd, id).map_err(|_| FAILED)?;
                 }
             }
             _ => {}
@@ -295,6 +301,9 @@ fn run(
                 let Ok(v) = serde_json::from_slice::<Value>(line) else {
                     continue;
                 };
+                if gain.handled(&v, &mut server).map_err(|_| FAILED)? {
+                    continue;
+                }
                 // loadfile first ends the old entry. Suppress its queued
                 // position, EOF, track changes and restart until start-file.
                 if replacing {

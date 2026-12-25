@@ -155,7 +155,7 @@ impl Movie {
                 self.send(json!([
                     "af",
                     "add",
-                    "@boost:lavfi=[volume=1,alimiter=limit=0.98:level=0:latency=1]"
+                    crate::runtime::media::boost_filter("1")
                 ]));
             }
             self.gain();

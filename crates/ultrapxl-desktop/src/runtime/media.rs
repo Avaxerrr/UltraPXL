@@ -125,13 +125,55 @@ pub(super) fn pipe() -> io::Result<(File, File)> {
     Ok((server, client))
 }
 
-pub(super) fn send(pipe: &mut File, cmd: Value) -> io::Result<()> {
-    let id = match cmd[0].as_str() {
-        Some("screenshot-to-file") => 543,
-        Some("loadfile") => 2,
-        _ => 0,
-    };
-    writeln!(pipe, "{}", json!({"command":cmd,"request_id":id}))
+// A live volume command can race mpv rebuilding the equalizer or changing
+// formats. Keep the fast path during drags. Only if the latest update failed,
+// replace the named filter once, preserving the other filters and their order.
+#[derive(Default)]
+pub(super) struct GainUpdates {
+    pending: usize,
+    latest: Option<String>,
+}
+const GAIN_REPLY: u64 = 4;
+
+pub(crate) fn boost_filter(gain: &str) -> String {
+    format!("@boost:lavfi=[volume={gain},alimiter=limit=0.98:level=0:latency=1]")
+}
+
+impl GainUpdates {
+    pub fn send(&mut self, pipe: &mut impl Write, cmd: Value, mut id: u64) -> io::Result<()> {
+        match cmd[0].as_str() {
+            Some("af-command") if cmd[1] == "boost" => {
+                id = GAIN_REPLY;
+                self.pending += 1;
+                self.latest = cmd[3].as_str().map(str::to_owned);
+            }
+            Some("af") => self.latest = None,
+            Some("set_property") if cmd[1] == "af" => self.latest = None,
+            Some("loadfile") if cmd[2] != "append" => self.latest = None,
+            _ => {}
+        }
+        writeln!(pipe, "{}", json!({"command":cmd,"request_id":id}))
+    }
+
+    // Synchronous IPC replies arrive in command order. A superseded error
+    // must never re-enable gain after the user has returned to 100%.
+    pub fn handled(&mut self, reply: &Value, pipe: &mut impl Write) -> io::Result<bool> {
+        if reply["request_id"] != GAIN_REPLY {
+            return Ok(false);
+        }
+        self.pending = self.pending.saturating_sub(1);
+        if self.pending == 0
+            && let Some(gain) = self.latest.take()
+            && reply["error"] != "success"
+        {
+            send(pipe, json!(["af", "add", boost_filter(&gain)]))?;
+        }
+        Ok(true)
+    }
+}
+
+pub(super) fn send(pipe: &mut impl Write, cmd: Value) -> io::Result<()> {
+    writeln!(pipe, "{}", json!({"command":cmd,"request_id":0}))
 }
 
 pub(super) fn player_command() -> io::Result<Command> {
@@ -202,4 +244,48 @@ pub(super) fn output_pipe(capacity: u32, suffix: &str) -> io::Result<(String, Fi
         File::from_raw_handle(h)
     };
     Ok((name, pipe))
+}
+
+#[test]
+fn only_the_latest_rejected_gain_replaces_the_labeled_filter() {
+    let mut updates = GainUpdates::default();
+    let mut pipe = Vec::new();
+    let adjust = |gain: &str| json!(["af-command", "boost", "volume", gain, "volume"]);
+    let failed = json!({"request_id":GAIN_REPLY,"error":"error running command"});
+    updates.send(&mut pipe, adjust("1.3"), 0).unwrap();
+    updates.send(&mut pipe, adjust("1.8"), 0).unwrap();
+    pipe.clear();
+    assert!(updates.handled(&failed, &mut pipe).unwrap());
+    assert!(pipe.is_empty());
+    assert!(updates.handled(&failed, &mut pipe).unwrap());
+    let retry: Value = serde_json::from_slice(&pipe).unwrap();
+    assert_eq!(retry["command"], json!(["af", "add", boost_filter("1.8")]));
+    assert_eq!(retry["request_id"], 0);
+    assert!(
+        !updates
+            .handled(&json!({"request_id":0,"error":"failed"}), &mut pipe)
+            .unwrap()
+    );
+    for reset in [
+        json!(["af", "remove", "@boost"]),
+        json!(["set_property", "af", ""]),
+        json!(["loadfile", "next", "replace"]),
+    ] {
+        updates.send(&mut pipe, adjust("2"), 0).unwrap();
+        updates.send(&mut pipe, reset, 0).unwrap();
+        pipe.clear();
+        assert!(updates.handled(&failed, &mut pipe).unwrap());
+        assert!(pipe.is_empty());
+    }
+    updates.send(&mut pipe, adjust("1.5"), 0).unwrap();
+    pipe.clear();
+    assert!(
+        updates
+            .handled(
+                &json!({"request_id":GAIN_REPLY,"error":"success"}),
+                &mut pipe
+            )
+            .unwrap()
+    );
+    assert!(pipe.is_empty());
 }

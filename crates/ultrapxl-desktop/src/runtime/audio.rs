@@ -306,6 +306,7 @@ fn run(
     {
         send(&mut ipc, json!(["observe_property", id, key]))?;
     }
+    let mut gain = GainUpdates::default();
     let mut entries = Entries::default();
     let mut pending = Vec::new();
     let mut paused = false;
@@ -331,7 +332,7 @@ fn run(
                     } else {
                         token * REQUEST_STRIDE
                     };
-                    writeln!(ipc, "{}", json!({"command":cmd, "request_id":request_id}))?;
+                    gain.send(&mut ipc, cmd, request_id)?;
                 }
             }
             _ => {}
@@ -354,6 +355,9 @@ fn run(
             }
             used += line.len();
             let mut v: Value = serde_json::from_slice(line)?;
+            if gain.handled(&v, &mut ipc)? {
+                continue;
+            }
             if v["name"] == "pause" {
                 paused = v["data"] == true
             }

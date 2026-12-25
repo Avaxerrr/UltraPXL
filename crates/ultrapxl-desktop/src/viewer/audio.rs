@@ -952,9 +952,7 @@ pub(crate) fn filters(prefs: Listening) -> String {
     }
     if prefs.volume > 100 {
         let gain = prefs.volume as f64 / 100.;
-        chain.push(format!(
-            "@boost:lavfi=[volume={gain},alimiter=limit=0.98:level=0:latency=1]"
-        ));
+        chain.push(crate::runtime::media::boost_filter(&gain.to_string()));
     }
     chain.join(",")
 }

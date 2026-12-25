@@ -121,6 +121,8 @@ At 125% scaling, the release viewer displayed the light and dark panels in windo
 
 A scripted window sent 400 volume drag moves, reset the slider to 100%, opened and closed the speed panel 80 times and checked fullscreen and a return to a photo. Current GDI objects stayed at 21, combined handles went from 1,205 to 1,208, and combined private working set went from 151.1 to 148.7 MiB across the panel cycles. The player exited on the photo. Closing after amplification saved 100%. These checks used window messages and digitally silent video fixtures.
 
+A silent mpv IPC test interleaved 1,000 equalizer rebuilds with gain changes from 150% to 180%. On this run the player rejected 87 live adjustments during reconfiguration. Replacing the labeled boost filter once recovered all 87. Each check found the equalizer and one boost filter at the new gain with its limiter. The count depends on timing. A separate regression test checks that a delayed failure cannot undo a newer setting, a return to 100% or a file change.
+
 A separate offline test sent the same gain and limiter commands to mpv with PCM file output. For a 48 kHz mono sine wave, the quiet segment peaked at 3,300 sample units with the filter removed, 4,950 at 150% and 6,600 at 200%. A louder segment peaked at 30,000 without the filter and 32,113 at both boosted settings on a signed 16-bit scale. This checks digital gain and peak limiting for that sample. It does not measure perceived loudness, audible artifacts or speaker output. The release playback test also passed 35 consecutive replacements with the new audio settings. Sampled absolute internal offsets after seeking were under 1 ms with AAC and 27 ms after the Opus track switch.
 
 ### Playback options and frame capture
