@@ -1,27 +1,40 @@
 # UltraPXL
 
-**A native Windows viewer for photos, video and music, with quick edits built in.**
+[![Latest release](https://img.shields.io/github/v/release/Avaxerrr/UltraPXL?color=1465df)](https://github.com/Avaxerrr/UltraPXL/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Avaxerrr/UltraPXL/total)](https://github.com/Avaxerrr/UltraPXL/releases)
+[![Windows checks](https://github.com/Avaxerrr/UltraPXL/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/Avaxerrr/UltraPXL/actions/workflows/windows.yml)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Open a folder and start browsing. Compare two shots at full resolution, scrub a video to find a frame, or listen to an album while you work. UltraPXL works offline without an account, a library import or a background indexing service.
+**Browse photos, play video and music, and make quick edits in one native Windows app.**
+
+Open a file and start browsing its folder. Compare two shots at full resolution, scrub a video to find a frame, or listen to an album while you work. UltraPXL works offline without an account, a library import or a background indexing service.
+
+**[Download Windows installer · 89.7 MiB](https://github.com/Avaxerrr/UltraPXL/releases/download/v0.2.0/UltraPXL-0.2.0-Setup-x64.exe)** &nbsp; · &nbsp; **[Download portable ZIP · 100.1 MiB](https://github.com/Avaxerrr/UltraPXL/releases/download/v0.2.0/UltraPXL-0.2.0-Portable-x64.zip)**
 
 **Windows 10 and 11 x64** · [Get started](#get-started) · [Formats](docs/formats.md) · [Keyboard shortcuts](docs/interface.md#input-defaults) · [Privacy](PRIVACY.md)
 
-![UltraPXL displaying the center of the Milky Way with its compact photo toolbar and zoom controls](docs/screenshots/viewer.png)
+![UltraPXL displaying a mountain sunrise with the photo toolbar and zoom controls](docs/screenshots/photo.webp)
 
-*Image credit — [NASA/JPL-Caltech, Stars Gather in “Downtown” Milky Way](https://www.jpl.nasa.gov/news/stars-gather-in-downtown-milky-way/).*
+| [Video](docs/interface.md#video-playback) | [Audio](docs/interface.md#audio-playback) | [Quick Edit](docs/interface.md#quick-edit) |
+| :---: | :---: | :---: |
+| ![Surf clip with the playback timeline](docs/screenshots/video.webp) | ![Music player with album art and queue controls](docs/screenshots/audio.webp) | ![Photo adjustment controls and preview](docs/screenshots/edit.webp) |
+
+*Captured in UltraPXL v0.2.0 with AI-generated sample imagery and a silent demo track.*
 
 ## Get started
 
-**0.2.0 preview** · [Windows releases](https://github.com/Avaxerrr/UltraPXL/releases) · [Build from source](CONTRIBUTING.md#build-on-windows)
+**v0.2.0** · [Release notes and checksums](https://github.com/Avaxerrr/UltraPXL/releases/tag/v0.2.0) · [Build from source](CONTRIBUTING.md#build-on-windows)
 
-Until the first release is published, use the source build. Both complete editions include RAW decoding, playback and editing tools.
+Choose one download. Both editions include camera RAW decoding, playback and editing tools.
 
 | Edition | How to run it | Settings and updates |
 | --- | --- | --- |
 | **Setup** | Run `UltraPXL-0.2.0-Setup-x64.exe`. Choose **Just me** or **All users**, shortcuts and **Open with** file types. | Each account has its own settings. Just me supports verified updates on exit. All users requires an administrator to install and update. |
 | **Portable** | Extract all of `UltraPXL-0.2.0-Portable-x64.zip` to a writable folder and run `UltraPXL.exe`. | Settings stay in the adjacent `Data` folder. Updates are manual. |
 
-Both downloads include the runtime files needed for camera RAW. Keep the `raw` and `video` folders beside the viewer. To change install scope, uninstall the previous copy first. Your personal settings stay in place.
+Keep the `raw` and `video` folders beside the viewer. To change install scope, uninstall the previous copy first. Your personal settings stay in place.
+
+Windows may show an **unknown publisher** warning. The binaries have no Authenticode signature. You can check your download against the matching `.sha256` file on the release page. The automatic updater verifies the installer using its separate `.sig` file.
 
 Drag a file into the window or press **Ctrl+O**. Use **F1** for shortcuts and **Ctrl+,** for settings. File associations never remove features. Windows leaves default app choices to you.
 
@@ -42,11 +55,11 @@ Open JPEG, PNG, WebP, GIF, TIFF, HEIC, AVIF, JPEG XL, SVG, camera RAW, MP4, MKV,
 
 ## Lightweight for everyday viewing
 
-UltraPXL uses Rust, Win32 and Direct2D. The preview viewer executable is about **15.7 MiB**. The complete Windows payload is about **248 MiB** before installer maintenance files, mostly separate media engines. Browsing a folder of photos doesn't start a video player or an export process.
+UltraPXL uses Rust, Win32 and Direct2D. In v0.2.0 the viewer executable is **16.7 MiB**. The extracted portable package is **249.1 MiB** including the media tools. Browsing a folder of photos doesn't start a video player or an export process.
 
 - Nearby images preload in the background. Under memory pressure UltraPXL reduces that work first, preserving full-resolution inspection and folder order.
 - A 50 MP photo alone can require about 191 MiB for a single decoded buffer. Large images, video and exports require more memory than an idle window.
-- On one Windows machine, a ten-photo forward-and-back test measured about **101 ms** median wait plus Fit drawing time across 57 selections, including images up to 90 MP. [See the method, memory use and limits](docs/verification.md#distribution-preview).
+- On one Windows machine, a v0.2.0 preview took about **101 ms** at the median to load and draw a photo in Fit mode. The test covered 57 selections across ten photos up to 90 MP. The process working set peaked at **555.5 MiB** during that run. [See the method and limits](docs/verification.md#distribution-preview).
 
 ## Privacy and control
 
