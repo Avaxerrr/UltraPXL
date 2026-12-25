@@ -138,10 +138,10 @@ The updater expects `vMAJOR.MINOR.PATCH` and matching asset names. The UTF-8 sig
 ### GitHub release checks
 
 1. Keep all three crate versions, lockfile, README, changelog and tests together. Run the [Windows checks](#set-up-a-checkout) and [publication checklist](#before-publication).
-2. Run [Windows release](.github/workflows/release.yml) manually on the reviewed branch. With no external SetupWeave source, CI validates the portable build. Configure repository variables `SETUPWEAVE_REPOSITORY` (owner/repository, readable by Actions) and `SETUPWEAVE_REVISION` (reviewed full commit SHA) for hosted installer checks. Keep the release signing key off the runner.
-3. Once approved, tag the exact commit with the matching version and validate both packages. The workflow only reads repository content. A tag alone cannot publish an unreviewed binary.
+2. Run [Windows release](.github/workflows/release.yml) manually on the reviewed branch. With no external SetupWeave source, CI validates the portable build. Configure repository variables `SETUPWEAVE_REPOSITORY` (owner/repository, readable by Actions) and `SETUPWEAVE_REVISION` (reviewed full commit SHA) for building the installer on GitHub instead. With local SetupWeave, run the signed distribution checks locally. Keep the release signing key off the runner.
+3. Pin the draft to the reviewed commit and name its proposed tag `vMAJOR.MINOR.PATCH`. Leave the tag uncreated until publication is approved. The workflow only reads repository content.
 4. Prepare a draft release containing the verified setup, its `.sig`, the portable ZIP, both `.sha256` files, corresponding source and required notices. Complete the distribution review for mpv, FFmpeg, their enabled dependencies, LibRaw and SetupWeave, including its dependency notices. Links to upstream projects alone are not a complete source archive.
-5. After publication, verify GitHub's latest stable release and both downloads. Check About from a previous installed version and the new version. Exercise failed and interrupted upgrades before recommending automatic installation.
+5. On publication, the Windows release workflow downloads both editions, their checksums and the detached signature. It verifies the installer before running isolated setup checks and compares portable payloads against installed files. Confirm this check passes and verify GitHub's latest stable release. Check About from a previous installed version and the new version. Exercise failed and interrupted upgrades before recommending automatic installation.
 
 ## Per-user installation and testing
 
