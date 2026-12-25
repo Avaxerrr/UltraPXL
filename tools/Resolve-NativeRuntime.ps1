@@ -30,7 +30,7 @@ function Test-Imports($file, [switch]$Raw) {
     }
 }
 if ($Setup) { Test-Imports $Setup; return }
-foreach ($file in 'UltraPXL.exe','video/mpv.exe','video/ffmpeg.exe') { Test-Imports "$Release/$file" }
+foreach ($file in 'UltraPXL.exe','video/mpv.exe','video/ffmpeg.exe','video/vulkan-1.dll') { Test-Imports "$Release/$file" }
 foreach ($file in @("$Release/raw/libraw.dll","$Release/raw/libraw-parallel.dll") + @($dlls.Values)) {
     Test-Imports $file -Raw
 }

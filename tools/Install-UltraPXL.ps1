@@ -23,6 +23,7 @@ $extensions = @(
 )
 $runtime = @('raw\libraw.dll','raw\COPYRIGHT','raw\LICENSE.LGPL','raw\LICENSE.CDDL','raw\SOURCE.txt')
 $video = @('video\mpv.exe','video\Copyright','video\LICENSE.GPL','video\SOURCE.txt')
+$loader = @('video\vulkan-1.dll','video\VulkanRT-License.txt')
 $parallel = 'raw\libraw-parallel.dll'
 $scriptFile = 'Install-UltraPXL.ps1'
 $uninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\UltraPXL'
@@ -100,7 +101,7 @@ function Remove-OwnedItems($Receipt) {
         if ($empty) { $root.DeleteSubKey($path, $false) }
     }
 
-    foreach ($name in (@('UltraPXL.exe', $scriptFile, $parallel, 'LICENSE', 'THIRD-PARTY.txt', 'StartMenu') + $runtime + $video)) {
+    foreach ($name in (@('UltraPXL.exe', $scriptFile, $parallel, 'LICENSE', 'THIRD-PARTY.txt', 'StartMenu') + $runtime + $video + $loader)) {
         $file = if ($name -eq 'StartMenu') { $shortcut } else { Join-Path $destination $name }
         $hash = $Receipt.Files.$name
         if (!$hash -or !(Test-Path -LiteralPath $file -PathType Leaf)) { continue }
@@ -154,7 +155,10 @@ function Install-Viewer([bool]$Associations) {
         $files += $runtime
         if (Test-Path -LiteralPath (Join-Path $Source $parallel)) { $files += $parallel }
     }
-    if (Test-Path -LiteralPath (Join-Path $Source 'video\mpv.exe')) { $files += $video }
+    if (Test-Path -LiteralPath (Join-Path $Source 'video\mpv.exe')) {
+        $files += $video
+        if (Test-Path -LiteralPath (Join-Path $Source 'video\vulkan-1.dll')) { $files += $loader }
+    }
     $hostName = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }
     $powerShellPath = (Get-Item -LiteralPath (Join-Path $PSHOME $hostName)).FullName
     $entries = Get-Entries $version $Associations $powerShellPath

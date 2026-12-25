@@ -38,6 +38,7 @@ if ($LASTEXITCODE -or (Get-FileHash -LiteralPath (Join-Path $work 'mpv.exe')).Ha
     throw 'Could not verify extracted mpv.exe.'
 }
 Remove-Item -LiteralPath (Join-Path $work $archive)
+& "$PSScriptRoot/Install-VulkanLoader.ps1" -Directory $work
 @(
     'Optional third-party mpv Windows x64 player. Separate from UltraPXL.'
     $url

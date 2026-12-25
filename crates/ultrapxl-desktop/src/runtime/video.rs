@@ -144,8 +144,19 @@ fn run(
         return Ok(());
     }
     let (mut server, client) = pipe().map_err(|_| FAILED)?;
-    let player = TrackedChild::spawn(player_command()
-        .map_err(|_| MISSING)?
+    let mut command = player_command().map_err(|_| MISSING)?;
+    // Hosted Windows workers may have neither a speaker nor a physical GPU.
+    // Keep a real video surface, decoder and audio clock for the IPC tests.
+    #[cfg(test)]
+    if std::env::var_os("ULTRAPXL_TEST_WARP").is_some() {
+        command.args([
+            "--ao=null",
+            "--vo=gpu",
+            "--gpu-context=d3d11",
+            "--d3d11-warp=yes",
+        ]);
+    }
+    let player = TrackedChild::spawn(command
         .stdin(Stdio::from(client))
         .stdout(Stdio::null())
         .stderr(Stdio::null())

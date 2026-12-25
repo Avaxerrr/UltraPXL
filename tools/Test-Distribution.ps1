@@ -30,8 +30,9 @@ try {
     $allowed=@('UltraPXL.exe','UltraPXL.portable','THIRD-PARTY.txt','LICENSE','PRIVACY.md',
         'raw/vcruntime140.dll','raw/vcruntime140_1.dll','raw/msvcp140.dll','raw/vcomp140.dll',
         'raw/libraw.dll','raw/libraw-parallel.dll','raw/LICENSE.LGPL','raw/LICENSE.CDDL','raw/SOURCE.txt','raw/COPYRIGHT',
-        'video/ffmpeg.exe','video/mpv.exe','video/COPYING.GPLv3','video/FFmpeg.txt','video/LICENSE.GPL','video/Copyright','video/SOURCE.txt')
+        'video/vulkan-1.dll','video/VulkanRT-License.txt','video/ffmpeg.exe','video/mpv.exe','video/COPYING.GPLv3','video/FFmpeg.txt','video/LICENSE.GPL','video/Copyright','video/SOURCE.txt')
     $actual=@(Get-ChildItem -LiteralPath $portable -File -Recurse -Force | ForEach-Object { [IO.Path]::GetRelativePath($portable,$_.FullName).Replace('\','/') })
+    & "$PSScriptRoot/Install-VulkanLoader.ps1" -Directory "$portable/video" -VerifyOnly
     if (Compare-Object $allowed $actual) {throw 'Unexpected portable contents'}
     if ((Get-Item -LiteralPath "$portable/UltraPXL.exe").VersionInfo.ProductVersion -ne $Version) { throw 'Wrong portable version' }
     if ($PreviousSetup) {
@@ -51,6 +52,13 @@ try {
     foreach($item in $allowed | Where-Object {$_ -ne 'UltraPXL.portable'}) {
         if((Get-FileHash -LiteralPath "$installed/$item").Hash -ne (Get-FileHash -LiteralPath "$portable/$item").Hash) {throw "Payload mismatch $item"}
     }
+    # Launch only after the installed files match the archive. Decode a frame
+    # using both bundled tools without opening a device or requesting audio.
+    $fixture = Join-Path $PSScriptRoot '../crates/ultrapxl-image/tests/fixtures/grid.png'
+    & "$installed/video/mpv.exe" --no-config --ao=null --vo=null --frames=1 -- $fixture | Out-Null
+    if ($LASTEXITCODE) { throw "Installed mpv failed with exit $LASTEXITCODE" }
+    & "$portable/video/ffmpeg.exe" -nostdin -loglevel error -i $fixture -frames:v 1 -f null -
+    if ($LASTEXITCODE) { throw "Portable FFmpeg failed with exit $LASTEXITCODE" }
     $null=Invoke-PackageAction verify
     $null=Invoke-PackageAction repair
     $null=Invoke-PackageAction verify

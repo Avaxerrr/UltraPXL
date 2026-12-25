@@ -38,7 +38,7 @@ Open JPEG, PNG, WebP, GIF, TIFF, HEIC, AVIF, JPEG XL, SVG, camera RAW, MP4, MKV,
 
 ## Lightweight for everyday viewing
 
-UltraPXL uses Rust, Win32 and Direct2D. The preview viewer executable is about **15.7 MiB**. The complete Windows payload is about **247 MiB** before installer maintenance files, mostly separate media engines. Browsing a folder of photos doesn't start a video player or an export process.
+UltraPXL uses Rust, Win32 and Direct2D. The preview viewer executable is about **15.7 MiB**. The complete Windows payload is about **248 MiB** before installer maintenance files, mostly separate media engines. Browsing a folder of photos doesn't start a video player or an export process.
 
 - Nearby images preload in the background. Under memory pressure UltraPXL reduces that work first, preserving full-resolution inspection and folder order.
 - A 50 MP photo alone can require about 191 MiB for a single decoded buffer. Large images, video and exports require more memory than an idle window.

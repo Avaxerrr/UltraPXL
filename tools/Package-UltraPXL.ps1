@@ -24,17 +24,18 @@ $files = [ordered]@{
     'PRIVACY.md' = Join-Path $graph.workspace_root 'PRIVACY.md'
 }
 if ($Full) {
+    & "$PSScriptRoot/Install-VulkanLoader.ps1" -Directory "$release/video" -VerifyOnly
     $runtime = & "$PSScriptRoot/Resolve-NativeRuntime.ps1" -Release $release
     foreach ($name in $runtime.Keys) { $files["raw/$name"] = $runtime[$name] }
     foreach ($file in 'libraw.dll','libraw-parallel.dll') {
         if (!(Test-Path -LiteralPath (Join-Path $release "raw\$file") -PathType Leaf)) { throw "Missing $file" }
     }
-    foreach ($file in 'mpv.exe','ffmpeg.exe','Copyright','LICENSE.GPL','SOURCE.txt','COPYING.GPLv3','FFmpeg.txt') {
+    foreach ($file in 'mpv.exe','ffmpeg.exe','vulkan-1.dll','VulkanRT-License.txt','Copyright','LICENSE.GPL','SOURCE.txt','COPYING.GPLv3','FFmpeg.txt') {
         $files["video/$file"] = (Get-Item -LiteralPath (Join-Path $release "video\$file")).FullName
     }
     $files['UltraPXL.portable'] = Join-Path $PSScriptRoot 'UltraPXL.portable'
 } else {
-    foreach ($name in 'Install-Editor.ps1','Install-Video.ps1','Install-UltraPXL.ps1') {
+    foreach ($name in 'Install-Editor.ps1','Install-Video.ps1','Install-VulkanLoader.ps1','Install-UltraPXL.ps1') {
         $files[$name] = Join-Path $PSScriptRoot $name
     }
 }

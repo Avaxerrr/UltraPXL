@@ -96,7 +96,11 @@ if ($LASTEXITCODE -or !$tests) { throw 'Test build failed.' }
 $test = Join-Path $dir 'audio-test.exe'
 Copy-Item -LiteralPath $tests.executable -Destination $test
 $runtime = New-Item -ItemType Directory -Path (Join-Path $dir 'video')
-Copy-Item -LiteralPath $mpv.FullName -Destination $runtime.FullName
+$playerFiles = @('mpv.exe')
+if (Test-Path -LiteralPath "$($mpv.DirectoryName)/vulkan-1.dll") { $playerFiles += 'vulkan-1.dll' }
+foreach ($file in $playerFiles) {
+    Copy-Item -LiteralPath (Join-Path $mpv.DirectoryName $file) -Destination $runtime.FullName
+}
 $original = $env:ULTRAPXL_ANALYSIS
 $local = $env:LOCALAPPDATA
 try {
@@ -109,7 +113,8 @@ try {
 } finally {
     $env:LOCALAPPDATA = $local
     $env:ULTRAPXL_ANALYSIS = $original
-    Remove-Item -LiteralPath $test,(Join-Path $runtime.FullName 'mpv.exe')
+    Remove-Item -LiteralPath $test
+    foreach ($file in $playerFiles) { Remove-Item -LiteralPath (Join-Path $runtime.FullName $file) }
 }
 
 

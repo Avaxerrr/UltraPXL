@@ -66,15 +66,17 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
-      - run: cargo test --workspace --release --locked
       - run: cargo build --release --workspace --locked
       - name: Prepare complete media runtimes
         shell: pwsh
         run: |
           ./tools/Install-LibRaw.ps1 -Parallel
           ./tools/Prepare-Media.ps1
+      - run: cargo test --workspace --release --locked
       - name: Check media and editing
         shell: pwsh
+        env:
+          ULTRAPXL_TEST_WARP: '1'
         run: |
           $ffmpeg = (Resolve-Path target/release/video/ffmpeg.exe).Path
           ./tools/Test-Video.ps1 -FFmpeg $ffmpeg

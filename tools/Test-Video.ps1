@@ -50,7 +50,11 @@ if ($LASTEXITCODE -or !$tests) { throw 'Test build failed.' }
 $test = Join-Path $dir 'video-test.exe'
 Copy-Item -LiteralPath $tests.executable -Destination $test
 $runtime = New-Item -ItemType Directory -Path (Join-Path $dir 'video')
-Copy-Item -LiteralPath $mpv.FullName -Destination $runtime.FullName
+$playerFiles = @('mpv.exe')
+if (Test-Path -LiteralPath "$($mpv.DirectoryName)/vulkan-1.dll") { $playerFiles += 'vulkan-1.dll' }
+foreach ($file in $playerFiles) {
+    Copy-Item -LiteralPath (Join-Path $mpv.DirectoryName $file) -Destination $runtime.FullName
+}
 $original = $env:ULTRAPXL_VIDEO_DIR
 $oldRounds = $env:ULTRAPXL_SWITCH_ROUNDS
 try {
@@ -61,7 +65,7 @@ try {
     if ($run.ExitCode) { throw "Playback check failed in $dir." }
     # Preserve the gallery and reports without accumulating player copies.
     Remove-Item -LiteralPath $test
-    Remove-Item -LiteralPath (Join-Path $runtime.FullName 'mpv.exe')
+    foreach ($file in $playerFiles) { Remove-Item -LiteralPath (Join-Path $runtime.FullName $file) }
     [IO.Directory]::Delete($runtime.FullName, $false)
     Write-Output "Silent mixed gallery and test reports in $dir"
 } finally {
