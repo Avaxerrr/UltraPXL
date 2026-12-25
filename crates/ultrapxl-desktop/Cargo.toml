@@ -41,4 +41,4 @@ windows-sys = { version = "0.61.2", features = [
 winresource = { version = "0.1", default-features = false }
 
 [dev-dependencies]
-moxcms = "0.8.2"
+moxcms = "0.9.3"
