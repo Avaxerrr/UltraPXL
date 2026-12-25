@@ -25,6 +25,7 @@ public static class UltraPxlInputTest {
     static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
     [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
     [DllImport("user32")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32")] static extern short GetAsyncKeyState(int key);
     [StructLayout(LayoutKind.Sequential)]
     struct IO { public ulong reads, writes, other, bytesRead, bytesWritten, otherBytes; }
     [DllImport("kernel32", SetLastError=true)]
@@ -89,6 +90,17 @@ public static class UltraPxlInputTest {
         return text.ToString();
     }
     public static void Send(IntPtr hwnd, int pid, uint msg, int key = 0, int flags = 0) {
+        // WM_KEYDOWN supplies the key, but the viewer resolves Ctrl and Shift
+        // separately. A held modifier on the desktop can turn F7 into Ctrl+F7.
+        // Wait only before the first press, never between repeats or on keyup.
+        if (msg == 0x100 && flags == 1) {
+            var wait = System.Diagnostics.Stopwatch.StartNew();
+            while (GetAsyncKeyState(0x11) < 0 || GetAsyncKeyState(0x10) < 0) {
+                if (wait.ElapsedMilliseconds >= 5000)
+                    throw new TimeoutException("Ctrl or Shift held during the shortcut test");
+                System.Threading.Thread.Sleep(50);
+            }
+        }
         int owner;
         IntPtr result;
         GetWindowThreadProcessId(hwnd, out owner);
