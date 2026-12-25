@@ -2,7 +2,7 @@
 
 [Project home](README.md) · [Architecture](docs/architecture.md) · [Verification](docs/verification.md) · [Changelog](CHANGELOG.md)
 
-UltraPXL is a Windows photo viewer licensed under the [MIT License](LICENSE). By submitting a contribution, you agree to license your original work under the same terms. Identify any third-party code or assets you include and provide their source and license.
+UltraPXL is a Windows media viewer licensed under the [MIT License](LICENSE). By submitting a contribution, you agree to license your original work under the same terms. Identify any third-party code or assets you include and provide their source and license.
 
 ## Build on Windows
 
@@ -21,7 +21,7 @@ Launch `.\target\release\UltraPXL.exe` without arguments for an empty window. To
 
 The same optional runtime enables [audio playback](docs/interface.md#audio-playback). For the generated [audio checks](docs/verification.md#local-audio-playback), run `.\tools\Test-Audio.ps1 -FFmpeg 'C:\Tools\ffmpeg.exe'` in PowerShell 7 with a recent full FFmpeg build. The test writes synthetic fixtures under `target`, routes test tones to null or file output and checks rapid closes of the release viewer using digital silence. Add `-EnduranceSeconds 300` to log a silent playback run, or `-ExtraFormats 'C:\Samples\Audio'` to include your own seekable APE, TAK, MPC and AMR samples longer than three seconds in the null-output test. Keep generated files and external samples out of the distribution.
 
-For Windows x64, build the release and install 7-Zip. Run the [video setup script](tools/Install-Video.ps1) once from this checkout. In a portable preview run `.\Install-Video.ps1` from the extracted directory before installing or copying the viewer. Use `-SevenZip` to specify a different 7z.exe path and `-Release` to point to another built folder.
+For Windows x64, build the release and install 7-Zip. Run the [video setup script](tools/Install-Video.ps1) once from this checkout for playback alone, or run `./tools/Prepare-Media.ps1` for both playback and editing after building the viewer. In a portable preview run `.\Install-Video.ps1` from the extracted directory before installing or copying the viewer. Use `-SevenZip` to specify a different 7z.exe path and `-Release` to point to another built folder.
 
 ```powershell
 .\tools\Install-Video.ps1
@@ -32,7 +32,7 @@ The second command is optional. It needs FFmpeg with the encoders in the script.
 
 Setup checks SHA-256 for a pinned [mpv Windows build](https://github.com/zhongfly/mpv-winbuild/releases/tag/2026-12-21-af4a2cd749), its executable and two upstream notices. Keep the entire `video` folder beside UltraPXL. Close the viewer and move that folder aside to remove or replace it. The installer copies a prepared folder and records the files for removal. Explorer registration continues to advertise image extensions only.
 
-The portable packager includes the setup script and leaves the third-party executable out of the ZIP. UltraPXL uses the [mpv JSON interface](https://mpv.io/manual/master/#json-ipc) of a separate program. The [upstream copyright file](https://github.com/mpv-player/mpv/blob/af4a2cd749/Copyright) describes GPL-2.0-or-later as the default. Treat this build as GPL software. Review corresponding source, dependency licenses and notices before any redistribution. The local setup is for end users and testing.
+The minimal preview includes the setup script and omits the third-party player. Complete packages include the pinned player. UltraPXL uses the [mpv JSON interface](https://mpv.io/manual/master/#json-ipc) of a separate program. The [upstream copyright file](https://github.com/mpv-player/mpv/blob/af4a2cd749/Copyright) describes GPL-2.0-or-later as the default. Treat this build as GPL software. Review corresponding source, dependency licenses and notices before any redistribution. The local setup is for end users and testing.
 
 ### Quick Edit setup
 
@@ -45,7 +45,7 @@ For video and audio editing and optional image encoders, install a trusted stand
 
 The [local setup script](tools/Install-Editor.ps1) copies the supplied executable, optionally checks its digest with `-Sha256` before running it, and verifies its `-version` response. It makes no downloads. Use a full static build with your chosen codecs and filters. The script copies no supporting DLLs. Available encoders vary by build. Run `.\target\release\video\ffmpeg.exe -hide_banner -encoders` to inspect a local installation. Run `.\tools\Test-Editor.ps1` from the checkout to check native editing with generated silent media or use `-PhotoOnly` without optional runtimes. For upgrades, close UltraPXL and move the old `video\ffmpeg.exe` aside first.
 
-The ZIP packager and per-user installer both exclude FFmpeg. Run the setup script separately after installation with `-Release` pointing to the folder containing the installed `UltraPXL.exe`. Remove the local FFmpeg copy separately when uninstalling. Retain the source and notices for your build and review its license, codec dependencies and distribution terms before sharing a runtime.
+The minimal ZIP and legacy PowerShell installer exclude FFmpeg. Both complete editions include the pinned FFmpeg executable. Run the setup script separately after installation with `-Release` pointing to the folder containing the installed `UltraPXL.exe`. Remove the local FFmpeg copy separately when uninstalling. Retain the source and notices for your build and review its license, codec dependencies and distribution terms before sharing a runtime.
 
 ### Camera RAW setup
 
@@ -57,7 +57,7 @@ pwsh -NoProfile -File .\tools\Install-LibRaw.ps1
 
 For faster development, add `-Parallel` to the setup command. This also builds `libraw-parallel.dll` from the same source using Visual Studio x64 C++ tools. UltraPXL normally uses up to four threads. It can use eight with at least 12 available logical processors, 8 GiB each of available RAM and commit headroom, and memory load below 75%. Parallel development can temporarily use more RAM. Without the optional DLL or the Microsoft OpenMP runtime, UltraPXL uses the stock DLL. To switch back to the stock implementation, close UltraPXL and move `libraw-parallel.dll` out of `raw`.
 
-Keep the `raw` directory beside `UltraPXL.exe` when copying the viewer. LibRaw loads on demand and needs the Microsoft Visual C++ runtime. The app also works without it. In that case Windows handles camera formats where a suitable codec is installed.
+Keep the `raw` directory beside `UltraPXL.exe` when copying the viewer. LibRaw loads on demand and needs the Microsoft Visual C++ runtime. Full packages include the matching CRT and OpenMP dependencies in `raw`. Development builds can use system copies. The app also works without it. In that case Windows handles camera formats where a suitable codec is installed.
 
 For details on camera previews and development, see [Camera RAW](docs/formats.md#camera-raw).
 
@@ -99,30 +99,53 @@ Expand-Archive -LiteralPath .\target\UltraPXL-preview.zip -DestinationPath .\tar
 .\tools\Test-UltraPXL.ps1 -Executable .\target\preview\UltraPXL.exe -Features -Rounds 1
 ```
 
-The archive includes the viewer, installer, `LICENSE`, `THIRD-PARTY.txt` and the optional `raw` runtime and its notices. It uses an explicit list of files. The inventory includes build dependencies, Cargo license fields and top-level notice texts from the locked Windows dependency graph. Review missing texts, bundled native code, assets and nested notices separately [before publication](#before-publication).
+The minimal archive includes the viewer, legacy installer, `LICENSE`, `THIRD-PARTY.txt` and the optional `raw` runtime and its notices. It uses an explicit list of files. The inventory includes build dependencies, Cargo license fields and top-level notice texts from the locked Windows dependency graph. Review missing texts, bundled native code, assets and nested notices separately [before publication](#before-publication).
 
 The `alloc-stdlib 0.2.4` crate archive omits its top-level license. The [license at its source revision](https://github.com/dropbox/rust-alloc-no-stdlib/blob/ae42d22078b98549e987d2f03d12df7b984fde47/LICENSE) matches the text included under `alloc-no-stdlib 2.0.4` in `THIRD-PARTY.txt` byte for byte. Recheck this when updating either dependency.
 
 ## Publish a Windows release
 
-The [Windows release workflow](.github/workflows/release.yml) separates testing from publishing. A regular push to `main` does not publish a release.
-
-1. Update the versions in the three crate manifests and refresh `Cargo.lock`. Update the changelog, README and product guide. Run the [Windows checks](#set-up-a-checkout) and review the [publication checklist](#before-publication).
-2. Push the reviewed commit to GitHub. For a dry run choose **Actions → Windows release → Run workflow** on that commit’s branch. Download the `windows-x64` artifact to inspect the tested ZIP and its checksum. Manual runs never publish.
-3. To publish, create an annotated tag on the reviewed commit and push that tag. For version 0.1.26, with the reviewed commit checked out, use the following commands.
+Build both packages from a reviewed checkout with PowerShell 7.2 or newer. Use the matching SetupWeave checkout with support for eight association groups, internal hyphens, `primary_name` and `upgrade --silent --wait-for-close`. The installer is a separate workspace. Set its location explicitly when it is not a sibling of this project.
 
 ```powershell
-git tag -a v0.1.26 -m "UltraPXL 0.1.26"
-git push origin refs/tags/v0.1.26
+.\tools\New-Distribution.ps1 -SetupWeave ..\SetupWeave -OutputDirectory .\target\dist\local
+.\tools\Test-Distribution.ps1 -Directory .\target\dist\local
 ```
 
-Use a new `vMAJOR.MINOR.PATCH` tag matching the desktop crate for each release. The Windows job checks the version, builds and tests the locked workspace, prepares LibRaw, then runs the installer and viewer checks against the extracted ZIP. A separate publish job verifies the checksum, checks for a newer or equal release and publishes the two files using GitHub’s built-in token. Only the publish job requests `contents: write`.
+The [distribution script](tools/New-Distribution.ps1) builds locked binaries, supplies the viewer icon and version to SetupWeave, and checks the packaged runtimes. Install 7-Zip before building from a fresh checkout. The initial build needs network access to get pinned third-party downloads. The two resulting packages run offline. The installer defaults to photo registration and offers six groups. The portable marker stays out of the installed copy. Each build needs a new output directory.
 
-Verify the ZIP and `.sha256` attachments on [Releases](https://github.com/Avaxerrr/UltraPXL/releases). Use **About UltraPXL → Check for updates** on the released build and on an older build with update support. The first should report a match and the second should offer the newer version.
+Build from the checkout root so Cargo reads the x64 static CRT configuration. Full packages use [native dependency checks](tools/Resolve-NativeRuntime.ps1) to reject an unexpected VC++ import in the viewer, setup or media tools. The build uses the Visual Studio x64 Redist folder for the RAW DLLs. Review [Microsoft redistribution terms](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files?view=msvc-170) and refresh the toolset for each release.
+
+The [distribution test](tools/Test-Distribution.ps1) checks hashes, the portable inventory, equivalent installed files, both install scopes, shared shortcuts, repair, removal, portable settings and ordered browsing. Pass `-PreviousSetup` with a trusted previous SetupWeave installer to test the silent upgrade path. The test uses a disposable hive and temp folders. Test only trusted packages. Setup's sandbox redirects setup operations and does not isolate executable code.
+
+### Signing and verification
+
+The online updater trusts the public point in [update-key.hex](tools/update-key.hex). The corresponding release authority stays offline. The [signing tool](tools/Sign-Update.ps1) protects the private key with Windows DPAPI for the current user outside the repository. Preserve access to the signing profile and a tested secure recovery backup. Copying the encrypted file to another account will not restore access. Never expose private key material to a pull request, build log or release asset.
+
+For an independent fork, configure your own repository URLs, product ID, update endpoint and public key before shipping the first build. Use `Sign-Update.ps1 -Initialize` with new `-PublicKey` and `-KeyPath` locations. It refuses to replace an existing key. Do not change the key on an existing channel without migrating clients.
+
+On the release machine, build with `-Sign` to create a detached installer signature. With the review complete, verify the files against a trusted checkout.
+
+```powershell
+.\tools\New-Distribution.ps1 -OutputDirectory .\target\dist\candidate -Sign
+.\tools\Test-Distribution.ps1 -Directory .\target\dist\candidate -Version 0.2.0 -Signed
+$env:ULTRAPXL_TEST_SETUP = (Resolve-Path .\target\dist\candidate\UltraPXL-0.2.0-Setup-x64.exe).Path
+cargo test -p ultrapxl-desktop --locked release_signer_matches_updater -- --ignored
+```
+
+The updater expects `vMAJOR.MINOR.PATCH` and matching asset names. The UTF-8 signature record contains the domain `UltraPXL-Windows-x64-v1`, version, decimal byte count and lowercase SHA-256 separated by single spaces, followed by a space and the hex P-256 signature (fixed-width r and s, SHA-256). This is independent of Windows Authenticode. The ZIP has a SHA-256 file and is updated manually.
+
+### GitHub release checks
+
+1. Keep all three crate versions, lockfile, README, changelog and tests together. Run the [Windows checks](#set-up-a-checkout) and [publication checklist](#before-publication).
+2. Run [Windows release](.github/workflows/release.yml) manually on the reviewed branch. With no external SetupWeave source, CI validates the portable build. Configure repository variables `SETUPWEAVE_REPOSITORY` (owner/repository, readable by Actions) and `SETUPWEAVE_REVISION` (reviewed full commit SHA) for hosted installer checks. Keep the release signing key off the runner.
+3. Once approved, tag the exact commit with the matching version and validate both packages. The workflow only reads repository content. A tag alone cannot publish an unreviewed binary.
+4. Prepare a draft release containing the verified setup, its `.sig`, the portable ZIP, both `.sha256` files, corresponding source and required notices. Complete the distribution review for mpv, FFmpeg, their enabled dependencies, LibRaw and SetupWeave, including its dependency notices. Links to upstream projects alone are not a complete source archive.
+5. After publication, verify GitHub's latest stable release and both downloads. Check About from a previous installed version and the new version. Exercise failed and interrupted upgrades before recommending automatic installation.
 
 ## Per-user installation and testing
 
-The [optional installer](tools/Install-UltraPXL.ps1) accepts a Windows x64 release folder. Include the script next to `UltraPXL.exe` in the portable ZIP. From a checkout it defaults to `target\release`. In the extracted ZIP run the same commands without the `tools\` prefix. Use 64-bit PowerShell with script execution allowed by your local policy.
+The [legacy PowerShell installer](tools/Install-UltraPXL.ps1) accepts a Windows x64 release folder. This script ships in the minimal preview only. For the complete edition use SetupWeave. Remove a legacy installation with its own uninstaller before switching to SetupWeave. From a checkout it defaults to `target\release`. In the extracted ZIP run the same commands without the `tools\` prefix. Use 64-bit PowerShell with script execution allowed by your local policy.
 
 ```powershell
 # Choose one install command.

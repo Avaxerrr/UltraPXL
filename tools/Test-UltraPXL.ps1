@@ -378,7 +378,15 @@ function Test-UltraPxlEndurance {
 $tempName = 'ultrapxl-check-' + [guid]::NewGuid().ToString('N')
 $temp = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) $tempName)
 try {
-    $settings = New-Item -ItemType Directory -Path (Join-Path $temp.FullName 'UltraPXL')
+    $parent = Split-Path -Parent $exe
+    if (Test-Path -LiteralPath (Join-Path $parent 'UltraPXL.portable')) {
+        # Only use a fresh, disposable extraction for portable tests.
+        $data = Join-Path $parent 'Data'
+        if (Test-Path -LiteralPath $data) { throw 'Portable Data already exists. Test a fresh extraction.' }
+        $settings = New-Item -ItemType Directory -Path $data
+    } else {
+        $settings = New-Item -ItemType Directory -Path (Join-Path $temp.FullName 'UltraPXL')
+    }
     $ini = Join-Path $settings.FullName 'window.ini'
     if ($Endurance) {
         Test-UltraPxlEndurance

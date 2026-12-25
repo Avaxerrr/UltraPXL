@@ -1,51 +1,55 @@
 # UltraPXL
 
-**A fast, lightweight photo viewer for Windows, written in Rust.**
+**A native Windows viewer for photos, video and music, with quick edits built in.**
 
-UltraPXL brings the simplicity of classic Windows Photo Viewer to a modern interface. Open a photo and browse its folder without importing a library.
+Open a folder and start browsing. Compare two shots at full resolution, scrub a video to find a frame, or listen to an album while you work. UltraPXL works offline without an account, a library import or a background indexing service.
 
-[Get started](#get-started) · [Features](#features) · [Documentation](#documentation) · [Contributing](CONTRIBUTING.md)
+**Windows 10 and 11 x64** · [Get started](#get-started) · [Formats](docs/formats.md) · [Keyboard shortcuts](docs/interface.md#input-defaults) · [Privacy](PRIVACY.md)
 
-![UltraPXL in dark mode displaying the center of the Milky Way with its compact photo toolbar and zoom controls](docs/screenshots/viewer.png)
+![UltraPXL displaying the center of the Milky Way with its compact photo toolbar and zoom controls](docs/screenshots/viewer.png)
 
 *Image credit — [NASA/JPL-Caltech, Stars Gather in “Downtown” Milky Way](https://www.jpl.nasa.gov/news/stars-gather-in-downtown-milky-way/).*
 
-## Features
-
-- **Speed** — Hold **←** or **→** to browse in order while UltraPXL preloads nearby photos.
-- **Efficiency** — When memory runs low, UltraPXL scales back preloading and keeps the current photo at full resolution.
-- **Image fidelity** — Inspect actual pixels with **Ctrl+1** or compare photos side by side with **C**. Viewing and rotating leave the originals untouched.
-
-## Supported formats
-
-JPEG, PNG, WebP, GIF, TIFF, HEIC, AVIF, JPEG XL, camera RAW, and more. See [format support and limits](docs/formats.md) for animations, HDR, and preview-only formats.
-
 ## Get started
 
-**0.1.26 preview · Windows 10 and 11 x64**
+**0.2.0 preview** · [Windows releases](https://github.com/Avaxerrr/UltraPXL/releases) · [Build from source](CONTRIBUTING.md#build-on-windows)
 
-Download the Windows ZIP from [Releases](https://github.com/Avaxerrr/UltraPXL/releases) and extract the entire folder, or [build from source](CONTRIBUTING.md#build-on-windows).
+Until the first release is published, use the source build. Both complete editions include RAW decoding, playback and editing tools.
 
-Run `UltraPXL.exe` and drop in a photo. Double-click to fit the image, press **Ctrl+,** for [photo, video and audio settings](docs/interface.md#settings), press **F1** for shortcuts, or open [⋯ → About UltraPXL](docs/interface.md#about-and-updates) to check for updates.
+| Edition | How to run it | Settings and updates |
+| --- | --- | --- |
+| **Setup** | Run `UltraPXL-0.2.0-Setup-x64.exe`. Choose **Just me** or **All users**, shortcuts and **Open with** file types. | Each account has its own settings. Just me supports verified updates on exit. All users requires an administrator to install and update. |
+| **Portable** | Extract all of `UltraPXL-0.2.0-Portable-x64.zip` to a writable folder and run `UltraPXL.exe`. | Settings stay in the adjacent `Data` folder. Updates are manual. |
 
-## Quick Edit in the development build
+Both downloads include the runtime files needed for camera RAW. Keep the `raw` and `video` folders beside the viewer. To change install scope, uninstall the previous copy first. Your personal settings stay in place.
 
-Open a local photo, video or track and select the pencil or press **Ctrl+Shift+E**. [Quick Edit](docs/interface.md#quick-edit) can crop, adjust and mark up a photo, trim a recording, extract sound or export a different format. **Save edits** writes a small `.upxl` project that needs the original. **Export** makes an independent copy. For audio, video and some image outputs, see the [optional FFmpeg setup](CONTRIBUTING.md#quick-edit-setup).
+Drag a file into the window or press **Ctrl+O**. Use **F1** for shortcuts and **Ctrl+,** for settings. File associations never remove features. Windows leaves default app choices to you.
 
-## Audio playback in the development build
+## One window for your media
 
-Open a song or drop several tracks into UltraPXL. The [audio player](docs/interface.md#audio-playback) uses the same [optional mpv setup](CONTRIBUTING.md#video-setup) as video. It builds a queue without importing a library and keeps playing when minimized. Press **Q** for the queue, **Ctrl+F** to search, **Ctrl+S** to save a playlist, **E** for the equalizer, **L** for lyrics and **F8** for the mini player. See [audio formats and playlist limits](docs/formats.md#local-audio).
+| | What you can do |
+| --- | --- |
+| [Photos](docs/interface.md#browsing-a-folder) | Hold **←** or **→** to browse in order. Press **Ctrl+1** for actual pixels or **C** to compare two images with linked zoom and pan. Inspect colors, EXIF and a histogram. |
+| [Video](docs/interface.md#video-playback) | Hover or drag the timeline to preview frames. Switch tracks, adjust subtitles, loop a section or use **F8** for picture in picture. First playback starts muted. Press **M** for sound. |
+| [Audio](docs/interface.md#audio-playback) | Drop tracks or a local playlist. Press **Q** for the queue, **E** for the equalizer, **L** for lyrics and **F8** for the mini player. Music continues when minimized. |
+| [Quick Edit](docs/interface.md#quick-edit) | Press **Ctrl+Shift+E** to crop and adjust a photo, mark up a screenshot, trim a clip or extract audio. **Save edits** keeps a small `.upxl` project tied to the original. **Export** writes a separate file. |
 
-## Video playback in the development build
+Open JPEG, PNG, WebP, GIF, TIFF, HEIC, AVIF, JPEG XL, SVG, camera RAW, MP4, MKV, WebM, MP3, FLAC, WAV and more. [Format notes](docs/formats.md) cover codec combinations, preview-only formats and hardware limits.
 
-Build from this checkout and run `.\tools\Install-Video.ps1` once to add the [optional mpv player](CONTRIBUTING.md#video-setup). Keep the `video` folder beside `UltraPXL.exe`. This feature is newer than the 0.1.26 download.
+## Lightweight for everyday viewing
 
-Open or drop a [local video](docs/formats.md#local-video). Playback starts muted on first use. Press **M** for sound, **Space** to pause or replay, **J / L** to seek and **Left / Right** to browse the folder. Hover over the timeline to preview a frame or drag to scrub. Click elapsed time for milliseconds, right-click a circular arrow to set the skip interval, hover over the speaker for volume and click the speed label to enter a precise rate. Copy a frame with **Ctrl+C** or save it with **Ctrl+S**. Press **F8** for picture in picture or **Q** to mark a repeating segment. The **⋯** menu includes chapters, subtitle appearance, timing adjustments, decoder selection, optional resume, continuous playback and [picture controls](docs/interface.md#video-playback).
+UltraPXL uses Rust, Win32 and Direct2D. The preview viewer executable is about **15.7 MiB**. The complete Windows payload is about **247 MiB** before installer maintenance files, mostly separate media engines. Browsing a folder of photos doesn't start a video player or an export process.
 
-## Documentation
+- Nearby images preload in the background. Under memory pressure UltraPXL reduces that work first, preserving full-resolution inspection and folder order.
+- A 50 MP photo alone can require about 191 MiB for a single decoded buffer. Large images, video and exports require more memory than an idle window.
+- On one Windows machine, a ten-photo forward-and-back test measured about **101 ms** median wait plus Fit drawing time across 57 selections, including images up to 90 MP. [See the method, memory use and limits](docs/verification.md#distribution-preview).
 
-[Controls and settings](docs/interface.md#input-defaults) · [Color management](docs/color-management.md) · [Architecture](docs/architecture.md) · [Performance tests](docs/verification.md) · [Changelog](CHANGELOG.md)
+## Privacy and control
 
-## License
+No ads, usage analytics, media uploads or account requirement. The **Just me** installation checks GitHub for updates. Switch to manual checks in **More → About UltraPXL**. All users and portable copies check only when asked. [What stays local and when the app connects](PRIVACY.md).
 
-[MIT](LICENSE). Third-party components retain their own licenses.
+## Project
+
+[Contributing](CONTRIBUTING.md) · [Architecture](docs/architecture.md) · [Color management](docs/color-management.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+
+UltraPXL is [MIT licensed](LICENSE). Thanks to the developers of [LibRaw](https://www.libraw.org/), [mpv](https://mpv.io/), [FFmpeg](https://ffmpeg.org/) and the Rust libraries behind the viewer. Third-party programs and libraries retain their own licenses. The Windows setup uses SetupWeave.

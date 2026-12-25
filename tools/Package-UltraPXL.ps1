@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 # Assemble a local preview from the locked Windows x64 release.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$OutputPath)
+param([Parameter(Mandatory)][string]$OutputPath, [switch]$Full)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
@@ -21,10 +21,22 @@ if ($exe.VersionInfo.ProductVersion -ne $version -or $exe.VersionInfo.ProductNam
 $files = [ordered]@{
     'UltraPXL.exe' = $exe.FullName
     'LICENSE' = (Get-Item -LiteralPath (Join-Path $graph.workspace_root 'LICENSE')).FullName
-    # Fetch the third-party player separately. Do not redistribute a local copy.
-    'Install-Editor.ps1' = Join-Path $PSScriptRoot 'Install-Editor.ps1'
-    'Install-Video.ps1' = Join-Path $PSScriptRoot 'Install-Video.ps1'
-    'Install-UltraPXL.ps1' = Join-Path $PSScriptRoot 'Install-UltraPXL.ps1'
+    'PRIVACY.md' = Join-Path $graph.workspace_root 'PRIVACY.md'
+}
+if ($Full) {
+    $runtime = & "$PSScriptRoot/Resolve-NativeRuntime.ps1" -Release $release
+    foreach ($name in $runtime.Keys) { $files["raw/$name"] = $runtime[$name] }
+    foreach ($file in 'libraw.dll','libraw-parallel.dll') {
+        if (!(Test-Path -LiteralPath (Join-Path $release "raw\$file") -PathType Leaf)) { throw "Missing $file" }
+    }
+    foreach ($file in 'mpv.exe','ffmpeg.exe','Copyright','LICENSE.GPL','SOURCE.txt','COPYING.GPLv3','FFmpeg.txt') {
+        $files["video/$file"] = (Get-Item -LiteralPath (Join-Path $release "video\$file")).FullName
+    }
+    $files['UltraPXL.portable'] = Join-Path $PSScriptRoot 'UltraPXL.portable'
+} else {
+    foreach ($name in 'Install-Editor.ps1','Install-Video.ps1','Install-UltraPXL.ps1') {
+        $files[$name] = Join-Path $PSScriptRoot $name
+    }
 }
 if (Test-Path -LiteralPath (Join-Path $release 'raw\libraw.dll')) {
     $raw = @('libraw.dll','COPYRIGHT','LICENSE.LGPL','LICENSE.CDDL','SOURCE.txt')
@@ -36,6 +48,12 @@ if (Test-Path -LiteralPath (Join-Path $release 'raw\libraw.dll')) {
 # Include the entire target graph, including build dependencies, for review.
 $notices = [Text.StringBuilder]::new()
 [void]$notices.AppendLine("UltraPXL $version - Windows x64 dependency inventory and bundled notices")
+if ($Full) {
+    [void]$notices.AppendLine("RAW runtime dependencies from Microsoft Visual C++ Redistributable (x64), copyright Microsoft Corporation. See https://aka.ms/vs/17/redist.txt")
+    foreach ($name in $runtime.Keys) {
+        [void]$notices.AppendLine("$name $((Get-Item -LiteralPath $runtime[$name]).VersionInfo.FileVersion)")
+    }
+}
 foreach ($package in ($graph.packages | Where-Object source | Sort-Object name, version)) {
     $id = "$($package.name) $($package.version)"
     [void]$notices.AppendLine().AppendLine("===== $id =====").AppendLine($package.license)
@@ -44,6 +62,15 @@ foreach ($package in ($graph.packages | Where-Object source | Sort-Object name, 
     $texts = @(Get-ChildItem -LiteralPath $dir -File | Where-Object {
         $_.Name -match '^(LICENSE|NOTICE|COPYING|COPYRIGHT|UNLICENSE)' -or $_.FullName -eq $package.license_file
     } | Sort-Object Name)
+    if (!$texts.Count -and $id -eq 'alloc-stdlib 0.2.4') {
+        # This crate's archive omits the identical project license. See CONTRIBUTING.
+        $sibling = $graph.packages | Where-Object { $_.name -eq 'alloc-no-stdlib' -and $_.version -eq '2.0.4' }
+        $license = Get-Item -LiteralPath (Join-Path (Split-Path -Parent $sibling.manifest_path) 'LICENSE')
+        if ((Get-FileHash -LiteralPath $license.FullName).Hash -ne 'C0C56F26D9C051CAC4D200C34C84E7AE9AAA853E01A982A1DF08B09931E518AE') {
+            throw 'Recheck the alloc-stdlib license'
+        }
+        $texts = @($license)
+    }
     if (!$texts.Count) {
         Write-Warning "Review $id manually. No top-level license text found."
         [void]$notices.AppendLine("No top-level license text found. See $($package.repository)")

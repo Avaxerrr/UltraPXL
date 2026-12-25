@@ -961,6 +961,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
         );
         UpdateWindow(hwnd);
         memory_timer(hwnd);
+        runtime::updates::schedule();
         if let Some(path) = project {
             open(hwnd, path);
         }
@@ -974,6 +975,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<()> {
             DispatchMessageW(&msg);
         }
         runtime::shutdown_players();
+        runtime::updates::apply_on_exit();
     }
     Ok(())
 }

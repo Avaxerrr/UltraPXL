@@ -102,11 +102,15 @@ Right-click or open **More options (⋯) → About UltraPXL**. The menu and dial
 
 **GitHub releases** opens the project’s releases page. **Avaxerrr ↗** opens the author’s GitHub profile. Both use your default browser. Use **Tab** to focus either link and **Space** to activate it. Close the dialog with **Esc** or the close button at any time, including while a check is running.
 
-The viewer checks for updates only when you ask. It sends no photos, filenames or settings. The check never downloads or installs an update.
+**Just me.** Automatic updates start enabled. After eight seconds, the viewer checks GitHub in the background if the previous automatic check was at least a day ago. A newer installer is downloaded and verified before it can run. Close all UltraPXL windows to finish the upgrade. Setup waits for the app to exit and never forces a close. Keep the app open during a download. You can retry an interrupted download from About.
 
-![About UltraPXL with the installed version, manual update check and GitHub releases button](screenshots/about.png)
+Select **Automatic updates on exit** to switch to manual checks and discard the queued update. Select **Check for updates** and then **Download update** if available. Updates send no photos, filenames or settings. The preview uses a [separate update signature](../SECURITY.md). An unavailable or unverified package leaves the current installation in place.
 
-To update a portable copy, select **GitHub releases**, extract the new Windows ZIP into a fresh folder, then close the old viewer and start the new one. Preferences carry over. For a per-user installation, follow the [upgrade instructions](../CONTRIBUTING.md#per-user-installation-and-testing).
+![Manual update check in the earlier About dialog](screenshots/about.png)
+
+**All users.** Setup installs to Program Files with administrator approval. Start menu and desktop shortcuts are shared. Each person chooses default apps in Windows Settings. Check for updates in About and ask an administrator to run the newer installer. Close UltraPXL in all sessions first.
+
+**Portable or built from source.** Check for updates manually. For a portable upgrade, close UltraPXL, extract the new ZIP into a fresh writable folder and copy the old `Data` directory into it. Keep the `UltraPXL.portable` marker beside the executable.
 
 ### Appearance
 
@@ -133,7 +137,7 @@ Show a keyboard focus outline and distinguish errors with text and icons. Respec
 
 | Input | Command |
 | --- | --- |
-| Ctrl+O or drop a file | Open an image. Only the first file in a drop is used. |
+| Ctrl+O or drop a file | Open media. Drop several audio tracks to build a queue. |
 | Left / Right or mouse Back / Forward | Previous / next file. When the image overflows the canvas, arrows pan unless Keep Zoom or comparison is active. |
 | Page Up / Page Down | Previous / next file at any zoom |
 | Home / End | First / last file |
@@ -169,7 +173,7 @@ The [settings dialog](../crates/ultrapxl-desktop/src/settings.rs) supports 23 vi
 
 ### Audio playback
 
-Install the [optional runtime](../CONTRIBUTING.md#video-setup), then open or drop a [local track or playlist](formats.md#local-audio). A single song starts a naturally sorted queue of music in its folder. Drop multiple songs together or supply multiple song paths on the command line for an explicit queue. Minimize to keep listening. Windows media controls show the current title, artist and available cover art. Customize the bindings below under **Settings → Keyboard shortcuts** by selecting an audio action.
+Use a full package or [prepare a source build](../CONTRIBUTING.md#video-setup), then open or drop a [local track or playlist](formats.md#local-audio). A single song starts a naturally sorted queue of music in its folder. Drop multiple songs together or supply multiple song paths on the command line for an explicit queue. Minimize to keep listening. Windows media controls show the current title, artist and available cover art. Customize the bindings below under **Settings → Keyboard shortcuts** by selecting an audio action.
 
 | Task | Controls |
 | --- | --- |
@@ -195,7 +199,7 @@ For eligible local files the player looks for embedded artwork, then cover.jpg, 
 
 ## Video playback
 
-Install the [optional video runtime](../CONTRIBUTING.md#video-setup) for this development build. Open a movie from the file picker, drop it on the window or pass its path on the command line. Left and Right still change files. Playback starts muted on first use. A normal close saves the time display, skip interval, mute state, volume up to 100% and playback speed for next time. Minimizing pauses playback and restoring resumes it if it was playing.
+The full packages include the video runtime. For a source build, see [video setup](../CONTRIBUTING.md#video-setup). Open a movie from the file picker, drop it on the window or pass its path on the command line. Left and Right still change files. Playback starts muted on first use. A normal close saves the time display, skip interval, mute state, volume up to 100% and playback speed for next time. Minimizing pauses playback and restoring resumes it if it was playing.
 
 | Action | Video controls |
 | --- | --- |
@@ -258,7 +262,7 @@ By default, UltraPXL browses the current folder in natural filename order (`2.jp
 - **Image information** shows dimensions, file size, decoder and available EXIF tags. Scroll over the panel for more rows. **Thumbnail strip** shows three to nine slots depending on window width. Click a tile or turn the wheel over the strip to navigate. Dots indicate a pending preview. An image icon marks an unavailable preview and remains clickable.
 - **Print** opens the Windows printer dialog and fits the whole oriented frame on one page. Transparent areas print over white. For an animation, pause on the desired frame first.
 - **Settings** lets you change the theme, wheel behavior, arrow speed, slideshow interval, sorting and 21 shortcuts. You can follow the Windows theme, loop slideshows, keep zoom and pan between photos, and set the wheel zoom step to 10%, 20% or 40%. Choose name, date modified, file size or file type and optionally reverse the order. Changing sort reopens the selected file. **F1** lists your current keys.
-- On normal close, window placement and preferences are saved in `%LOCALAPPDATA%\UltraPXL\window.ini`. To reset them, close all viewer windows and rename that file.
+- On normal close, window placement and preferences are saved in `%LOCALAPPDATA%\UltraPXL\window.ini`. Portable builds use `Data\window.ini` alongside the program. The same directory holds resume history, presets and the local Quick Edit library. To reset preferences, close all viewer windows and rename the INI file.
 - UltraPXL keeps no photo history in its settings and runs no library service or telemetry. Opening a file reads its folder and can preload nearby local photos. Prediction skips network drives and detected offline or recall-on-access files. Opening a selected network or cloud file can still fetch data.
 - **File actions → Open with** opens the Windows application chooser. **Set as desktop wallpaper** asks before applying the original file to all displays. View-only rotations and the selected page of a multipage file do not change that file.
 

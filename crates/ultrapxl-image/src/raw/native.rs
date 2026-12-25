@@ -4,7 +4,8 @@ use super::Cancellation;
 use std::{ffi::c_void, os::windows::ffi::OsStrExt, path::Path, ptr::NonNull, sync::OnceLock};
 use windows::{
     Win32::System::LibraryLoader::{
-        GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+        GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
+        LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
     },
     core::{PCSTR, PCWSTR, s, w},
 };
@@ -53,10 +54,10 @@ macro_rules! bindings {
                 let path = library_path(name)?;
                 let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
                 // SAFETY: absolute UTF-16 path with a trailing NUL. Dependencies
-                // resolve from System32, never from the selected photo's folder.
+                // resolve only from our raw directory and System32.
                 // Keep each module loaded for the lifetime of the process.
                 unsafe {
-                    let dll = LoadLibraryExW(PCWSTR(wide.as_ptr()), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+                    let dll = LoadLibraryExW(PCWSTR(wide.as_ptr()), None, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
                     let api = Api {
                         $($field: std::mem::transmute::<unsafe extern "system" fn() -> isize, $signature>(
                             GetProcAddress(dll, PCSTR(concat!("libraw_", stringify!($field), "\0").as_ptr()))?

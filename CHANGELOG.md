@@ -4,7 +4,12 @@
 
 These are development previews. The version numbers identify builds used in testing. The repository history groups 0.1.2 through 0.1.4 in one commit.
 
-## Unreleased
+## 0.2.0 — Unreleased preview
+
+- Added a media-themed installer with **Just me** and **All users** choices, plus a portable ZIP with settings beside the program. Both editions include RAW decoding, playback and editing runtimes.
+- Fixed startup on Windows systems missing `VCRUNTIME140.dll`. The viewer links the C runtime statically and full packages carry private dependencies for camera RAW.
+- Per-user installations can check GitHub daily and apply a verified upgrade on exit. Shared and portable copies use manual checks.
+- Added privacy and security policies, offline update signing, distribution tests and Windows release checks.
 
 - Photo and video cropping now opens with an adjustable frame, eight handles, a thirds grid and a dimmed surround. Reopen a crop to expand or reposition it against the original.
 

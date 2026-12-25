@@ -1,0 +1,3 @@
+This marker keeps settings, playback positions and local Quick Edit projects
+in Data next to UltraPXL.exe. Close the app before moving the whole folder.
+When upgrading, copy Data into a freshly extracted portable folder.

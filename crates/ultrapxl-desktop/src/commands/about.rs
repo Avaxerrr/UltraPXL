@@ -1,4 +1,4 @@
-//! Version and manual update check. The dialog owns the only receiver, so
+//! Version and update controls. The dialog owns the manual result receiver, so
 //! closing it while offline never waits for network I/O or leaves an HWND
 //! with the worker.
 use crate::{
@@ -38,16 +38,23 @@ const STATUS: i32 = 203;
 const DETAIL: i32 = 204;
 const RELEASES: i32 = 205;
 const PROFILE: i32 = 206;
+const AUTO: i32 = 207;
 const AUTHOR: &str = "Avaxerrr  ↗";
 const TIMER: usize = 1;
 
 struct About {
     dark: bool,
+    available: RefCell<Option<String>>,
     pending: RefCell<Option<Receiver<Status>>>,
 }
 
 fn template() -> Vec<u32> {
-    let mut t = Template::new(TITLE, WIDTH, 146, WS_EX_COMPOSITED);
+    let extra = if updates::automatic().is_some() {
+        25
+    } else {
+        0
+    };
+    let mut t = Template::new(TITLE, WIDTH, 146 + extra, WS_EX_COMPOSITED);
     t.item(CLOSE, BUTTON, 0, [WIDTH - 27, 5, 18, 16], "Close");
     t.item(NAME, STATIC, SS_OWNERDRAW, [54, 10, 155, 17], "UltraPXL");
     t.item(BUILD, STATIC, SS_NOPREFIX, [55, 29, 176, 12], VERSION);
@@ -63,50 +70,66 @@ fn template() -> Vec<u32> {
         STATIC,
         SS_NOPREFIX,
         [23, 73, 200, 12],
-        "UltraPXL checks GitHub only when you ask.",
+        if extra > 0 {
+            "Install verified updates after closing UltraPXL."
+        } else {
+            "UltraPXL checks GitHub only when you ask."
+        },
     );
+    if extra > 0 {
+        t.item(AUTO, BUTTON, WS_TABSTOP, [12, 94, 222, 19], auto_label());
+    }
     t.item(
         IDOK,
         BUTTON,
         WS_TABSTOP | BS_DEFPUSHBUTTON as u32,
-        [12, 100, 108, 19],
+        [12, 100 + extra, 108, 19],
         "Check for &updates",
     );
     t.item(
         RELEASES,
         BUTTON,
         WS_TABSTOP,
-        [126, 100, 108, 19],
+        [126, 100 + extra, 108, 19],
         "&GitHub releases  ↗",
     );
     t.item(
         -1,
         STATIC,
         SS_CENTERIMAGE | SS_NOPREFIX,
-        [13, 124, 27, 16],
+        [13, 124 + extra, 27, 16],
         "© 2026",
     );
     t.item(
         PROFILE,
         BUTTON,
         WS_TABSTOP | BS_OWNERDRAW as u32,
-        [40, 124, 47, 16],
+        [40, 124 + extra, 47, 16],
         AUTHOR,
     );
     t.item(
         -1,
         STATIC,
         SS_RIGHT | SS_CENTERIMAGE | SS_NOPREFIX,
-        [148, 124, 85, 16],
+        [148, 124 + extra, 85, 16],
         "MIT License",
     );
     t.finish()
+}
+
+fn auto_label() -> &'static str {
+    if updates::automatic() == Some(true) {
+        "Automatic updates on exit · On"
+    } else {
+        "Automatic updates on exit · Off"
+    }
 }
 
 pub fn show_about(owner: HWND, dark: bool) {
     let _drawing = paint::Smoothing::start();
     let about = About {
         dark,
+        available: RefCell::new(None),
         pending: RefCell::new(None),
     };
     // SAFETY: the template and state outlive the synchronous modal call.
@@ -136,7 +159,19 @@ fn message(hwnd: HWND, title: &str, detail: &str) {
 }
 
 fn finish(hwnd: HWND, status: Status) {
+    let can_download = matches!(status, Status::Available(_)) && updates::automatic().is_some();
     match status {
+        Status::Ready(v) => message(
+            hwnd,
+            "Update ready",
+            &format!("Close all UltraPXL windows to install {v}."),
+        ),
+        Status::Busy => message(hwnd, "Update in progress", "Try again in a moment."),
+        Status::DownloadFailed => message(
+            hwnd,
+            "Update could not be verified",
+            "Download failed or the signature was invalid.",
+        ),
         Status::Available(v) => message(
             hwnd,
             "Update available",
@@ -171,7 +206,16 @@ fn finish(hwnd: HWND, status: Status) {
     // SAFETY: the dialog owns the timer and button.
     unsafe {
         KillTimer(hwnd, TIMER);
-        SetDlgItemTextW(hwnd, IDOK, wide("Check &again").as_ptr());
+        SetDlgItemTextW(
+            hwnd,
+            IDOK,
+            wide(if can_download {
+                "&Download update"
+            } else {
+                "Check &again"
+            })
+            .as_ptr(),
+        );
         EnableWindow(GetDlgItem(hwnd, IDOK), 1);
     }
 }
@@ -187,13 +231,24 @@ impl About {
             if SetTimer(hwnd, TIMER, 100, None) == 0 {
                 return finish(hwnd, Status::Failed);
             }
-            let Some(rx) = updates::start() else {
+            let available = self.available.take();
+            let download = available.is_some();
+            let Some(rx) = available.map_or_else(updates::start, updates::download) else {
                 return finish(hwnd, Status::Failed);
             };
             self.pending.replace(Some(rx));
             EnableWindow(GetDlgItem(hwnd, IDOK), 0);
-            SetDlgItemTextW(hwnd, IDOK, wide("Checking…").as_ptr());
-            message(hwnd, "Checking for updates…", "Contacting GitHub releases.");
+            if download {
+                SetDlgItemTextW(hwnd, IDOK, wide("Downloading…").as_ptr());
+                message(
+                    hwnd,
+                    "Downloading update…",
+                    "Keep UltraPXL open until the download finishes.",
+                );
+            } else {
+                SetDlgItemTextW(hwnd, IDOK, wide("Checking…").as_ptr());
+                message(hwnd, "Checking for updates…", "Contacting GitHub releases.");
+            }
         }
     }
 
@@ -205,6 +260,11 @@ impl About {
             _ => return,
         };
         self.pending.take();
+        if let Status::Available(v) = &status
+            && updates::automatic().is_some()
+        {
+            self.available.replace(Some(v.clone()));
+        }
         finish(hwnd, status);
     }
 }
@@ -224,6 +284,14 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
                 paint::frame_init(hwnd, about.dark);
                 for id in [IDOK, RELEASES] {
                     paint::frame_button(hwnd, id, about.dark);
+                }
+                if !GetDlgItem(hwnd, AUTO).is_null() {
+                    paint::frame_button(hwnd, AUTO, about.dark);
+                    if let Some(version) = updates::queued() {
+                        finish(hwnd, Status::Ready(version));
+                    } else if updates::downloading() {
+                        finish(hwnd, Status::Busy);
+                    }
                 }
             }
             WM_ERASEBKGND => {
@@ -314,6 +382,28 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
             }
             WM_COMMAND => match wp as u16 as i32 {
                 IDOK => about.check(hwnd),
+                AUTO => {
+                    if let Some(current) = updates::automatic() {
+                        if updates::set_automatic(!current).is_some() {
+                            SetDlgItemTextW(hwnd, AUTO, wide(auto_label()).as_ptr());
+                            message(
+                                hwnd,
+                                "Software updates",
+                                if current {
+                                    "Check manually whenever you like."
+                                } else {
+                                    "Daily GitHub check and install on exit."
+                                },
+                            );
+                        } else {
+                            message(
+                                hwnd,
+                                "Couldn't save update settings",
+                                "Check the permissions on your settings folder.",
+                            );
+                        }
+                    }
+                }
                 id @ (RELEASES | PROFILE) => {
                     let page = if id == PROFILE {
                         shell::GitHubPage::Author
@@ -343,6 +433,7 @@ fn dialog_is_manual_and_only_consumes_its_own_result() {
 
     let about = About {
         dark: true,
+        available: RefCell::new(None),
         pending: RefCell::new(None),
     };
     // SAFETY: the hidden window is destroyed before its borrowed state.

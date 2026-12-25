@@ -18,7 +18,7 @@ const LIMIT: usize = 4 * 1024 * 1024;
 type Result<T> = std::result::Result<T, String>;
 
 fn home() -> Option<PathBuf> {
-    let path = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("UltraPXL");
+    let path = crate::prefs::data_dir()?;
     local_path(&path).then_some(path)
 }
 

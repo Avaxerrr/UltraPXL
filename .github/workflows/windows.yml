@@ -1,6 +1,8 @@
 name: Windows checks
 
 on:
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -27,3 +29,9 @@ jobs:
       - run: cargo +stable test --workspace --locked
       - run: cargo +stable test --workspace --release --locked
       - run: cargo +stable build --release --locked
+      - name: Check the minimal source distribution
+        shell: pwsh
+        run: |
+          ./tools/Package-UltraPXL.ps1 -OutputPath target/source-preview.zip
+          Expand-Archive target/source-preview.zip target/source-preview
+          ./tools/Install-UltraPXL.ps1 -Test -Source target/source-preview

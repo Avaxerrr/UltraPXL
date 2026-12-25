@@ -2,7 +2,7 @@
 
 [Project home](../README.md) · [Interface](interface.md) · [Architecture](architecture.md) · [Verification](verification.md)
 
-**Scope of this document.** The [current preview](../README.md#get-started) supports still images, animated GIF, WebP, APNG and supported AVIF sequences, printing and configurable slideshow timing. This roadmap includes proposed acceptance criteria beyond the preview. See the [changelog](../CHANGELOG.md) for implemented milestones.
+**Scope of this document.** The [current preview](../README.md#get-started) supports still and animated images, local video, audio queues, non-destructive editing, printing and slideshows. This roadmap includes proposed acceptance criteria beyond the preview. See the [changelog](../CHANGELOG.md) for implemented milestones.
 
 ## What should feel familiar
 
@@ -10,9 +10,9 @@ The reference is classic Windows Photo Viewer. The selected photo gets the windo
 
 The defining test is a folder of large photos. Double-click one near the middle. Hold Right, release it, then scroll over a face. The viewer should settle on the intended photo, keep the face under the pointer, and stay responsive throughout.
 
-**Agreed constraints** include Windows 10 and 11 x64, Rust, adaptive memory use, an open-source project, and optional local video playback. The first milestone should run locally without an installer.
+**Agreed constraints** include Windows 10 and 11 x64, Rust, adaptive memory use, an open-source project, and optional local video playback. The portable edition runs without installation.
 
-**Proposed product guardrails** keep the viewer local and useful offline. No account, telemetry, splash screen, mandatory library import, background indexing service, or resident process after exit. Access a network or cloud-backed file only through the file system when the user opens or browses its location. Avoid speculative reads that could download online-only neighbors.
+**Proposed product guardrails** keep the viewer local and useful offline. No account, usage telemetry, splash screen, mandatory library import or background indexing service. The installed app can run a verified one-time upgrade on exit. Access a network or cloud-backed file only through the file system when the user opens or browses its location. Avoid speculative reads that could download online-only neighbors.
 
 ## Image fidelity and efficiency
 
@@ -60,13 +60,13 @@ The following scope is proposed. Each row describes a user-visible acceptance co
 
 Validate content during decoding. A recognized extension alone does not guarantee support. Keep a single capability list for the Open dialog, folder filtering, and error messages.
 
-## Later experiences
+## Mixed media and editing
 
 **Mixed media.** In the development build, Right moves from JPEG to MP4 in the same window. Right again stops playback and shows the PNG. The player starts on demand and initially plays muted. [Video controls](interface.md#video-playback) replace the photo footer.
 
 **Audio.** The development build offers a [local music player](interface.md#audio-playback) with an editable session queue, album art, waveform, lyrics, equalizer and background playback. Folders and local playlists supply the queue without a library scan. Music is opt-in for mixed photo and movie browsing.
 
-**Video tools.** Hover to preview, drag to scrub and copy or save a frame. Picture controls adjust zoom, pan, rotation and aspect ratio for the current movie. Jump to chapters, repeat a section or float the video in a compact window. Subtitle appearance and decoder preferences persist. Audio and subtitle timing adjustments apply to one video. Resume and automatic advance are optional. Verified HDR video output remains future work. The image viewer already includes linked comparison, pixel sampling and a histogram. Editing, catalog management, and a plugin system are outside the first release.
+**Video tools.** Hover to preview, drag to scrub and copy or save a frame. Picture controls adjust zoom, pan, rotation and aspect ratio for the current movie. Jump to chapters, repeat a section or float the video in a compact window. Subtitle appearance and decoder preferences persist. Audio and subtitle timing adjustments apply to one video. Resume and automatic advance are optional. Verified HDR video output remains future work. The image viewer already includes linked comparison, pixel sampling and a histogram. Quick Edit covers common photo, video and audio tasks. Catalog management and plugins remain outside this preview.
 
 ## Delivery order
 
@@ -78,7 +78,7 @@ Several parts of stages 1–4 are already available. The exit conditions below d
 | 2. Interaction | GPU rendering, zoom, pan, rotation, adaptive preloading, fast traversal | Pass stale-result, memory-pressure, and interaction tests on a large folder. |
 | 3. Window and controls | Custom frame, toolbar, keyboard access, fullscreen, preferences | Pass the Windows 10/11, DPI, keyboard, and monitor checks. |
 | 4. Photo release | Remaining photo formats, slideshow, file actions, error recovery | Verify the published format matrix and file safety. Record performance gaps and resolve release blockers. |
-| 5. Public distribution | License, dependency notices, optional file association registration and packaging | Decide portable versus installer, validate a clean machine and removal, and complete name and license review before public release. |
+| 5. Public distribution | License, dependency notices, optional file association registration and packaging | Validate both editions on clean Windows installations and review redistributable dependencies. |
 | 6. Video | Mixed folders and on-demand playback in development | Demonstrate stop/seek correctness and verify the photo-only startup path is unchanged. |
 
-Portable builds and an optional per-user installer are available for testing under the [MIT License](../LICENSE). Public release still needs clean-machine and monitor validation, an endurance run, third-party notice review and a distribution decision.
+The complete portable ZIP and SetupWeave installer are available for local testing. Setup offers per-user and all-users installs. UltraPXL uses the [MIT license](../LICENSE). Before publishing, verify clean machines, display configurations, longer runs, corresponding source and third-party notices.

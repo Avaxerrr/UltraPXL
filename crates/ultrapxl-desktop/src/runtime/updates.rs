@@ -1,10 +1,16 @@
-//! A manual release check. The worker never owns a window or a photo path.
+//! Manual checks and installed-only background upgrades.
+mod package;
+pub(crate) use package::{apply_on_exit, automatic, queued, set_automatic};
 use semver::Version;
 use std::{
     cmp::Ordering,
     ffi::c_void,
     ptr::{null, null_mut},
-    sync::{Mutex, mpsc},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering as AtomicOrder},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 use windows_sys::{Win32::Networking::WinHttp::*, w};
@@ -12,6 +18,9 @@ use windows_sys::{Win32::Networking::WinHttp::*, w};
 #[derive(Debug, PartialEq)]
 pub(crate) enum Status {
     Available(String),
+    Ready(String),
+    DownloadFailed,
+    Busy,
     Current,
     Ahead(String),
     Unpublished,
@@ -20,6 +29,33 @@ pub(crate) enum Status {
 }
 
 pub(crate) fn start() -> Option<mpsc::Receiver<Status>> {
+    worker(None, false)
+}
+pub(crate) fn download(version: String) -> Option<mpsc::Receiver<Status>> {
+    worker(Some(version), false)
+}
+pub(crate) fn schedule() {
+    if automatic().is_some() {
+        let _ = std::thread::Builder::new()
+            .name("update schedule".into())
+            .spawn(|| {
+                package::cleanup();
+                std::thread::sleep(Duration::from_secs(8));
+                if automatic() == Some(true) && queued().is_none() && package::due() {
+                    background();
+                }
+            });
+    }
+}
+fn background() {
+    let _ = worker(None, true);
+}
+static DOWNLOADING: AtomicBool = AtomicBool::new(false);
+pub(crate) fn downloading() -> bool {
+    DOWNLOADING.load(AtomicOrder::Relaxed)
+}
+
+fn worker(version: Option<String>, auto: bool) -> Option<mpsc::Receiver<Status>> {
     // A closed dialog drops its receiver immediately. Reopening it shouldn't
     // start an unbounded number of requests on a slow connection.
     static ACTIVE: Mutex<()> = Mutex::new(());
@@ -28,9 +64,23 @@ pub(crate) fn start() -> Option<mpsc::Receiver<Status>> {
         .name("release check".into())
         .spawn(move || {
             let status = if let Ok(_guard) = ACTIVE.try_lock() {
-                request().unwrap_or(Status::Failed)
+                let explicit = version.is_some();
+                let status = match version {
+                    Some(v) => Status::Available(v),
+                    None => request().unwrap_or(Status::Failed),
+                };
+                if let Status::Available(ref v) = status
+                    && (auto || explicit)
+                {
+                    DOWNLOADING.store(true, AtomicOrder::Relaxed);
+                    let finished = package::stage(v, auto).unwrap_or(Status::DownloadFailed);
+                    DOWNLOADING.store(false, AtomicOrder::Relaxed);
+                    finished
+                } else {
+                    status
+                }
             } else {
-                Status::Failed
+                Status::Busy
             };
             let _ = tx.send(status);
         })
@@ -79,8 +129,34 @@ impl Drop for Handle {
 }
 
 fn request() -> Option<Status> {
+    let mut body = Vec::new();
+    match fetch(
+        "api.github.com",
+        "/repos/Avaxerrr/UltraPXL/releases/latest",
+        1024 * 1024,
+        |chunk| {
+            body.extend_from_slice(chunk);
+            true
+        },
+    )? {
+        200 => compare(&body, env!("CARGO_PKG_VERSION")),
+        404 => Some(Status::Unpublished),
+        403 | 429 => Some(Status::RateLimited),
+        _ => None,
+    }
+}
+
+fn fetch(
+    domain: &str,
+    path: &str,
+    limit: u64,
+    mut consume: impl FnMut(&[u8]) -> bool,
+) -> Option<u32> {
     let started = Instant::now();
-    // SAFETY: this worker uses synchronous WinHTTP with static strings.
+    let assets = domain == "github.com";
+    let host_name = crate::shell::wide(domain);
+    let resource = crate::shell::wide(path);
+    // SAFETY: this worker uses synchronous WinHTTP with owned UTF-16 strings.
     // Handles drop in reverse order. Each output buffer and byte count
     // stays valid for the duration of its call.
     unsafe {
@@ -94,17 +170,21 @@ fn request() -> Option<Status> {
         if WinHttpSetTimeouts(session.0, 4000, 5000, 5000, 5000) == 0 {
             return None;
         }
-        let host = Handle::new(WinHttpConnect(session.0, w!("api.github.com"), 443, 0))?;
+        let host = Handle::new(WinHttpConnect(session.0, host_name.as_ptr(), 443, 0))?;
         let req = Handle::new(WinHttpOpenRequest(
             host.0,
             w!("GET"),
-            w!("/repos/Avaxerrr/UltraPXL/releases/latest"),
+            resource.as_ptr(),
             null(),
             null(),
             null(),
             WINHTTP_FLAG_SECURE,
         ))?;
-        let flags = WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_REDIRECTS;
+        // Release assets redirect to GitHub's CDN. Keep the default
+        // HTTPS downgrade protection and authenticate the bytes separately.
+        let flags = WINHTTP_DISABLE_COOKIES
+            | WINHTTP_DISABLE_AUTHENTICATION
+            | if assets { 0 } else { WINHTTP_DISABLE_REDIRECTS };
         if WinHttpSetOption(
             req.0,
             WINHTTP_OPTION_DISABLE_FEATURE,
@@ -113,7 +193,11 @@ fn request() -> Option<Status> {
         ) == 0
             || WinHttpSendRequest(
                 req.0,
-                w!("Accept: application/vnd.github+json\r\n"),
+                if assets {
+                    w!("Accept: application/octet-stream\r\n")
+                } else {
+                    w!("Accept: application/vnd.github+json\r\n")
+                },
                 u32::MAX,
                 null(),
                 0,
@@ -137,25 +221,25 @@ fn request() -> Option<Status> {
         {
             return None;
         }
-        match status {
-            200 => (),
-            404 => return Some(Status::Unpublished),
-            403 | 429 => return Some(Status::RateLimited),
-            _ => return None,
+        if status != 200 {
+            return Some(status);
         }
-        let mut body = Vec::new();
-        let mut buf = [0u8; 8192];
-        while started.elapsed() < Duration::from_secs(15) {
+        let mut total = 0;
+        let mut buf = [0u8; 65536];
+        while started.elapsed() < Duration::from_secs(if assets { 1800 } else { 15 }) {
             let mut read = 0;
             if WinHttpReadData(req.0, buf.as_mut_ptr().cast(), buf.len() as u32, &mut read) == 0
-                || body.len() + read as usize > 1024 * 1024
+                || total + u64::from(read) > limit
             {
                 return None;
             }
             if read == 0 {
-                return compare(&body, env!("CARGO_PKG_VERSION"));
+                return Some(status);
             }
-            body.extend_from_slice(&buf[..read as usize]);
+            total += u64::from(read);
+            if !consume(&buf[..read as usize]) {
+                return None;
+            }
         }
     }
     None

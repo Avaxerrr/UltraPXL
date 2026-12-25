@@ -154,6 +154,14 @@ flowchart LR
 
 Keep fields private to the module that maintains their invariants. Use functions for calculations, enums for a fixed set of actions and outcomes, and traits where implementations actually vary. Avoid an application-wide service locator, shared mutable viewer singleton, generic event bus, or a miscellaneous `utils.rs`. Pass the smallest inputs required. Split a file when it acquires a second independent responsibility.
 
+## Distribution and background updates
+
+[Preferences](../crates/ultrapxl-desktop/src/prefs.rs) choose the portable Data directory when the adjacent marker is present. The [update worker](../crates/ultrapxl-desktop/src/runtime/updates.rs) uses WinHTTP with timeouts, a bounded response and a shared in-process request lock. A manual check reads release metadata only. Automatic checks require an installed receipt and a matching per-user InstallLocation. Program Files installations use manual checks and administrator-run upgrades. Settings always stay in each user profile unless portable mode is active.
+
+The x64 MSVC viewer links the CRT statically. [Full packaging](../tools/Resolve-NativeRuntime.ps1) checks executable imports and sources four x64 CRT and OpenMP libraries from the Visual Studio redistributable directory. The RAW loader restricts dependency lookup to the decoder directory and System32.
+
+[Package verification](../crates/ultrapxl-desktop/src/runtime/updates/package.rs) checks signed platform, version, length and SHA-256 before accepting a download. A file lock serializes staging across processes. Downloads stream to a temporary file. The worker promotes a complete verified file and writes the signature last. On a normal exit, after playback shuts down, the viewer verifies the package again and holds an open file handle through process creation. SetupWeave handles ownership, process checks and transactional recovery. A still-running viewer can defer an upgrade. The next launch cleans stale staged files.
+
 ## The update path
 
 Only the window thread updates the viewer. To trace a press of Right through the application, follow these steps.

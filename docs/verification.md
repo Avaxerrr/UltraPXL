@@ -2,11 +2,34 @@
 
 [Project home](../README.md) · [Product](product.md) · [Interface](interface.md) · [Architecture](architecture.md)
 
-**Status — preview validation.** The 0.1 workspace covers navigation, sorting, zoom, rotation, image decoding, control geometry, cache pressure, asynchronous navigation, missing files, and stale completions. Run the [development checks](../CONTRIBUTING.md#set-up-a-checkout) on Windows. A deliberate malformed JPEG test can print a decoder diagnostic even when the test passes.
+**Status — preview validation.** The workspace covers navigation, sorting, zoom, rotation, image decoding, control geometry, cache pressure, asynchronous navigation, missing files, and stale completions. Run the [development checks](../CONTRIBUTING.md#set-up-a-checkout) on Windows. A deliberate malformed JPEG test can print a decoder diagnostic even when the test passes.
 
 For a fresh checkout, start with the [contributor commands](../CONTRIBUTING.md#set-up-a-checkout) and the [nine-frame smoke test](#benchmark-example). The [0.1.12 measurements](#desktop-results-for-0112) use a larger local collection outside this repository. File numbers such as 068 and 069 refer to positions in that collection. The [first milestone](#first-milestone) and following sections are a test plan, including future features. Performance targets are goals until measured.
 
 Manual checks on the development machine covered a 3840 × 2400 JPEG, a four-photo folder, keyboard navigation, rotation, actual pixels, fullscreen, slideshow advancement, and exit. Launch latency, frame pacing at 180 Hz, and empty-window memory targets remain unmeasured.
+
+## Distribution preview
+
+The initial 0.2.0 viewer imported `VCRUNTIME140.dll` and failed to start on a Windows installation without it. The [dependency check](../tools/Resolve-NativeRuntime.ps1) rejected that executable. The rebuilt x64 viewer, setup, mpv and FFmpeg passed the import check. In both an extracted portable copy and an isolated all-users install, a Sigma fp DNG decoded through LibRaw at 1936 × 1090. The running viewer loaded both LibRaw DLLs and all four VC++ and OpenMP dependencies from its own `raw` directory.
+
+Both install scopes passed install, verify, repair and removal with disposable registry hives and redirected folders. A shared upgrade failure rolled back without changing the separate user install. A silent per-user upgrade from the original 0.2.0 package retained the selected extensions. The native wizard was exercised at 125% scaling, including switching scope, choosing file types and completing a shared installation. Before publishing, repeat on clean Windows without VC++ installed. Check UAC approval and cancellation, shared shortcuts, a second account and uninstall from Installed apps. The isolated tests do not cover those Windows flows.
+
+The 0.2.0 preview was compared with the saved `cc218d4` release on the same Windows desktop. The [benchmark](#benchmark-mode) used Fit only, a 65 ms dwell and a forward and reverse route through ten JPEGs from 1.1 to 90.4 MP. Three runs per binary alternated which build went first. Each traversed positions 1–10 then 9–1. All 57 positions and decoded dimensions per build matched. No frame comparison or physical display timing was performed in this run.
+
+| Metric | Before distribution changes | 0.2.0 preview |
+| --- | ---: | ---: |
+| Median wait plus Fit draw | 101.02 ms | 100.86 ms |
+| 95th percentile wait plus Fit draw | 159.32 ms | 161.12 ms |
+| Maximum total working set | 555.1 MiB | 555.5 MiB |
+| Maximum sampled private working set | 520.7 MiB | 521.1 MiB |
+
+These are short local measurements, including initial selections, with `wait_us + fit_draw_us` from the hidden 1440 × 940 renderer. A 65 ms dwell is the requested interval and does not bound decode latency. The small changes in each direction do not establish a speed improvement. The benchmark bypasses normal preferences and automatic checks. Recheck installed idle use and downloads separately.
+
+The [distribution check](../tools/Test-Distribution.ps1) compares portable and installed payloads in a temporary setup hive and verifies settings in a fresh portable directory. Run the [release checks](../CONTRIBUTING.md#publish-a-windows-release) with the signed installer to test the Rust verifier against the offline signer. The local stream test rejects a truncated transfer, verifies the complete file, honors the manual preference and rejects reinstalling the same version. A separate test changes the version, platform, key and payload. The live GitHub check returned no published release.
+
+The final workspace passed 306 standard tests in each profile. Separate checks covered video switching, audio seeking, the two optional editor export tests and silent native editing for all three media kinds. The setup and ZIP carried equivalent viewer and media files. Portable settings and 48 ordered browsing steps passed. A second test used the prior viewer in a synthetic 0.1.26 SetupWeave package. The silent upgrade waited for a running benchmark to exit, retained three explicit Open with choices including `.dvr-ms`, verified 0.2.0 and uninstalled inside the isolated hive.
+
+Before publication, exercise an older installed copy through a real release download on a clean Windows machine. Include a slow connection, multiple viewer windows, interrupted installation and removal. The private-hive checks cannot establish Windows reputation prompts, a real registered user's settings or hosted runner behavior.
 
 ## Settings and playback preferences
 

@@ -22,6 +22,8 @@ For a multipage TIFF or icon, the right-click menu also lists previous and next 
 
 For supported HDR AVIF, 16-bit PNG, Radiance and OpenEXR stills, right-click and choose **Inspect → High precision on HDR display**. This experimental fullscreen view requires Windows HDR. **Esc** restores the usual SDR view. Read the [color and format limits](color-management.md#high-precision-inspection) before using it to judge exposure.
 
+The [full editions](../README.md#get-started) include playback and editing runtimes. When building from source, see [runtime setup](../CONTRIBUTING.md#video-setup).
+
 ## Local audio
 
 The [audio extension list](../crates/ultrapxl-desktop/src/runtime/audio.rs) routes songs to the [audio player](interface.md#audio-playback). See [verified decodes](verification.md#local-audio-playback) for the tested subset.
@@ -37,13 +39,13 @@ Metadata availability depends on the file. FLAC stream headers and PCM codec nam
 
 The development build recognizes MP4, M4V, MOV, MKV, WebM, AVI, ASF, WMV, MPEG program and transport streams (including TS, MTS and M2TS), VOB, FLV, F4V, OGV, OGM, 3GP, 3G2, DivX, MXF, RM, RMVB, DV, MJPEG, Y4M, IVF, WTV, DVR-MS and selected elementary streams. See the [extension list](../crates/ultrapxl-desktop/src/runtime/video.rs) and [playback controls](interface.md#video-playback).
 
-Playback needs the [optional mpv runtime](../CONTRIBUTING.md#video-setup). The files in a container determine whether its picture, audio and subtitles can play. See [tested codec combinations](verification.md#local-video-playback). For eligible local videos, UltraPXL uses Windows thumbnails when available and can extract a preview with mpv when Windows has none. Unknown durations, incomplete indexes and raw streams can limit seeking. Unsupported files remain navigable. Reload with **F2** after fixing a file or installing the runtime.
+The complete editions include mpv. For a source build see [playback setup](../CONTRIBUTING.md#video-setup). The files in a container determine whether its picture, audio and subtitles can play. See [tested codec combinations](verification.md#local-video-playback). For eligible local videos, UltraPXL uses Windows thumbnails when available and can extract a preview with mpv when Windows has none. Unknown durations, incomplete indexes and raw streams can limit seeking. Unsupported files remain navigable. Reload with **F2** after fixing a file or installing the runtime.
 
 This is a local file player. Streaming services, DRM, disc menus, audio-only playback and HDR display fidelity are outside this test matrix. The photo color pipeline and memory budgets apply only to images.
 
 ## Camera RAW
 
-The [camera extension list](../crates/ultrapxl-image/src/still.rs) includes CR2, CR3, NEF, NRW, ARW, ORF, RW2, RAF, PEF, SRW and DNG. Keep the `raw` folder beside `UltraPXL.exe` when extracting a portable release. For a source build, follow the [LibRaw setup instructions](../CONTRIBUTING.md#camera-raw-setup).
+The [camera extension list](../crates/ultrapxl-image/src/still.rs) includes CR2, CR3, NEF, NRW, ARW, ORF, RW2, RAF, PEF, SRW and DNG. Keep the entire `raw` folder beside `UltraPXL.exe` when extracting a portable release. It includes both LibRaw decoders and their Visual C++ and OpenMP dependencies. For a source build, follow the [LibRaw setup instructions](../CONTRIBUTING.md#camera-raw-setup).
 
 For RAW files, only the selected photo undergoes full development. With room in the cache, UltraPXL can prepare the next local file's embedded JPEG in advance. An embedded camera JPEG can appear with a **Camera preview** label while the worker develops the full RAW. Clear **Settings → RAW camera previews** to wait for the developed photo on subsequent selections. The final image can differ from the preview in crop, white balance and contrast. Inspection, copying and printing become available when development finishes. Cameras without a usable preview open directly to the developed image. LibRaw input is capped at 512 MiB and the sensor at 67,108,864 pixels.
 

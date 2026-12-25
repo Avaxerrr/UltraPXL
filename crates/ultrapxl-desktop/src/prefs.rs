@@ -158,12 +158,20 @@ pub struct Settings {
     pub bounds: Option<RECT>,
     pub maximized: bool,
 }
+pub(crate) fn portable() -> bool {
+    static PORTABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PORTABLE.get_or_init(|| {
+        std::env::current_exe().is_ok_and(|exe| exe.with_file_name("UltraPXL.portable").is_file())
+    })
+}
+pub(crate) fn data_dir() -> Option<PathBuf> {
+    if portable() {
+        return Some(std::env::current_exe().ok()?.with_file_name("Data"));
+    }
+    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("UltraPXL"))
+}
 fn path() -> Option<PathBuf> {
-    Some(
-        PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
-            .join("UltraPXL")
-            .join("window.ini"),
-    )
+    Some(data_dir()?.join("window.ini"))
 }
 pub(crate) fn system_dark() -> bool {
     let mut n = 1u32;

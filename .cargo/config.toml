@@ -1,0 +1,3 @@
+# The viewer must boot before any optional decoder or system VC++ runtime.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
