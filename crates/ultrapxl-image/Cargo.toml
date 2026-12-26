@@ -10,7 +10,7 @@ ab_glyph = "0.2.33"
 libjpeg-turbo-rs = {version="0.10.2", default-features=false, features=["std"]}
 kamadak-exif = "0.6.2"
 half = "2.7"
-moxcms = "0.8.2"
+moxcms = "0.9.3"
 flate2 = "1.1"
 heifer-isobmff = "1.7.0"
 gif = { version = "0.14.2", default-features = false, features = ["std"] }
