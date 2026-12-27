@@ -193,6 +193,28 @@ The first matching color on switches took 39 ms at p95 before these changes and 
 
 The final build also passed 53 replacements on one player connection, mixed photo and movie navigation with held keys and reversals, animated image and slideshow checks, music pause and resume, and rapid audio closes. Six camera RAW files matched stock LibRaw pixel for pixel. Both normal and rapid RAW browsing preserved order in both directions.
 
+### Reusing compiled video shaders
+
+The bundled player traced repeated shader compilation during startup with its normal private configuration. Compared a saved release at `bf85bfe` with a build that supplied a shader cache directory. A separate first run populated the cache. Six paired launches per build alternated order on the same five clips above with 300 ms between steps. Each build made 48 switches.
+
+| Median unless specified | Saved build | Reused shaders |
+| --- | ---: | ---: |
+| Launch to first matching color | 212 ms | 218 ms |
+| Launch to ready player surface | 402 ms | 282 ms |
+| Next or previous to first matching color | 16 ms | 17 ms |
+| Next or previous to ready player surface | 63 ms | 59 ms |
+| Switch to ready player surface, p95 | 100 ms | 68 ms |
+| Sampled peak combined working set | 331 MiB | 307 MiB |
+| Combined working set after 1.3 seconds | 256 MiB | 233 MiB |
+
+A separate launch-only check ran all six orderings of the saved build, an empty shader directory and a populated directory. With the executables already warmed, median player readiness was 400, 394 and 273 ms respectively. The very first launch of the rebuilt executable with an empty cache took 736 ms to reveal the player. The viewer also completed the route when a file blocked creation of the cache directory and left that file unchanged.
+
+The preview timing did not improve. All filenames were in order and the final center colors matched. One early sample differed by one green level. These clips generated 14 shader files totaling 3.1 MiB. Actual cache size depends on the shaders used. New render settings or different hardware may require new shaders.
+
+Three more paired launches with one second between switches measured 398 versus 295 ms to a ready player. On two of 24 switches in each build, the first capture of the newly visible player still had the previous color. The expected color appeared 39–55 ms later. This was a reversal from the fourth to the third clip. Window capture cannot establish what reached the physical display.
+
+Separate trials started playback before viewer graphics setup, forced immediate video output, selected Direct3D 11 explicitly or enabled zero-copy decoding. None consistently improved startup and switching together. Keeping the preview decoder for two seconds instead of 600 ms reduced process launches during one-second pauses, but settled working set rose from 255 to 305 MiB and median switch readiness went from 66 to 67 ms. Those settings stayed unchanged.
+
 ### Native window and resources
 
 A separate native run traversed 16 mixed entries in both directions with held keys. It also opened movies individually, switched tracks, stepped, scrubbed, changed speed, looped, replayed and navigated away from a failed selection. At 125% scaling the footer fit a narrow 460-pixel window. The fullscreen surface expanded to 2560 × 1440 after inactivity. A stationary mouse initially retriggered the controls when the child resized. Rechecking pointer coordinates fixed that issue. The audio details now refresh after a decoder reconfiguration even if the property observer only reports the temporary loss of the sample rate.

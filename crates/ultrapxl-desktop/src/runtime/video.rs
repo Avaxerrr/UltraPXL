@@ -130,6 +130,19 @@ impl Session {
     }
 }
 
+// The private player runs without user configuration, so give its GPU
+// shader cache an explicit profile directory. Playback also works without it.
+fn shader_cache(profile: &Path) -> Option<std::ffi::OsString> {
+    if !profile.is_absolute() {
+        return None;
+    }
+    let dir = profile.join("VideoShaders");
+    std::fs::create_dir_all(&dir).ok()?;
+    let mut option = std::ffi::OsString::from("--gpu-shader-cache-dir=");
+    option.push(dir);
+    Some(option)
+}
+
 fn run(
     path: &Path,
     surface: usize,
@@ -146,6 +159,9 @@ fn run(
     }
     let (mut server, client) = ipc::Connection::open().map_err(|_| FAILED)?;
     let mut command = player_command().map_err(|_| MISSING)?;
+    if let Some(option) = crate::prefs::data_dir().as_deref().and_then(shader_cache) {
+        command.arg(option);
+    }
     // Hosted Windows workers may have neither a speaker nor a physical GPU.
     // Keep a real video surface, decoder and audio clock for the IPC tests.
     #[cfg(test)]

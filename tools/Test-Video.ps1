@@ -49,6 +49,8 @@ $tests = cargo test --manifest-path (Join-Path $root 'Cargo.toml') --locked --re
 if ($LASTEXITCODE -or !$tests) { throw 'Test build failed.' }
 $test = Join-Path $dir 'video-test.exe'
 Copy-Item -LiteralPath $tests.executable -Destination $test
+# Keep GPU shader files in the temporary test profile.
+New-Item -ItemType File -Path (Join-Path $dir 'UltraPXL.portable') | Out-Null
 $runtime = New-Item -ItemType Directory -Path (Join-Path $dir 'video')
 $playerFiles = @('mpv.exe')
 if (Test-Path -LiteralPath "$($mpv.DirectoryName)/vulkan-1.dll") { $playerFiles += 'vulkan-1.dll' }

@@ -18,6 +18,30 @@ impl Session {
 }
 
 #[test]
+fn shader_cache_is_optional_and_stays_in_the_profile() {
+    assert!(shader_cache(Path::new("relative")).is_none());
+    let profile = std::env::temp_dir().join(format!(
+        "UltraPXL shader test {}",
+        windows::core::GUID::new().unwrap().to_u128()
+    ));
+    std::fs::create_dir(&profile).unwrap();
+    let dir = profile.join("VideoShaders");
+    std::fs::write(&dir, b"occupied").unwrap();
+    assert!(shader_cache(&profile).is_none());
+    assert_eq!(std::fs::read(&dir).unwrap(), b"occupied");
+    std::fs::remove_file(&dir).unwrap();
+    let option = shader_cache(&profile).unwrap();
+    assert!(dir.is_dir());
+    assert_eq!(Some(option.clone()), shader_cache(&profile));
+    assert_eq!(
+        option,
+        format!("--gpu-shader-cache-dir={}", dir.display()).as_str()
+    );
+    std::fs::remove_dir(dir).unwrap();
+    std::fs::remove_dir(profile).unwrap();
+}
+
+#[test]
 fn replacing_a_movie_discards_old_frames_and_eof_notifications() {
     let (mut s, commands) = Session::record_commands();
     let (events, rx) = mpsc::channel();

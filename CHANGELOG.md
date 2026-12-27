@@ -6,6 +6,7 @@ These are development previews. The version numbers identify builds used in test
 
 ## 0.2.0 — Unreleased preview
 
+- Reuse compiled video shaders across launches to reduce playback startup time on supported GPUs.
 - Started video loading earlier and added silent first-frame previews for nearby local videos in both directions. The first paint can show a preview that arrived during graphics setup. Video switches now respond directly to player replies and avoid flashing an opening message.
 - Added separate photo, video, music and project icons for files and Explorer thumbnail badges. Music and video now have their own taskbar groups. The taskbar icon follows the media in each window.
 - Added **Edit with UltraPXL** for a single file in Explorer and `--edit` for direct editing without opening a player. Explorer also offers actions to play or queue selected songs.
