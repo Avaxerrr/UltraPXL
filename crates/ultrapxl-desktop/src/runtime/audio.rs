@@ -188,6 +188,7 @@ const SNAPSHOT: [&str; 6] = [
 #[derive(Default)]
 struct Entries {
     current: u64,
+    opening: Option<u64>,
     loading: Option<(u64, u64)>,
     appended: Option<(u64, u64)>,
 }
@@ -201,6 +202,7 @@ impl Entries {
             if cmd[2] == "append" {
                 self.appended = Some((token, 0));
             } else {
+                self.opening = Some(token);
                 self.loading = Some((token, 0));
                 self.appended = None;
             }
@@ -229,7 +231,15 @@ impl Entries {
                 v["event"] = json!("property-change");
                 v["name"] = json!(name);
             }
+            // Only the matching load failure or the final snapshot reply
+            // ends the short wait. A prequeued track has its own token.
+            if self.opening == Some(token) && (slot == 0 || slot == SNAPSHOT.len() as u64) {
+                self.opening = None;
+            }
             return Some(token);
+        }
+        if v["event"] == "end-file" && self.opening == Some(self.current) {
+            self.opening = None;
         }
         if v["event"] == "start-file" {
             let id = v["playlist_entry_id"].as_u64()?;
@@ -255,7 +265,7 @@ fn run(
     if Arc::strong_count(process) == 1 {
         return Ok(());
     }
-    let (mut ipc, client) = pipe()?;
+    let (mut ipc, client) = ipc::Connection::open()?;
     let mut cmd = player_command()?;
     #[cfg(test)]
     cmd.arg("--ao=null");
@@ -309,12 +319,19 @@ fn run(
     let mut gain = GainUpdates::default();
     let mut entries = Entries::default();
     let mut pending = Vec::new();
+    let mut buf = [0u8; 16384];
     let mut paused = false;
     let mut active = Instant::now();
     loop {
-        // Commands wake immediately. Poll frequently only during interaction
-        // or an active fade. Drain slowly while paused or minimized.
-        let delay = if active.elapsed() < Duration::from_millis(240) {
+        // During a manual load, wait on the player through the metadata
+        // snapshot. Keep the existing polling cadence for ordinary playback.
+        let interacting = active.elapsed() < Duration::from_millis(240);
+        if !interacting {
+            entries.opening = None;
+        }
+        let delay = if entries.opening.is_some() {
+            0
+        } else if interacting {
             interval.load(Ordering::Relaxed).min(20)
         } else if paused {
             250
@@ -337,16 +354,14 @@ fn run(
             }
             _ => {}
         }
-        let n = available(&ipc)?;
-        if n == 0 {
-            continue;
+        let mut wait = entries.opening.is_some();
+        while let Some(n) = ipc.receive(&mut buf, wait)? {
+            if pending.len() + n > 2 << 20 {
+                return Err(io::Error::other("oversized player response"));
+            }
+            pending.extend_from_slice(&buf[..n]);
+            wait = false;
         }
-        let len = pending.len();
-        if len + n > 2 << 20 {
-            return Err(io::Error::other("oversized player response"));
-        }
-        pending.resize(len + n, 0);
-        ipc.read_exact(&mut pending[len..])?;
         let mut used = 0;
         let mut changed = false;
         for line in pending.split_inclusive(|&b| b == b'\n') {

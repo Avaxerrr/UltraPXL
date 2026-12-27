@@ -1,4 +1,5 @@
 //! Shared process accounting, private IPC and launch policy for local media.
+pub(super) mod ipc;
 use serde_json::{Value, json};
 use std::{
     fs::{File, OpenOptions},
@@ -95,7 +96,7 @@ pub(super) fn pipe() -> io::Result<(File, File)> {
     connected_pipe(0)
 }
 
-pub(super) fn connected_pipe(server_flags: u32) -> io::Result<(File, File)> {
+fn connected_pipe(server_flags: u32) -> io::Result<(File, File)> {
     let name = format!(
         r"\\.\pipe\UltraPXL-{}-{}",
         std::process::id(),

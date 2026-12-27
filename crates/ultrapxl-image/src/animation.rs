@@ -249,7 +249,7 @@ fn apng(mut input: Input) -> Result<Option<Animation>, String> {
         } else {
             out.line_size
         };
-        let mut frame = canvas.compose(fc, out.color_type, stride)?;
+        let mut frame = canvas.compose(fc, Source::Png(out.color_type), stride)?;
         if let Some(transform) = &profile {
             transform.apply(&mut frame.image.pixels, &cancel)?;
         }
@@ -331,7 +331,13 @@ fn gif_frame(reader: &mut gif::Decoder<Input>, canvas: &mut Canvas) -> Result<Fr
     let len = Image::byte_len(fc.width, fc.height)?;
     let buf = canvas.raw.get_mut(..len).ok_or("Invalid GIF rectangle.")?;
     reader.read_into_buffer(buf).map_err(error)?;
-    canvas.compose(fc, ColorType::Rgba, fc.width as usize * 4)
+    canvas.compose(fc, Source::Gif, fc.width as usize * 4)
+}
+
+#[derive(Clone, Copy)]
+enum Source {
+    Gif,
+    Png(ColorType),
 }
 
 /// Fixed storage across the entire cycle. The background is always the
@@ -352,7 +358,7 @@ impl Canvas {
     fn compose(
         &mut self,
         fc: FrameControl,
-        kind: ColorType,
+        source: Source,
         stride: usize,
     ) -> Result<Frame, String> {
         let bg = &mut self.background;
@@ -368,26 +374,46 @@ impl Canvas {
             image.pixels.copy_from_slice(&bg.pixels);
         }
         let width = fc.width as usize;
-        let bytes = width * kind.samples();
+        let bytes = width
+            * match source {
+                Source::Gif => 4,
+                Source::Png(kind) => kind.samples(),
+            };
         for y in 0..fc.height as usize {
             let start = ((fc.y_offset as usize + y) * bg.width as usize + fc.x_offset as usize) * 4;
             let prior = &mut bg.pixels[start..start + width * 4];
             let dest = &mut image.pixels[start..start + width * 4];
             let data = &self.raw[y * stride..y * stride + bytes];
-            if !super::png::row(dest, data, kind) {
-                return Err("Invalid animation color layout.".into());
-            }
-            if fc.blend_op == BlendOp::Over {
-                for (pixel, under) in dest
-                    .as_chunks_mut::<4>()
-                    .0
-                    .iter_mut()
-                    .zip(prior.as_chunks::<4>().0)
-                {
-                    let inverse = 255 - u16::from(pixel[3]);
-                    if inverse != 0 {
-                        for (out, &v) in pixel.iter_mut().zip(under) {
-                            *out += ((u16::from(v) * inverse + 127) / 255) as u8;
+            match source {
+                Source::Gif => {
+                    // GIF palette entries are either opaque or transparent.
+                    for ((out, &[r, g, b, a]), &under) in dest
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
+                        .zip(data.as_chunks::<4>().0)
+                        .zip(prior.as_chunks::<4>().0)
+                    {
+                        *out = if a == 0 { under } else { [b, g, r, 255] };
+                    }
+                }
+                Source::Png(kind) => {
+                    if !super::png::row(dest, data, kind) {
+                        return Err("Invalid animation color layout.".into());
+                    }
+                    if fc.blend_op == BlendOp::Over {
+                        for (pixel, under) in dest
+                            .as_chunks_mut::<4>()
+                            .0
+                            .iter_mut()
+                            .zip(prior.as_chunks::<4>().0)
+                        {
+                            let inverse = 255 - u16::from(pixel[3]);
+                            if inverse != 0 {
+                                for (out, &v) in pixel.iter_mut().zip(under) {
+                                    *out += ((u16::from(v) * inverse + 127) / 255) as u8;
+                                }
+                            }
                         }
                     }
                 }

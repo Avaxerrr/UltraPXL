@@ -18,7 +18,6 @@ use windows_sys::Win32::{
 
 pub const UPDATED: u32 = WM_APP + 21;
 pub mod capture;
-mod ipc;
 pub const EXTENSIONS: &[&str] = &[
     "mp4", "mov", "m4v", "mkv", "webm", "avi", "wmv", "asf", "mpeg", "mpg", "mpe", "ts", "mts",
     "m2ts", "m2v", "vob", "ogv", "ogm", "flv", "f4v", "3gp", "3g2", "divx", "mxf", "rm", "rmvb",

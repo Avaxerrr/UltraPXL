@@ -1,6 +1,6 @@
 //! Wait for mpv during startup without delaying each reply by a timer tick.
 //! Only one operation is outstanding, so the pipe itself is the wait handle.
-use crate::runtime::media::{available, connected_pipe};
+use super::{available, connected_pipe};
 use std::{
     fs::File,
     io::{self, Write},
@@ -13,7 +13,7 @@ use windows_sys::Win32::{
     System::IO::{CancelIoEx, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED},
 };
 
-pub(super) struct Connection(File);
+pub struct Connection(File);
 
 impl Connection {
     pub fn open() -> io::Result<(Self, File)> {

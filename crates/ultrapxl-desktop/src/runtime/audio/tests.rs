@@ -1,4 +1,65 @@
 use super::*;
+
+#[test]
+fn only_the_current_manual_load_waits_for_a_snapshot() {
+    let mut entries = Entries::default();
+    let load = json!(["loadfile", "song", "replace"]);
+    let last = |token: u64| json!({"request_id": token * REQUEST_STRIDE + SNAPSHOT.len() as u64});
+    entries.request(1, &load);
+    entries.request(2, &load);
+    entries.request(3, &json!(["loadfile", "next", "append"]));
+    entries.route(&mut last(1));
+    entries.route(&mut json!({"request_id": 2 * REQUEST_STRIDE + 1}));
+    assert_eq!(entries.opening, Some(2));
+    entries.route(&mut last(2));
+    assert!(entries.opening.is_none());
+    entries.request(4, &load);
+    entries.route(&mut json!({"request_id": 4 * REQUEST_STRIDE, "error":"failed"}));
+    assert!(entries.opening.is_none());
+}
+
+#[test]
+#[ignore = "requires the optional mpv runtime and generated fixtures"]
+fn decoded_audio_replacement_replies() {
+    let dir = PathBuf::from(std::env::var_os("ULTRAPXL_ANALYSIS").unwrap())
+        .with_file_name("audio-fixtures");
+    let files = [("01.mp3", "mp3"), ("02.flac", "flac"), ("03.opus", "opus")];
+    let started = Instant::now();
+    let deck = Deck::start(0).unwrap();
+    for step in 0..=16 {
+        let index = [0, 1, 2, 1][step % 4];
+        let (name, codec) = files[index];
+        let start = if step == 0 { started } else { Instant::now() };
+        deck.set("pause", true);
+        deck.load(&Track::file(dir.join(name)), false);
+        deck.set("pause", false);
+        let mut loaded = None;
+        loop {
+            assert!(start.elapsed() < Duration::from_secs(4), "{name}");
+            let Some(v) = deck.next() else {
+                std::thread::sleep(Duration::from_millis(1));
+                continue;
+            };
+            assert!(v["event"] != "failed" && v["reason"] != "error", "{v}");
+            if v["event"] == "file-loaded" {
+                loaded = Some(start.elapsed());
+            }
+            if v["name"] == "audio-codec-name" && !v["data"].is_null() {
+                assert_eq!(v["data"], codec);
+                if let Some(ready) = loaded {
+                    eprintln!(
+                        "audio step={step} file={name} loaded_us={} codec_us={}",
+                        ready.as_micros(),
+                        start.elapsed().as_micros()
+                    );
+                    break;
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(80));
+    }
+}
+
 #[test]
 #[ignore = "requires the optional mpv runtime and generated fixtures"]
 fn decoded_audio_analysis() {

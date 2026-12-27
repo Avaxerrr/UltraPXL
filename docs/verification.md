@@ -67,6 +67,21 @@ Opening Settings from the welcome screen launched no decoder. During twelve open
 
 Run [Test-Audio.ps1](../tools/Test-Audio.ps1) with the [optional mpv setup and FFmpeg](../CONTRIBUTING.md#video-setup). The generated test library stays under `target`. Worker tests use the null audio output. Calibration tones are processed through a pipe or rendered to raw PCM files. Native shutdown checks open a digitally silent MP3 with isolated preferences. No listening-level change is required.
 
+### Track changes and metadata
+
+Compared against the release saved at `7c6bbba`. Run the ignored `decoded_audio_replacement_replies` test with the fixtures and null output from Test-Audio. Four runs per build each opened MP3, switched to FLAC, then Opus, and went back in reverse order for four cycles. The test waited 80 ms between selections and checked the reported codec for each file.
+
+| Time to receive file-loaded and the matching codec | Saved worker | Worker waiting on replies |
+| --- | ---: | ---: |
+| Initial open, median of four | 59.0 ms | 29.1 ms |
+| 64 replacements, median | 27.0 ms | 3.1 ms |
+| 64 replacements, p95 | 29.9 ms | 3.2 ms |
+| Median sampled peak working set, test and player | 38.8 MiB | 38.9 MiB |
+
+The measurement ends when the worker delivers the events to the consumer. Clock ticks, UI painting and the first audible sample are separate. While waiting for a manual load, a new command can arrive during a pipe read with a 12 ms timeout. The regular playback cadence resumes after the matching snapshot, a failure or the end of the interaction window. The player also passed the rapid reversal, gain, gapless output, seek and close checks.
+
+Startup varied more than switching. In a separate native test with fresh portable copies, the combined working set of the viewer and player after pausing the same silent MP3 was 239.4 MiB on the saved build and 240.7 MiB on the updated build. The second launch measured 103.2 and 103.1 MiB respectively. The player process accounted for about 122 MiB of the drop on each build.
+
 ### What was exercised
 
 - **Decode and seek** — 24 generated inputs reached the null output, advanced and sought to two seconds. The set covers AAC in ADTS and M4A, ALAC in M4A, MP3, MP2, WMA v2, 24-bit WAV, AIFF, CAF, AU, FLAC, FLAC in MKA, WavPack, TTA, Vorbis, Speex, Opus in Ogg and WebM, AC-3, E-AC-3, DTS and stereo DSD64 in DSF and DFF. The 192 kHz FLAC reported eight channels. A separate 96 kHz FLAC reported 24-bit source depth. Five additional [FFmpeg lossless](https://fate-suite.ffmpeg.org/lossless-audio/), [Musepack](https://fate-suite.ffmpeg.org/musepack/) and [AMR](https://fate-suite.ffmpeg.org/amrnb/) samples passed the same checks. They covered APE, TAK, Musepack SV7 and SV8, and AMR-NB. The APE and TAK inputs are partial files, so this only verifies their opening seconds.
@@ -367,6 +382,21 @@ Both release builds started at the first file of the same 16-JPEG folder made fr
 This is one local comparison. File dimensions, decoder scratch space, and graphics drivers affect the results. A 3840 × 2400 BGRA frame alone takes about 35.2 MiB.
 
 The [viewer tests](../crates/ultrapxl-desktop/src/viewer/tests.rs) exercise actual workers and simulated draw completions. They inject repeats during decode, between completion and presentation, and after presentation in both directions. Separate cases preserve a sequence of early right and left taps, clear queued taps on a new open, and advance after a failed frame. For a manual check, hold Right in a folder of numbered images, watch the image content and position, and release. The selected image can finish loading. No backlog of auto-repeats should keep moving the selection.
+
+## Animation and photo checks against `7c6bbba`
+
+Three paired release runs decoded five cycles per animation after one verification cycle. Each sample measures the time to open and decode one cycle divided by its frame count. The comparison excludes playback delays and drawing.
+
+| Median decode time per frame | Saved build | GIF compositor update |
+| --- | ---: | ---: |
+| GIF without transparency, 640 × 360, 48 frames | 0.865 ms | 0.598 ms |
+| GIF with transparent updates, 1280 × 720, 12 frames | 4.644 ms | 2.727 ms |
+
+The ordered hashes of dimensions, pixels, delays and loop counts matched across 168 frames in two GIFs, two APNGs and one animated WebP. The APNG and WebP timings varied by about 2% or less. Median sampled decoder peak working set was about 16 MiB on both builds. The native viewer used 93–95 MiB paused on the larger GIF. Still-image opening and encoded playback speed are unchanged.
+
+Three round trips per build through 11 mixed-size JPEG, PNG, WebP and TIFF files at 65 ms per step preserved all 60 selections. Median image wait was 0.199 ms before and 0.209 ms after. Including Fit drawing it was 1.75 and 1.81 ms. Median peak working set was 171.2 and 171.7 MiB. Held-key checks passed at 65, 100 and 150 ms. The still-image path was unchanged.
+
+Normal and rapid round trips through six camera RAWs preserved all 11 positions per trip. Developed pixels matched stock LibRaw on all six files. Ready previews usually arrived in under 1 ms, while misses could take tens of milliseconds and full development took roughly 0.4–2.3 seconds on the normal route. Peak working set on that route was about 751 MiB on both builds and idle private memory was 117–118 MiB. Preload limits and full-resolution processing remain unchanged.
 
 ## Benchmark example
 

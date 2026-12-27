@@ -78,6 +78,30 @@ fn gif_without_netscape_extension_plays_once() {
 }
 
 #[test]
+fn gif_transparency_preserves_prior_pixels_across_an_odd_width_row() {
+    let mut canvas = Canvas::new(37, 1).unwrap();
+    let mut expected = Vec::new();
+    for i in 0..37u8 {
+        let prior = [i, 20, 30, 255];
+        let a = if i % 3 == 0 { 0 } else { 255 };
+        let start = i as usize * 4;
+        canvas.background.pixels[start..start + 4].copy_from_slice(&prior);
+        canvas.raw[start..start + 4].copy_from_slice(&[10, i, 40, a]);
+        expected.extend(if a == 0 { prior } else { [40, i, 10, 255] });
+    }
+    let fc = FrameControl {
+        width: 37,
+        height: 1,
+        blend_op: BlendOp::Over,
+        dispose_op: DisposeOp::None,
+        ..Default::default()
+    };
+    let frame = canvas.compose(fc, Source::Gif, 37 * 4).unwrap();
+    assert_eq!(frame.image.pixels, expected);
+    assert_eq!(canvas.background.pixels, expected);
+}
+
+#[test]
 fn gif_subrectangles_and_disposal_stay_correct_across_many_frames() {
     use gif::{DisposalMethod::*, Frame};
     let mut data = vec![];
