@@ -116,6 +116,14 @@ fn camera_corpus() {
         assert!(pixels.iter().any(|pixel| pixel[0] > 0));
         if compare_stock {
             check_stock_pixels(&file, &image, &cancel);
+            // Re-run the row workers. A shared histogram or output offset can
+            // produce intermittent pixel differences even on the same file.
+            let again = decoder.decode_while(&file, |_| true, &cancel).unwrap();
+            assert_eq!((again.width, again.height), (image.width, image.height));
+            assert!(
+                again.pixels == image.pixels,
+                "unstable RAW output for {file:?}"
+            );
         }
         drop(image);
         assert!(

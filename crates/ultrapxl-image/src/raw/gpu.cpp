@@ -9,6 +9,8 @@
 #include <wrl/client.h>
 #include <algorithm>
 #include <cmath>
+#include <atomic>
+#include <chrono>
 #include <mutex>
 #include <vector>
 #include "shader.h"
@@ -136,7 +138,8 @@ struct GPU {
 
 enum class State { CPU, Requested, Complete, Failed };
 thread_local State state = State::CPU;
-std::mutex compute;
+std::timed_mutex compute;
+std::atomic<bool> initializing{false};
 bool disabled = false; // guarded by compute
 GPU &device() {
     static GPU gpu;
@@ -157,7 +160,13 @@ bool bayer(const libraw_data_t &p) {
 bool ultrapxl_ahd(libraw_data_t &image, const libraw_callbacks_t &callbacks) {
     if (state != State::Requested || !bayer(image))
         return false;
-    std::unique_lock lock(compute, std::try_to_lock);
+    // Large sensors can reach AHD just before asynchronous setup finishes.
+    // Bound this one-time wait and never queue behind another image.
+    std::unique_lock lock(compute, std::defer_lock);
+    if (initializing.load() && size_t(image.sizes.width) * image.sizes.height >= 8000000)
+        lock.try_lock_for(std::chrono::milliseconds(50));
+    else
+        lock.try_lock();
     if (!lock || disabled)
         return false;
     GPU *gpu = nullptr;
@@ -183,12 +192,14 @@ bool ultrapxl_ahd(libraw_data_t &image, const libraw_callbacks_t &callbacks) {
 
 extern "C" __declspec(dllexport) void ultrapxl_gpu_warm_v1() noexcept {
     std::lock_guard lock(compute);
+    initializing.store(true);
     try {
         if (!disabled)
             (void)device();
     } catch (...) {
         disabled = true;
     }
+    initializing.store(false);
 }
 
 // 0 = CPU, 1 = GPU, 2 = discard and reopen on CPU, -1 = decoder error/cancel.

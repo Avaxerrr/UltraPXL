@@ -55,7 +55,7 @@ For the optional Windows x64 decoder, run the [setup script](tools/Install-LibRa
 pwsh -NoProfile -File .\tools\Install-LibRaw.ps1
 ```
 
-For faster development, add `-Parallel` to the setup command. This also builds `libraw-parallel.dll` from the same source using Visual Studio x64 C++ tools. UltraPXL normally uses up to four threads. It can use eight with at least 12 available logical processors, sufficient RAM and commit headroom for the identified sensor, and memory load below 75%. See the [memory thresholds](docs/architecture.md#decoding-engine). Parallel development can temporarily use more RAM. Without the optional DLL or the Microsoft OpenMP runtime, UltraPXL uses the stock DLL. To switch back to the stock implementation, close UltraPXL and move `libraw-parallel.dll` out of `raw`.
+For faster development, add `-Parallel` to the setup command. This also builds `libraw-parallel.dll` from the same source using Visual Studio x64 C++ tools and Git for Windows. The script uses `git.exe` to apply the [parallel processing patch](crates/ultrapxl-image/src/raw/parallel.patch) to a fresh copy of the verified LibRaw source. Rebuild the DLL after changing the patch. UltraPXL normally uses up to four threads. It can use eight with at least 12 available logical processors, sufficient RAM and commit headroom for the identified sensor, and memory load below 75%. See the [memory thresholds](docs/architecture.md#decoding-engine). Parallel development can temporarily use more RAM. Without the optional DLL or the Microsoft OpenMP runtime, UltraPXL uses the stock DLL. To switch back to the stock implementation, close UltraPXL and move `libraw-parallel.dll` out of `raw`.
 
 To include the experimental Direct3D 11 path, run `.\tools\Install-LibRaw.ps1 -Gpu`. This includes the parallel build and requires the Windows SDK shader compiler `fxc.exe`. The compute implementation follows the AHD method of Hirakawa, Parks and Lee and uses LibRaw 0.22.3 as its reference for pixel comparisons. The script inserts the optional hook into a fresh build copy of LibRaw 0.22.3, compiles the shader with strict arithmetic and embeds it in the parallel DLL. Rebuild after changing the shader or extension. Full release builds include this runtime. Enable **Settings → Photos → GPU RAW (beta)** to use it.
 
@@ -228,7 +228,7 @@ $env:ULTRAPXL_RAW_CORPUS = 'D:\Photos\Camera samples'
 cargo test --release --locked -p ultrapxl-image --lib camera_corpus -- --ignored --nocapture
 ```
 
-For a byte comparison against the stock LibRaw DLL, set `$env:ULTRAPXL_RAW_PARITY = '1'` before the test. This extra pass holds the first frame while developing the second one. Set `$env:ULTRAPXL_RAW_GPU = '1'` for GPU testing with at least one supported Bayer file. The corpus test reports how many files ran on the GPU and fails if none did. The worker route below also honors this variable and reports `libraw-gpu` on accelerated results. Clear the variables after testing.
+For a byte comparison against the stock LibRaw DLL, set `$env:ULTRAPXL_RAW_PARITY = '1'` before the test. This holds the first frame while comparing it to the stock result, then repeats development to check that the output is stable. Set `$env:ULTRAPXL_RAW_GPU = '1'` for GPU testing with at least one supported Bayer file. The corpus test reports how many files ran on the GPU and fails if none did. The worker route below also honors this variable and reports `libraw-gpu` on accelerated results. Clear the variables after testing.
 
 ### RAW browsing and reversals
 

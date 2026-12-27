@@ -9,7 +9,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($Gpu) { $Parallel = $true }
-$gpuSource = Join-Path $PSScriptRoot '../crates/ultrapxl-image/src/raw'
+$rawSource = Join-Path $PSScriptRoot '../crates/ultrapxl-image/src/raw'
 $version = '0.22.3'
 $file = "LibRaw-$version-Win64.zip"
 $source = "https://www.libraw.org/data/$file"
@@ -46,6 +46,20 @@ try {
             [System.IO.Compression.ZipFileExtensions]::ExtractToDirectory($zip, $scratch)
             Push-Location (Join-Path $scratch "LibRaw-$version")
             try {
+                # Apply the row-parallel changes to this pinned copy only.
+                # Stop Git at the scratch directory so it cannot select the
+                # parent checkout and silently skip the extracted files.
+                $ceiling = $env:GIT_CEILING_DIRECTORIES
+                try {
+                    $env:GIT_CEILING_DIRECTORIES = $scratch
+                    # Normalize CRLF checkouts, including blank context lines.
+                    $patch = [IO.File]::ReadAllText("$rawSource\parallel.patch")
+                    [IO.File]::WriteAllText("$scratch\parallel.patch", $patch.Replace([string][char]13, ''))
+                    & git.exe apply --ignore-space-change "$scratch\parallel.patch"
+                    if ($LASTEXITCODE) { throw 'Unexpected LibRaw postprocessing source' }
+                } finally {
+                    $env:GIT_CEILING_DIRECTORIES = $ceiling
+                }
                 $extra = @()
                 if ($Gpu) {
                     # Modify only the freshly extracted, hash-checked build copy.
@@ -62,9 +76,9 @@ try {
     if (ultrapxl_ahd(imgdata, callbacks)) return;
 '@
                     [IO.File]::WriteAllText($ahd, $sourceText.Replace($anchor, $hook))
-                    & fxc.exe /nologo /O3 /Gis /T cs_5_0 /E main /Fh shader.h /Vn shader "$gpuSource\ahd.hlsl"
+                    & fxc.exe /nologo /O3 /Gis /T cs_5_0 /E main /Fh shader.h /Vn shader "$rawSource\ahd.hlsl"
                     if ($LASTEXITCODE) { throw 'RAW compute shader compilation failed' }
-                    & cl.exe /nologo /EHsc /MD /O2 /openmp /std:c++17 /I. /DLIBRAW_BUILDLIB /c "$gpuSource\gpu.cpp" /Foobject\gpu.obj
+                    & cl.exe /nologo /EHsc /MD /O2 /openmp /std:c++17 /I. /DLIBRAW_BUILDLIB /c "$rawSource\gpu.cpp" /Foobject\gpu.obj
                     if ($LASTEXITCODE) { throw 'RAW GPU extension compilation failed' }
                     $extra = @('LDFLAGS_DNG=object\gpu.obj d3d11.lib')
                 }
@@ -92,7 +106,7 @@ try {
             if ($Parallel) { Copy-Item -LiteralPath $built -Destination $accelerated -Force }
             $notice = "LibRaw $version, stock Win64 binary. Source, binary and license texts available at $source (SHA-256 $hash)."
             if (Test-Path -LiteralPath $accelerated) {
-                $notice += " libraw-parallel.dll built from the same source with Makefile.msvc COPT_OPT=/openmp."
+                $notice += " libraw-parallel.dll built from the same source with Makefile.msvc COPT_OPT=/openmp and UltraPXL parallel.patch in crates/ultrapxl-image/src/raw."
                 if ($Gpu) { $notice += " Includes the UltraPXL optional AHD hook and Direct3D 11 shader. See tools/Install-LibRaw.ps1 -Gpu." }
             }
             $notice |

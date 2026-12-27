@@ -432,6 +432,33 @@ The final [corpus test](../CONTRIBUTING.md#optional-camera-corpus) compared all 
 
 A separate fault-injection build threw a simulated device error after the first 512 rows of the fifth file. Four earlier files completed on the GPU. The interrupted Nikon NEF was reopened on the CPU and subsequent requests stayed on the CPU. All eleven results matched stock LibRaw. A run using the earlier CPU-only DLL also completed all 21 positions. This checks recovery from a reported graphics error. Physical device removal and other vendors' drivers remain untested.
 
+#### RAW processing and scheduling trials
+
+The same [release worker route](../CONTRIBUTING.md#raw-browsing-and-reversals) compared the integrated GPU beta above with a new parallel DLL. Both used Performance mode with camera previews on and disk caching off. Each process opened the ARW, moved through the next ten photos as soon as each full result arrived and reversed to the first. The Windows file cache was warm. Process CPU time sums work across cores and includes the five-second idle check. The waits exclude painting and display refresh.
+
+| Full development | First full image | Ten forward | Ten backward | Process CPU | Peak working set | Private after 5 s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Saved GPU | 291 ms | 2.09 s | 5.12 ms | 12.08 s | 754 MiB | 432 MiB |
+| Updated GPU | 250 ms | 1.43 s | 5.42 ms | 8.50 s | 754 MiB | 432 MiB |
+| Saved CPU | 404 ms | 3.33 s | 5.27 ms | 23.09 s | 676 MiB | 395 MiB |
+| Updated CPU | 351 ms | 2.50 s | 5.71 ms | 19.84 s | 677 MiB | 396 MiB |
+
+The GPU rows are medians of three saved and five updated runs. Each CPU row is a single run. The opening JPEG still took about 3 ms. Four updated launches developed the first ARW on the GPU in 228–261 ms. One fell back to the CPU and took 426 ms. A faster sequence of full results can leave less time to prepare a preview. In the no-pause GPU runs the Samsung preview median rose from 57 to 88 ms while its full-resolution wait fell from 669 to 515 ms. Total first-pixel waits across the 20 switches rose from 81 to 148 ms.
+
+A separate rapid test moved on 65 ms after a preview appeared. Across three runs per build the median total first-pixel wait for 20 switches fell from 149 to 120 ms. The median reported peak working set rose from 260 to 280 MiB, with one updated run reaching 357 MiB. Median private memory after five seconds held at 178 MiB. Held arrows in the native viewer visited all 21 positions in order. The [corpus check](../CONTRIBUTING.md#optional-camera-corpus) matched stock LibRaw byte for byte and reproduced each result on a second decode on all 17 files with GPU RAW both on and off. Fifteen files used the GPU when enabled. Results cover one machine and driver.
+
+The [parallel build](../CONTRIBUTING.md) splits sensor scaling, RGB conversion and output across workers. Measured separately on the same 11 images after GPU setup, these changes reduced processing time from 2.75–2.82 s to 2.38–2.45 s, 2.46–2.48 s and 2.66–2.69 s respectively. Using eight workers for all three passes raised total process CPU time from 12.08 to 14.81 seconds on the GPU route. Capping the entire decoder at four slowed the first CPU-only open from 404 to 445 ms. Only the three new passes have a four-thread ceiling.
+
+The first large ARW sometimes reached interpolation just before GPU setup finished. With the faster passes alone all eight fresh launches of the isolated decoder used the CPU for that photo. Allowing up to 50 ms for initialization gave eight GPU completions and cut median development from 354 to 233 ms. A slow device can still cost the full wait before CPU fallback. Starting setup earlier at file selection had no measurable advantage in a separate test.
+
+The following prototypes stayed out of the release.
+
+- Folding color conversion into the GPU shader took 1.847 s forward versus 1.854 s with CPU color parallelism alone. The difference was small and the shader assumed a specific processing order and output profile.
+- Overlapping GPU readback with the next band took 2.50–2.60 s in isolation against 2.55 s for the control. The extra buffer raised the worker peak by about 35 MiB.
+- Starting the nearest development before a second preview finished gave no consistent full-frame gain. Running two developments together reduced forward waits from about 2.16 to 1.53–1.56 s. In a separate rapid test, waits for the first pixels across 20 switches rose from 134 ms to 215 ms with earlier work and 547 ms with two developments. Peak working set rose from 251 to 292 and 363 MiB respectively.
+- In memory, XPRESS reduced 392 MiB of cached pixels to 325 MiB and XPRESS Huffman to 246 MiB. Decompression across the set added 386 ms and 1.15 s respectively. Omitting opaque alpha reduced the size to 294 MiB but restoring it took 65 ms. All bytes matched after reconstruction. These timings exclude disk I/O. Slower storage could change the balance.
+- A specialized Samsung bit reader cut one SRW decode from 665–689 to 632 ms in isolation. Combined with the CPU changes it saved about 10 ms across the set. One camera sample gave too little coverage to justify a second unpacker.
+
 ### Adaptive RAW development and lookahead
 
 This comparison uses the saved release of the two-file Performance mode with its original 4 GiB headroom requirement. The route used 11 local files in ARW, CR2, CR3, DNG, NEF, NRW, ORF, PEF, RAF, RW2 and SRW order, then reversed to the ARW. Ten had camera JPEGs. The Sigma fp DNG had none. At the start of the baseline run, Windows reported about 20 GiB of free physical RAM and 3.1 GiB of commit headroom. The earlier build therefore developed every new selection on demand using stock LibRaw.

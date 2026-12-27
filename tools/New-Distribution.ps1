@@ -51,6 +51,7 @@ if ($LASTEXITCODE) { throw 'UltraPXL build failed' }
 Assert-PortableBuildPaths "$release/UltraPXL.exe"
 if (!(Test-Path -LiteralPath "$release/raw/libraw-parallel.dll") -or
     !(Test-Path -LiteralPath "$release/raw/SOURCE.txt") -or
+    !(Select-String -LiteralPath "$release/raw/SOURCE.txt" -SimpleMatch 'parallel.patch') -or
     !(Select-String -LiteralPath "$release/raw/SOURCE.txt" -SimpleMatch 'UltraPXL optional AHD hook')) {
     & "$PSScriptRoot/Install-LibRaw.ps1" -TargetDirectory $target -Gpu
 }

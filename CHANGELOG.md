@@ -6,6 +6,7 @@ These are development previews. The version numbers identify builds used in test
 
 ## 0.2.0 — Unreleased preview
 
+- Speed up full-resolution RAW processing on the CPU and give GPU setup a brief chance to finish on the first large photo.
 - Add optional GPU RAW development for supported Bayer cameras. The beta uses Direct3D 11, releases temporary buffers after each photo and falls back to the CPU when needed.
 - Add an optional 2 GiB disk cache for faster repeat opens of full-resolution camera RAWs. It is off by default.
 - Choose Efficient, Balanced or Performance RAW browsing in Settings → Photos. Performance prepares up to four full-resolution RAWs ahead and keeps recent photos available for reversals. Parallel development adapts to sensor size and available memory.
