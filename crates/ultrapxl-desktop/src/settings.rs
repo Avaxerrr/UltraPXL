@@ -37,6 +37,7 @@ const RAW_PREVIEW: i32 = 116;
 const RAW_CACHE: i32 = 124;
 const RAW_GPU: i32 = 125;
 const RAW_MODE: i32 = 123;
+const MODE_NAMES: [&str; 3] = ["Efficient", "Balanced", "Performance"];
 const RAW_MODES: [RawMode; 3] = [RawMode::Efficient, RawMode::Balanced, RawMode::Performance];
 const KEEP: i32 = 117;
 const LOOP: i32 = 118;
@@ -47,21 +48,26 @@ pub(crate) const CLOSE: i32 = 122;
 
 pub(crate) const GENERAL: i32 = 200;
 const PHOTOS: i32 = 201;
-pub(crate) const VIDEO: i32 = 202;
-pub(crate) const AUDIO: i32 = 203;
-const WINDOWS: i32 = 204;
-const SHORTCUTS: i32 = 205;
-const FILES: i32 = 206;
-const ABOUT: i32 = 207;
+const PERFORMANCE: i32 = 202;
+pub(crate) const VIDEO: i32 = 203;
+pub(crate) const AUDIO: i32 = 204;
+const WINDOWS: i32 = 205;
+const SHORTCUTS: i32 = 206;
+const FILES: i32 = 207;
+const ABOUT: i32 = 208;
 const OPEN_PHOTO: i32 = 140;
 const OPEN_VIDEO: i32 = 141;
 const OPEN_AUDIO: i32 = 142;
 const PAUSE_MUSIC: i32 = 143;
 const RESUME_MUSIC: i32 = 144;
 const FRONT: i32 = 145;
-const PAGES: [&str; 8] = [
+const HELP: i32 = 146;
+const PROFILE: i32 = 147;
+pub(crate) const REPORT: i32 = 148;
+const PAGES: [&str; 9] = [
     "General",
     "Photos",
+    "Performance",
     "Video",
     "Audio",
     "Window behavior",
@@ -119,17 +125,128 @@ fn is_edit(id: i32) -> bool {
 fn section(id: i32) -> Option<i32> {
     Some(match id {
         DARK | TOP | SYSTEM | STARTUP | MIXED | MEMORY | STORAGE => GENERAL,
-        GRID | STRIP | WHEEL | SORT | DESC | SPEED | INTERVAL | RAW_PREVIEW | RAW_CACHE
-        | RAW_GPU | RAW_MODE | KEEP | LOOP | ZOOM => PHOTOS,
+        GRID | STRIP | WHEEL | SORT | DESC | SPEED | INTERVAL | KEEP | LOOP | ZOOM => PHOTOS,
+        RAW_PREVIEW | RAW_CACHE | RAW_GPU | RAW_MODE => PERFORMANCE,
         V_RATE..=AUTOPLAY => VIDEO,
         A_RATE..=LAST_BAND => AUDIO,
         SCOPE | KEY | ACTION | CTRL | SHIFT => SHORTCUTS,
         DEFAULTS | FORMAT | TYPES => FILES,
-        UPDATES | LICENSE => ABOUT,
+        UPDATES | PROFILE | LICENSE => ABOUT,
         OPEN_PHOTO..=FRONT => WINDOWS,
-        1200..=1207 => id - 1000, // Page labels
+        1200..=1208 => id - 1000, // Page labels
         _ => return None,
     })
+}
+
+fn guidance(page: i32) -> &'static str {
+    match page {
+        GENERAL => concat!(
+            "Window and theme\n",
+            "Turn on Follow Windows theme to match your system’s light or dark colors. ",
+            "Use the Dark theme switch to choose a fixed theme instead. At startup, restore the last window size and position, center the window or maximize it.\n\n",
+            "Working with other apps\n",
+            "Use Always on top to keep a reference photo visible. Show RAM usage adds the viewer’s memory use to the bottom bar when there’s room.\n\n",
+            "Quick Edit projects\n",
+            "Choose Beside original if you move projects with your photos. ",
+            "Local library keeps your folders tidy. With Manual save, use Save edits before closing to keep your work.",
+        ),
+        PHOTOS => concat!(
+            "Find the photos you want\n",
+            "To see recently changed files first, sort by Date modified and turn on Descending. ",
+            "If you often pass the photo you want, choose a slower speed for Held arrow keys.\n\n",
+            "Compare details\n",
+            "Keep zoom and pan lets you check the same area across similar photos. ",
+            "The transparency grid makes see-through areas easier to spot.\n\n",
+            "Use the wheel\n",
+            "Hold Ctrl to zoom or Shift to browse, whichever wheel setting you choose. ",
+            "A smaller zoom step gives you finer control.\n\n",
+            "Run a slideshow\n",
+            "Enter 3000 for three seconds per photo. Loop returns to the first photo after the last one.",
+        ),
+        PERFORMANCE => concat!(
+            "Which mode should I use?\n",
+            "• Efficient saves memory. It processes each RAW when you open it.\n",
+            "• Balanced prepares the next local RAW while you view the current photo.\n",
+            "• Performance prepares up to four RAWs ahead. It also keeps recent photos ready if you go back.\n\n",
+            "For HEIC, HEIF and AVIF, higher modes use more of the processor to open a photo faster (up to 2, 4 or 8 CPU threads). ",
+            "UltraPXL reduces background work when memory runs low.\n\n",
+            "Why does the picture change after it opens?\n",
+            "Your camera’s JPEG can have different colors or cropping. Turn off RAW camera previews to wait for the full RAW image.\n\n",
+            "What helps most?\n",
+            "Try GPU RAW if new photos open slowly. It works with supported Bayer cameras. Use the disk cache if you often reopen the same files. ",
+            "Turning the cache off leaves existing copies on disk.",
+        ),
+        VIDEO => concat!(
+            "Review a clip\n",
+            "Use 0.5× speed for slow motion. Set Seek step to 5 for five-second jumps. ",
+            "Turn on Milliseconds to see fractions of a second on the clock.\n\n",
+            "Choose when playback starts\n",
+            "Turn off Play on open to browse videos without starting each one. ",
+            "Resume picks up where you stopped. Press 0 to restart a video.\n\n",
+            "Fix playback problems\n",
+            "Automatic uses hardware decoding when possible. Try Software only if you see glitches. ",
+            "Software decoding can use more CPU.\n\n",
+            "Adjust subtitles\n",
+            "A size of 125% makes text a quarter larger. Subtitles stored as pictures may ignore size and style changes.",
+        ),
+        AUDIO => concat!(
+            "Listen to music\n",
+            "Choose Gapless for a live album or Crossfade to blend the end of one song into the next. ",
+            "If your files have ReplayGain tags, use Track for a mixed playlist or Album to preserve differences between songs.\n\n",
+            "Adjust the sound\n",
+            "The equalizer runs from bass on the left to treble on the right. Start at 0 and make small changes. ",
+            "Show spectrum displays those frequencies as the music plays.\n\n",
+            "Find a passage\n",
+            "Scrubbing controls how often playback jumps as you drag. Choose On release to wait until you let go. ",
+            "Audible previews stay silent while paused.\n\n",
+            "Resume later\n",
+            "Listening positions work for recordings at least ten minutes long, M4B files and tracks tagged as podcasts, audiobooks or spoken word.",
+        ),
+        WINDOWS => concat!(
+            "Keep photos and music separate\n",
+            "Choose Reuse same media type to open the next photo in a photo window while your music keeps its own player.\n\n",
+            "Use one viewer\n",
+            "Reuse most recent window can replace a photo with a video in the same window. ",
+            "Turn off Bring reused windows to the front if you want to keep working in another app.\n\n",
+            "Pause music for videos\n",
+            "Music resumes after the last video closes or ends, and only if UltraPXL paused it. ",
+            "Music you paused yourself stays paused.",
+        ),
+        SHORTCUTS => concat!(
+            "Assign a shortcut\n",
+            "Choose a group under Controls for, then choose an action. For example, to use Shift+J for the audio queue, ",
+            "select Audio, choose the queue action, pick J and turn on Shift.\n\n",
+            "If a key is already in use\n",
+            "Choose a different key or first remove the shortcut from the other action. ",
+            "Audio can use the same key as the photo viewer.\n\n",
+            "Check your changes\n",
+            "After saving, press F1 in the viewer to see your current shortcuts.",
+        ),
+        FILES => concat!(
+            "What is a file extension?\n",
+            "It’s the ending of a file name, such as .jpg or .mp4. The list here shows what UltraPXL can open. ",
+            "Selecting a group leaves your defaults unchanged.\n\n",
+            "Make UltraPXL the default for one type\n",
+            "Open Windows Default apps, search for the extension and select UltraPXL. ",
+            "For example, choosing .jpg leaves your .png and video files alone.\n\n",
+            "If UltraPXL is missing\n",
+            "Right-click a file in Explorer, choose Open with and browse to UltraPXL.exe.",
+        ),
+        ABOUT => concat!(
+            "Check your version\n",
+            "A version ending in beta.1 is the first test build for that version. ",
+            "Open Version and updates to check for a new build. Turn on beta and release candidate updates to try features early. These builds may have bugs. Turning the option off keeps your current version until a newer stable release is available.\n\n",
+            "If photos open but video or music won’t play\n",
+            "Check the engine status here. UltraPXL uses mpv for playback. ",
+            "For a portable copy, keep the video folder beside UltraPXL.exe.\n\n",
+            "Report a bug\n",
+            "The form opens on GitHub. Include the app version and steps to reproduce the problem. ",
+            "Reports are public, so check screenshots for personal details before submitting.\n\n",
+            "Find the project\n",
+            "The GitHub button opens the developer’s profile. For downloads, choose GitHub releases in Version and updates.",
+        ),
+        _ => unreachable!(),
+    }
 }
 
 struct Draft {
@@ -290,6 +407,7 @@ fn load(hwnd: HWND, s: Settings) {
     }
     actions(hwnd, &s);
     photos(hwnd, s);
+    performance(hwnd, s);
 }
 fn opening(h: HWND, s: Opening) {
     choose(h, OPEN_PHOTO, s.photos as usize);
@@ -310,8 +428,23 @@ fn general(h: HWND, s: Settings) {
     check(h, MIXED, s.listening.mixed);
     choose(h, STARTUP, s.startup as usize);
 }
+fn performance(hwnd: HWND, s: Settings) {
+    // SAFETY: the dialog owns the list and copies the new choices.
+    unsafe {
+        SendDlgItemMessageW(hwnd, RAW_MODE, CB_RESETCONTENT, 0, 0);
+    }
+    check(hwnd, RAW_PREVIEW, s.raw_preview);
+    check(hwnd, RAW_CACHE, s.raw_cache);
+    check(hwnd, RAW_GPU, s.raw_gpu);
+    for (i, label) in MODE_NAMES.into_iter().enumerate() {
+        add(hwnd, RAW_MODE, label);
+        if s.raw_mode == RAW_MODES[i] {
+            choose(hwnd, RAW_MODE, i);
+        }
+    }
+}
 fn photos(hwnd: HWND, s: Settings) {
-    for id in [ZOOM, SORT, SPEED, RAW_MODE] {
+    for id in [ZOOM, SORT, SPEED] {
         // SAFETY: the native list owns its copied strings.
         unsafe {
             SendDlgItemMessageW(hwnd, id, CB_RESETCONTENT, 0, 0);
@@ -320,18 +453,6 @@ fn photos(hwnd: HWND, s: Settings) {
     check(hwnd, GRID, s.checkerboard);
     check(hwnd, STRIP, s.thumbnails);
     check(hwnd, WHEEL, s.wheel);
-    check(hwnd, RAW_PREVIEW, s.raw_preview);
-    check(hwnd, RAW_CACHE, s.raw_cache);
-    check(hwnd, RAW_GPU, s.raw_gpu);
-    for (i, label) in ["Efficient", "Balanced", "Performance"]
-        .into_iter()
-        .enumerate()
-    {
-        add(hwnd, RAW_MODE, label);
-        if s.raw_mode == RAW_MODES[i] {
-            choose(hwnd, RAW_MODE, i);
-        }
-    }
     check(hwnd, DESC, s.descending);
     check(hwnd, KEEP, s.keep_zoom);
     check(hwnd, LOOP, s.loop_slides);
@@ -439,11 +560,10 @@ fn status(hwnd: HWND, s: &Settings) {
 
 fn note(hwnd: HWND, error: Option<&str>) {
     let text = error.unwrap_or(match current(hwnd) {
-        AUDIO => "Disabling resume clears saved audio positions.",
-        SHORTCUTS => "Choose None to clear a shortcut.",
-        FILES => "Windows manages default applications.",
+        AUDIO => "Turning off position saving clears saved audio progress.",
+        FILES => "Changes in Windows take effect separately.",
         ABOUT => "",
-        _ => "Save applies changes to all sections.",
+        _ => "Save applies changes across all sections.",
     });
     // SAFETY: the static label stores only a flag for its warning color.
     // SetDlgItemTextW copies the UTF-16 text synchronously.
@@ -511,9 +631,12 @@ fn collect(hwnd: HWND, mut s: Settings) -> Result<Settings, (i32, String)> {
         raw_preview: checked(hwnd, RAW_PREVIEW),
         raw_cache: checked(hwnd, RAW_CACHE),
         raw_gpu: checked(hwnd, RAW_GPU),
-        raw_mode: *RAW_MODES
-            .get(index(hwnd, RAW_MODE))
-            .ok_or_else(|| (RAW_MODE, "Choose an image browsing mode.".into()))?,
+        raw_mode: *RAW_MODES.get(index(hwnd, RAW_MODE)).ok_or_else(|| {
+            (
+                RAW_MODE,
+                "Choose a mode for RAW, HEIC, HEIF and AVIF.".into(),
+            )
+        })?,
         descending: checked(hwnd, DESC),
         sort: *SortBy::ALL
             .get(index(hwnd, SORT))
@@ -536,6 +659,17 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
             paint::init(hwnd);
             page(hwnd, draft.initial);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, lp);
+            return 1;
+        }
+        if msg == WM_HELP || (msg == WM_COMMAND && wp == HELP as usize) {
+            let page = current(hwnd);
+            let title = format!("UltraPXL · {} help", PAGES[(page - GENERAL) as usize]);
+            MessageBoxW(
+                hwnd,
+                wide(guidance(page)).as_ptr(),
+                wide(title).as_ptr(),
+                MB_OK | MB_ICONINFORMATION,
+            );
             return 1;
         }
         if msg != WM_COMMAND {
@@ -608,6 +742,13 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
             (GENERAL..=ABOUT, 0) => page(hwnd, id),
             (DEFAULTS, 0) => crate::shell::default_apps(hwnd),
             (UPDATES, 0) => crate::commands::show_about(hwnd, checked(hwnd, DARK)),
+            (REPORT, 0) => crate::shell::report_bug(hwnd),
+            (PROFILE, 0) => {
+                let profile = crate::shell::GitHubPage::Author;
+                if !profile.open(hwnd) {
+                    warn(hwnd, profile.url());
+                }
+            }
             (LICENSE, 0) => {
                 let text = concat!(
                     include_str!("../../../LICENSE"),
@@ -660,6 +801,7 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
                     }
                     WINDOWS => opening(hwnd, defaults.opening),
                     PHOTOS => photos(hwnd, defaults),
+                    PERFORMANCE => performance(hwnd, defaults),
                     VIDEO => media::video(hwnd, defaults.playback),
                     AUDIO => media::audio(hwnd, &s.listening, defaults.listening),
                     SHORTCUTS => {
@@ -757,6 +899,15 @@ mod tests {
             assert_eq!(current(h), AUDIO);
             for selected in GENERAL..=ABOUT {
                 page(h, selected);
+                let help = guidance(selected);
+                assert!(!help.is_empty());
+                for id in [HELP, REPORT] {
+                    let style = GetWindowLongW(GetDlgItem(h, id), GWL_STYLE) as u32;
+                    assert_eq!(style & (WS_VISIBLE | WS_TABSTOP), WS_VISIBLE | WS_TABSTOP);
+                }
+                if selected == PERFORMANCE {
+                    assert!(MODE_NAMES.iter().all(|name| help.contains(name)));
+                }
                 let mut seen: Vec<(i32, RECT)> = vec![];
                 let mut child = GetWindow(h, GW_CHILD);
                 while !child.is_null() {
@@ -765,6 +916,18 @@ mod tests {
                         let visible = GetWindowLongW(child, GWL_STYLE) as u32 & WS_VISIBLE != 0;
                         assert_eq!(visible, selected == owner, "page {selected} control {id}");
                         if visible {
+                            if id == 1000 + selected {
+                                let mut label = [0u16; 256];
+                                let n =
+                                    GetWindowTextW(child, label.as_mut_ptr(), label.len() as i32);
+                                let note = String::from_utf16_lossy(&label[..n as usize]);
+                                if note.ends_with('.') {
+                                    assert!(
+                                        !help.contains(&note),
+                                        "Repeated note on page {selected}"
+                                    );
+                                }
+                            }
                             let mut r = RECT::default();
                             GetWindowRect(child, &mut r);
                             for (other, b) in &seen {
@@ -856,7 +1019,8 @@ mod tests {
                 );
             }
             let tab_order = [
-                SYSTEM, DARK, TOP, MEMORY, STARTUP, MIXED, STORAGE, RESET, IDOK, IDCANCEL, GENERAL,
+                SYSTEM, DARK, TOP, MEMORY, STARTUP, MIXED, STORAGE, REPORT, RESET, IDOK, IDCANCEL,
+                GENERAL,
             ];
             for pair in tab_order.windows(2) {
                 let start = GetDlgItem(hwnd, pair[0]);
@@ -902,6 +1066,7 @@ mod tests {
             check(hwnd, GRID, true);
             check(hwnd, STRIP, true);
             check(hwnd, MEMORY, true);
+            page(hwnd, PERFORMANCE);
             assert!(checked(hwnd, RAW_PREVIEW));
             assert!(!checked(hwnd, RAW_CACHE));
             check(hwnd, RAW_CACHE, true);
@@ -910,6 +1075,17 @@ mod tests {
             check(hwnd, RAW_PREVIEW, false);
             assert_eq!(index(hwnd, RAW_MODE), 2);
             choose(hwnd, RAW_MODE, 1);
+            SendMessageW(hwnd, WM_COMMAND, RESET as usize, 0);
+            assert_eq!(index(hwnd, RAW_MODE), 2);
+            assert!(checked(hwnd, GRID) && checked(hwnd, STRIP));
+            assert!(
+                checked(hwnd, RAW_PREVIEW) && !checked(hwnd, RAW_CACHE) && !checked(hwnd, RAW_GPU)
+            );
+            check(hwnd, RAW_PREVIEW, false);
+            check(hwnd, RAW_CACHE, true);
+            check(hwnd, RAW_GPU, true);
+            choose(hwnd, RAW_MODE, 1);
+            page(hwnd, PHOTOS);
             check(hwnd, DESC, true);
             choose(hwnd, SORT, 3);
             choose(hwnd, SPEED, 2);

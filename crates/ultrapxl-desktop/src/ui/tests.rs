@@ -11,6 +11,7 @@ fn model() -> Model<'static> {
         histogram: None,
         checkerboard: false,
         info: false,
+        location: None,
         offset: 0,
         strip: false,
         tiles: &[],
@@ -46,6 +47,26 @@ fn model() -> Model<'static> {
 }
 
 #[test]
+fn location_wraps_without_losing_non_ascii_folders_or_scroll_range() {
+    let path = std::path::Path::new(
+        r"C:\Users\Photos\旅行\📷\A very long folder name for the camera samples",
+    );
+    let mut m = Model {
+        w: 360.,
+        h: 190.,
+        info: true,
+        location: Some(path),
+        ..model()
+    };
+    let info = m.information();
+    assert_eq!(info.location.concat(), path.to_string_lossy());
+    assert!(info.limit() > 0);
+    m.w = 800.;
+    m.h = 480.;
+    assert_eq!(m.info_limit(), 0);
+}
+
+#[test]
 fn info_thumb_scales_with_the_visible_rows_and_reaches_both_ends() {
     let rows = vec![("Key", String::new()); 48];
     let mut m = Model {
@@ -53,16 +74,16 @@ fn info_thumb_scales_with_the_visible_rows_and_reaches_both_ends() {
         rows: &rows,
         ..model()
     };
-    let first = m.info_thumb().unwrap();
+    let first = m.information().thumb().unwrap();
     assert_eq!(first.top, TITLE_HEIGHT + 45.);
     m.offset = usize::MAX;
-    let last = m.info_thumb().unwrap();
+    let last = m.information().thumb().unwrap();
     assert!((last.bottom - (m.h - layout::FOOTER - 5.)).abs() < 0.01);
     m.strip = true;
-    let shorter = m.info_thumb().unwrap();
+    let shorter = m.information().thumb().unwrap();
     assert!(shorter.bottom - shorter.top < first.bottom - first.top);
     m.rows = &rows[..2];
-    assert!(m.info_thumb().is_none());
+    assert!(m.information().thumb().is_none());
 }
 
 #[test]
@@ -456,7 +477,13 @@ fn listening_controls_remain_separate_and_reachable() {
         Default::default(),
         vec!["song.mp3".into()],
     );
-    for panel in [Panel::None, Panel::Equalizer, Panel::Lyrics, Panel::Queue] {
+    for panel in [
+        Panel::None,
+        Panel::Equalizer,
+        Panel::Lyrics,
+        Panel::Queue,
+        Panel::Info,
+    ] {
         player.panel = panel;
         for (w, h) in [
             (360., 300.),
@@ -474,11 +501,18 @@ fn listening_controls_remain_separate_and_reachable() {
             let m = Model {
                 w,
                 h,
+                location: Some(std::path::Path::new(r"C:\Music\Album")),
                 mini: h < 300.,
                 fullscreen: h < 300.,
                 ..model()
             };
             let layout = audio::Layout::new(&m, &player);
+            if panel == Panel::Info && !m.mini {
+                assert_eq!(
+                    layout.info.as_ref().unwrap().location.concat(),
+                    r"C:\Music\Album"
+                );
+            }
             let present = |action| layout.items.iter().any(|(id, _)| *id == action);
             assert_eq!(present(Action::Segment), w >= 830.);
             assert_eq!(

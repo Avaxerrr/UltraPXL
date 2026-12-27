@@ -309,7 +309,7 @@ pub(super) fn init(hwnd: HWND) {
         while !child.is_null() {
             let id = GetDlgCtrlID(child);
             if (GENERAL..=ABOUT).contains(&id)
-                || matches!(id, RESET | IDOK | IDCANCEL)
+                || matches!(id, HELP | REPORT | RESET | IDOK | IDCANCEL)
                 || (section(id).is_some() && !is_edit(id) && id < 1200 && id != TYPES)
             {
                 SetWindowSubclass(child, Some(control), id as usize, 0);
@@ -374,7 +374,7 @@ pub(crate) fn dialog(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> isize {
                 );
                 c.heading(
                     PAGES[(active - GENERAL) as usize],
-                    area(hwnd, 134, 30, 430, 49),
+                    area(hwnd, 134, 30, 360, 49),
                     p.accent,
                     17,
                 );

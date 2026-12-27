@@ -68,6 +68,7 @@ pub struct Model<'a> {
     pub histogram: Option<&'a crate::runtime::extras::Histogram>,
     pub checkerboard: bool,
     pub info: bool,
+    pub location: Option<&'a std::path::Path>,
     pub offset: usize,
     pub strip: bool,
     pub tiles: &'a [crate::runtime::extras::Tile],

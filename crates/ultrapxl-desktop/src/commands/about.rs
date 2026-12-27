@@ -4,7 +4,7 @@
 use crate::{
     runtime::updates::{self, Status},
     settings::{
-        CLOSE,
+        CLOSE, REPORT,
         layout::{BUTTON, STATIC, Template},
         paint::{self, Canvas, Mark, area, bgr},
     },
@@ -39,7 +39,8 @@ const DETAIL: i32 = 204;
 const RELEASES: i32 = 205;
 const PROFILE: i32 = 206;
 const AUTO: i32 = 207;
-const AUTHOR: &str = "Avaxerrr  ↗";
+const PREVIEWS: i32 = 209;
+const AUTHOR: &str = "GitHub @Avaxerrr  ↗";
 const TIMER: usize = 1;
 
 struct About {
@@ -50,11 +51,11 @@ struct About {
 
 fn template() -> Vec<u32> {
     let extra = if updates::automatic().is_some() {
-        25
+        50
     } else {
-        0
+        25
     };
-    let mut t = Template::new(TITLE, WIDTH, 146 + extra, WS_EX_COMPOSITED);
+    let mut t = Template::new(TITLE, WIDTH, 171 + extra, WS_EX_COMPOSITED);
     t.item(CLOSE, BUTTON, 0, [WIDTH - 27, 5, 18, 16], "Close");
     t.item(NAME, STATIC, SS_OWNERDRAW, [54, 10, 155, 17], "UltraPXL");
     t.item(BUILD, STATIC, SS_NOPREFIX, [55, 29, 176, 12], VERSION);
@@ -70,15 +71,22 @@ fn template() -> Vec<u32> {
         STATIC,
         SS_NOPREFIX,
         [23, 73, 200, 12],
-        if extra > 0 {
+        if extra > 25 {
             "Install verified updates after closing UltraPXL."
         } else {
             "UltraPXL checks GitHub only when you ask."
         },
     );
-    if extra > 0 {
+    if extra > 25 {
         t.item(AUTO, BUTTON, WS_TABSTOP, [12, 94, 222, 19], auto_label());
     }
+    t.item(
+        PREVIEWS,
+        BUTTON,
+        WS_TABSTOP,
+        [12, 72 + extra, 222, 19],
+        preview_label(),
+    );
     t.item(
         IDOK,
         BUTTON,
@@ -94,27 +102,42 @@ fn template() -> Vec<u32> {
         "&GitHub releases  ↗",
     );
     t.item(
+        REPORT,
+        BUTTON,
+        WS_TABSTOP,
+        [12, 125 + extra, 222, 19],
+        "Report a &bug on GitHub  ↗",
+    );
+    t.item(
         -1,
         STATIC,
         SS_CENTERIMAGE | SS_NOPREFIX,
-        [13, 124 + extra, 27, 16],
+        [13, 149 + extra, 27, 16],
         "© 2026",
     );
     t.item(
         PROFILE,
         BUTTON,
         WS_TABSTOP | BS_OWNERDRAW as u32,
-        [40, 124 + extra, 47, 16],
+        [40, 149 + extra, 105, 16],
         AUTHOR,
     );
     t.item(
         -1,
         STATIC,
         SS_RIGHT | SS_CENTERIMAGE | SS_NOPREFIX,
-        [148, 124 + extra, 85, 16],
+        [148, 149 + extra, 85, 16],
         "MIT License",
     );
     t.finish()
+}
+
+fn preview_label() -> &'static str {
+    if updates::prereleases() {
+        "Include beta and release candidate updates · On"
+    } else {
+        "Include beta and release candidate updates · Off"
+    }
 }
 
 fn auto_label() -> &'static str {
@@ -159,7 +182,7 @@ fn message(hwnd: HWND, title: &str, detail: &str) {
 }
 
 fn finish(hwnd: HWND, status: Status) {
-    let can_download = matches!(status, Status::Available(_)) && updates::automatic().is_some();
+    let can_download = matches!(status, Status::Available(_));
     match status {
         Status::Ready(v) => message(
             hwnd,
@@ -180,12 +203,12 @@ fn finish(hwnd: HWND, status: Status) {
         Status::Current => message(
             hwnd,
             "You're up to date",
-            "You have the latest published version.",
+            "No newer update in your selected channel.",
         ),
         Status::Ahead(v) => message(
             hwnd,
             "Newer local build",
-            &format!("The latest GitHub release is {v}."),
+            &format!("Latest in this channel is {v}."),
         ),
         Status::Unpublished => message(
             hwnd,
@@ -209,10 +232,14 @@ fn finish(hwnd: HWND, status: Status) {
         SetDlgItemTextW(
             hwnd,
             IDOK,
-            wide(if can_download {
-                "&Download update"
-            } else {
+            wide(if !can_download {
                 "Check &again"
+            } else if updates::automatic().is_some() {
+                "&Download update"
+            } else if crate::prefs::portable() {
+                "&Download ZIP  ↗"
+            } else {
+                "Get &installer  ↗"
             })
             .as_ptr(),
         );
@@ -225,13 +252,29 @@ impl About {
         if self.pending.borrow().is_some() {
             return;
         }
+        let available = self
+            .available
+            .take()
+            .filter(|v| !v.contains('-') || updates::prereleases());
+        if let Some(v) = &available
+            && updates::automatic().is_none()
+        {
+            if !shell::download_release(hwnd, v) {
+                message(
+                    hwnd,
+                    "Couldn't open the browser",
+                    "Try GitHub releases instead.",
+                );
+            }
+            self.available.replace(available);
+            return;
+        }
         // SAFETY: poll only during an explicit check. Win32 cleans up a
         // window's timers on destruction, including early Cancel or Esc.
         unsafe {
             if SetTimer(hwnd, TIMER, 100, None) == 0 {
                 return finish(hwnd, Status::Failed);
             }
-            let available = self.available.take();
             let download = available.is_some();
             let Some(rx) = available.map_or_else(updates::start, updates::download) else {
                 return finish(hwnd, Status::Failed);
@@ -260,9 +303,7 @@ impl About {
             _ => return,
         };
         self.pending.take();
-        if let Status::Available(v) = &status
-            && updates::automatic().is_some()
-        {
+        if let Status::Available(v) = &status {
             self.available.replace(Some(v.clone()));
         }
         finish(hwnd, status);
@@ -282,7 +323,7 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
         match msg {
             WM_INITDIALOG => {
                 paint::frame_init(hwnd, about.dark);
-                for id in [IDOK, RELEASES] {
+                for id in [IDOK, RELEASES, REPORT, PREVIEWS] {
                     paint::frame_button(hwnd, id, about.dark);
                 }
                 if !GetDlgItem(hwnd, AUTO).is_null() {
@@ -382,6 +423,36 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
             }
             WM_COMMAND => match wp as u16 as i32 {
                 IDOK => about.check(hwnd),
+                PREVIEWS => {
+                    let enabled = !updates::prereleases();
+                    if updates::set_prereleases(enabled).is_some() {
+                        about.available.take();
+                        about.pending.take();
+                        KillTimer(hwnd, TIMER);
+                        SetDlgItemTextW(hwnd, PREVIEWS, wide(preview_label()).as_ptr());
+                        SetDlgItemTextW(hwnd, IDOK, wide("Check for &updates").as_ptr());
+                        EnableWindow(GetDlgItem(hwnd, IDOK), 1);
+                        if enabled {
+                            message(
+                                hwnd,
+                                "Stable and preview updates",
+                                "Test builds may be less reliable.",
+                            );
+                        } else {
+                            message(
+                                hwnd,
+                                "Stable updates only",
+                                "Your current version stays installed.",
+                            );
+                        }
+                    } else {
+                        message(
+                            hwnd,
+                            "Couldn't save update settings",
+                            "Check permissions on your settings folder.",
+                        );
+                    }
+                }
                 AUTO => {
                     if let Some(current) = updates::automatic() {
                         if updates::set_automatic(!current).is_some() {
@@ -404,6 +475,7 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
                         }
                     }
                 }
+                REPORT => shell::report_bug(hwnd),
                 id @ (RELEASES | PROFILE) => {
                     let page = if id == PROFILE {
                         shell::GitHubPage::Author
@@ -453,10 +525,18 @@ fn dialog_is_manual_and_only_consumes_its_own_result() {
             String::from_utf16_lossy(&buf[..n as usize])
         };
         assert_eq!(text(BUILD), VERSION);
+        assert_eq!(text(PREVIEWS), preview_label());
         assert_eq!(text(PROFILE), AUTHOR);
+        assert_eq!(text(REPORT), "Report a &bug on GitHub  ↗");
+        for (from, to) in [(RELEASES, REPORT), (REPORT, PROFILE)] {
+            assert_eq!(
+                GetNextDlgTabItem(hwnd, GetDlgItem(hwnd, from), 0),
+                GetDlgItem(hwnd, to)
+            );
+        }
         assert_eq!(
-            GetNextDlgTabItem(hwnd, GetDlgItem(hwnd, RELEASES), 0),
-            GetDlgItem(hwnd, PROFILE)
+            shell::GitHubPage::BugReport.url(),
+            "https://github.com/Avaxerrr/UltraPXL/issues/new?template=bug_report.md"
         );
         assert_eq!(
             shell::GitHubPage::Author.url(),
@@ -470,6 +550,7 @@ fn dialog_is_manual_and_only_consumes_its_own_result() {
         SendMessageW(hwnd, WM_TIMER, TIMER, 0);
         assert_eq!(text(STATUS), "Update available");
         assert!(text(DETAIL).contains("2.0.0"));
+        assert_eq!(about.available.borrow().as_deref(), Some("2.0.0"));
         assert_ne!(IsWindowEnabled(GetDlgItem(hwnd, IDOK)), 0);
         assert!(about.pending.borrow().is_none());
         let (tx, rx) = mpsc::channel();

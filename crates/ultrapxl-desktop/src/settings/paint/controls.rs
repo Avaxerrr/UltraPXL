@@ -108,7 +108,10 @@ fn draw_control(hwnd: HWND, dc: HDC, id: i32, data: usize) {
         } else {
             SendMessageW(hwnd, BM_GETSTATE, 0, 0) & BST_PUSHED as isize != 0
         };
-        let sheet = if matches!(id, CLOSE | RESET | IDOK | IDCANCEL | GENERAL..=ABOUT) {
+        let sheet = if matches!(
+            id,
+            CLOSE | REPORT | RESET | IDOK | IDCANCEL | GENERAL..=ABOUT
+        ) {
             p.title
         } else {
             p.panel
@@ -192,7 +195,16 @@ fn draw_control(hwnd: HWND, dc: HDC, id: i32, data: usize) {
             _ if list
                 || matches!(
                     id,
-                    IDCANCEL | RESET | CTRL | SHIFT | DEFAULTS | UPDATES | LICENSE
+                    IDCANCEL
+                        | REPORT
+                        | RESET
+                        | CTRL
+                        | SHIFT
+                        | DEFAULTS
+                        | UPDATES
+                        | PROFILE
+                        | LICENSE
+                        | HELP
                 ) =>
             {
                 let fill = if over || pressed {

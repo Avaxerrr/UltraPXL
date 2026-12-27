@@ -265,14 +265,7 @@ impl Movie {
                     .is_some_and(|t| t.elapsed() >= Duration::from_millis(80));
                 self.request_preview(slow);
             } else if !self.status.ready {
-                if !self.properties["track-list"]
-                    .as_array()
-                    .is_some_and(|tracks| {
-                        tracks.iter().any(|t| {
-                            t["type"] == "video" && t["selected"] == true && t["albumart"] != true
-                        })
-                    })
-                {
+                if selected_track(&self.properties["track-list"], "video").is_none() {
                     return Err("No playable video track.");
                 }
                 self.status.ready = true;
@@ -317,6 +310,17 @@ impl Movie {
                 }
             }
             _ => {
+                if name == "track-list" {
+                    // A live sample belongs to the previously selected stream.
+                    for (kind, key) in [("video", "video-bitrate"), ("audio", "audio-bitrate")] {
+                        let old = selected_track(&self.properties[name], kind);
+                        if old.is_some()
+                            && old.map(|t| &t["id"]) != selected_track(data, kind).map(|t| &t["id"])
+                        {
+                            self.properties[key] = Value::Null;
+                        }
+                    }
+                }
                 self.properties[name] = data.clone();
                 if name == "audio-params" && self.status.ready && !data.is_null() {
                     self.gain();
@@ -400,6 +404,15 @@ impl Movie {
                         text.to_uppercase()
                     },
                 ));
+            }
+        }
+        for (kind, key, label) in [
+            ("video", "video-bitrate", "Video bitrate"),
+            ("audio", "audio-bitrate", "Audio bitrate"),
+        ] {
+            if let Some(track) = selected_track(&p["track-list"], kind) {
+                let rate = bitrate(&track["demux-bitrate"]).or_else(|| bitrate(&p[key]));
+                rows.push((label, rate_label(rate)));
             }
         }
         if let Some(rate) = p["audio-params"]["samplerate"].as_u64() {
@@ -1313,6 +1326,29 @@ mod tests {
         m.control(Mute);
         assert!(m.status.sound.volume > 0);
     }
+    #[test]
+    fn bitrates_follow_selected_streams_and_fall_back_to_live_samples() {
+        let mut m = Movie::default();
+        let video = json!({"type":"video","selected":true,"demux-bitrate":4_350_000});
+        let audio = json!({"type":"audio","selected":true,"id":1,"demux-bitrate":0});
+        let other = json!({"type":"audio","id":2,"demux-bitrate":320000});
+        m.message(json!({"name":"track-list","data":[video,other,audio]}))
+            .unwrap();
+        assert!(m.rows.contains(&("Video bitrate", "4.35 Mbps".into())));
+        assert!(m.rows.contains(&("Audio bitrate", "Unavailable".into())));
+        m.message(json!({"name":"audio-bitrate","data":191999.7}))
+            .unwrap();
+        assert!(m.rows.contains(&("Audio bitrate", "192 kbps".into())));
+        m.message(
+            json!({"name":"track-list","data":[video,{"type":"audio","selected":true,"id":2}]}),
+        )
+        .unwrap();
+        assert!(m.rows.contains(&("Audio bitrate", "Unavailable".into())));
+        m.message(json!({"name":"track-list","data":[video]}))
+            .unwrap();
+        assert!(!m.rows.iter().any(|r| r.0 == "Audio bitrate"));
+    }
+
     #[test]
     fn audio_only_cannot_start_video_and_track_changes_replace_metadata() {
         let mut m = Movie::default();

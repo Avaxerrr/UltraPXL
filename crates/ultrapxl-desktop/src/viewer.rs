@@ -28,6 +28,26 @@ fn preview_id(id: u64) -> u64 {
     id ^ (1 << 63)
 }
 
+fn selected_track<'a>(tracks: &'a serde_json::Value, kind: &str) -> Option<&'a serde_json::Value> {
+    tracks
+        .as_array()?
+        .iter()
+        .find(|t| t["type"] == kind && t["selected"] == true && t["albumart"] != true)
+}
+
+fn bitrate(value: &serde_json::Value) -> Option<u64> {
+    value.as_f64().map(|v| v.round() as u64).filter(|&v| v > 0)
+}
+
+fn rate_label(bits: Option<u64>) -> String {
+    match bits {
+        Some(n) if n >= 1_000_000 => format!("{:.2} Mbps", n as f64 / 1e6),
+        Some(n) if n >= 1000 => format!("{:.0} kbps", n as f64 / 1e3),
+        Some(n) => format!("{n} bps"),
+        None => "Unavailable".into(),
+    }
+}
+
 pub struct Viewer {
     pub gallery: Gallery,
     pub view: Viewport,
@@ -192,6 +212,7 @@ impl Viewer {
             strip: self.thumbnails,
             tiles: &self.extras.tiles,
             info: self.info,
+            location: self.gallery.current().and_then(Path::parent),
             rows: self.movie.as_ref().map_or(&self.extras.rows, |m| &m.rows),
             offset: self.info_scroll,
             note,

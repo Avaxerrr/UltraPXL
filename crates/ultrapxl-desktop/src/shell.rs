@@ -35,6 +35,7 @@ pub fn warn(hwnd: HWND, msg: &str) {
 }
 
 pub enum GitHubPage {
+    BugReport,
     Author,
     Releases,
 }
@@ -42,25 +43,63 @@ pub enum GitHubPage {
 impl GitHubPage {
     pub fn url(&self) -> &'static str {
         match self {
+            Self::BugReport => {
+                "https://github.com/Avaxerrr/UltraPXL/issues/new?template=bug_report.md"
+            }
             Self::Author => "https://github.com/Avaxerrr",
             Self::Releases => "https://github.com/Avaxerrr/UltraPXL/releases",
         }
     }
 
     pub fn open(&self, hwnd: HWND) -> bool {
-        // SAFETY: the URL comes from the fixed list above and its UTF-16
-        // buffer stays alive for the entire call.
-        unsafe {
-            ShellExecuteW(
-                hwnd,
-                w!("open"),
-                wide(self.url()).as_ptr(),
-                null(),
-                null(),
-                SW_SHOWNORMAL,
-            ) as isize
-                > 32
-        }
+        open_github(hwnd, self.url())
+    }
+}
+
+pub fn download_release(hwnd: HWND, version: &str) -> bool {
+    let Ok(version) = semver::Version::parse(version) else {
+        return false;
+    };
+    let asset = if crate::prefs::portable() {
+        "Portable-x64.zip"
+    } else {
+        "Setup-x64.exe"
+    };
+    open_github(
+        hwnd,
+        &format!(
+            "{}/download/v{version}/UltraPXL-{version}-{asset}",
+            GitHubPage::Releases.url()
+        ),
+    )
+}
+
+fn open_github(hwnd: HWND, url: &str) -> bool {
+    // SAFETY: callers construct fixed GitHub links, and the UTF-16
+    // buffer stays alive for the entire call.
+    unsafe {
+        ShellExecuteW(
+            hwnd,
+            w!("open"),
+            wide(url).as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        ) as isize
+            > 32
+    }
+}
+
+pub fn report_bug(hwnd: HWND) {
+    let page = GitHubPage::BugReport;
+    if !page.open(hwnd) {
+        warn(
+            hwnd,
+            &format!(
+                "Couldn't open the browser. Visit this address to report a bug.\n\n{}",
+                page.url()
+            ),
+        );
     }
 }
 

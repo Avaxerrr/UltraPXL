@@ -7,6 +7,116 @@ use windows::Win32::Graphics::{
     Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
 };
 
+pub(super) struct Information<'a> {
+    bounds: D2D_RECT_F,
+    rows: std::borrow::Cow<'a, [(&'static str, String)]>,
+    pub(super) location: Vec<String>,
+    offset: usize,
+}
+impl<'a> Information<'a> {
+    pub(super) fn new(
+        bounds: D2D_RECT_F,
+        folder: Option<&std::path::Path>,
+        rows: std::borrow::Cow<'a, [(&'static str, String)]>,
+        offset: usize,
+    ) -> Self {
+        // Use the same monospace columns for scrolling and painting. Allow
+        // two cells for wide characters and prefer breaks at folder boundaries.
+        let columns = ((bounds.right - bounds.left - 28.) / 7.25).floor().max(2.) as usize;
+        let mut location = vec![];
+        if let Some(path) = folder {
+            let path = path.to_string_lossy();
+            let mut rest = path.as_ref();
+            while !rest.is_empty() {
+                let mut end = 0;
+                let mut used = 0;
+                for ch in rest.chars() {
+                    used += if ch.is_ascii() { 1 } else { 2 };
+                    if used > columns {
+                        break;
+                    }
+                    end += ch.len_utf8();
+                }
+                if end < rest.len()
+                    && let Some(i) = rest[..end].rfind(['\\', '/'])
+                {
+                    end = i + 1;
+                }
+                location.push(rest[..end].to_owned());
+                rest = &rest[end..];
+            }
+        }
+        Self {
+            bounds,
+            rows,
+            location,
+            offset,
+        }
+    }
+    fn count(&self) -> usize {
+        self.rows.len() + self.location.len() + usize::from(!self.location.is_empty())
+    }
+    pub(super) fn limit(&self) -> usize {
+        let lines = ((self.bounds.bottom - self.bounds.top - 40.) / 27.)
+            .floor()
+            .max(1.) as usize;
+        self.count().saturating_sub(lines)
+    }
+    pub(super) fn thumb(&self) -> Option<D2D_RECT_F> {
+        let r = self.bounds;
+        let limit = self.limit();
+        let track = r.bottom - r.top - 50.;
+        if limit == 0 || track <= 0. {
+            return None;
+        }
+        let visible = (self.count() - limit) as f32 / self.count() as f32;
+        let thumb = (track * visible).max(16.).min(track);
+        let offset = (track - thumb) * self.offset.min(limit) as f32 / limit as f32;
+        Some(rect(r.right - 7., r.top + 45. + offset, 4., thumb))
+    }
+    pub(super) fn draw(&self, p: &Paint<'_>, c: &Palette) {
+        let r = self.bounds;
+        let width = r.right - r.left;
+        let x = r.left + 14.;
+        if let Some(bar) = self.thumb() {
+            p.fill(bar, 2., c.muted);
+        }
+        let skip = self.offset.min(self.limit());
+        let mut cy = r.top + 55.;
+        if !self.location.is_empty() {
+            if skip == 0 {
+                p.label("Location", Style::Meta, c.muted, x, cy);
+                cy += 27.;
+            }
+            for line in self.location.iter().skip(skip.saturating_sub(1)) {
+                if cy + 12. > r.bottom {
+                    return;
+                }
+                p.label(line, Style::Time, c.text, x, cy);
+                cy += 27.;
+            }
+        }
+        let label_width = if width < 235. { 0. } else { 97. };
+        let header = self.count() - self.rows.len();
+        for (name, value) in self.rows.iter().skip(skip.saturating_sub(header)) {
+            if cy + 12. > r.bottom {
+                break;
+            }
+            let line = if label_width == 0. {
+                format!("{name}  {value}")
+            } else {
+                p.label(name, Style::Meta, c.muted, x, cy);
+                value.clone()
+            };
+            let text = shorten(&line, width - label_width - 28., |s| {
+                p.text.width(s, Style::Caption)
+            });
+            p.label(&text, Style::Caption, c.text, x + label_width, cy);
+            cy += 27.;
+        }
+    }
+}
+
 const STRIP: f32 = 64.;
 impl Model<'_> {
     pub fn canvas(&self) -> (f32, f32, f32, f32) {
@@ -47,21 +157,17 @@ impl Model<'_> {
             && y >= top
             && y < top + h
     }
-    pub fn info_limit(&self) -> usize {
-        let lines = ((self.canvas().3 - 40.) / 27.).floor().max(1.) as usize;
-        self.rows.len().saturating_sub(lines)
+    pub(super) fn information(&self) -> Information<'_> {
+        let (_, y, w, h) = self.canvas();
+        Information::new(
+            rect(w, y, self.w - w, h),
+            self.location,
+            self.rows.into(),
+            self.offset,
+        )
     }
-    pub(super) fn info_thumb(&self) -> Option<D2D_RECT_F> {
-        let (_, top, _, height) = self.canvas();
-        let limit = self.info_limit();
-        let track = height - 50.;
-        if limit == 0 || track <= 0. {
-            return None;
-        }
-        let visible = (self.rows.len() - limit) as f32 / self.rows.len() as f32;
-        let thumb = (track * visible).max(16.).min(track);
-        let offset = (track - thumb) * self.offset.min(limit) as f32 / limit as f32;
-        Some(rect(self.w - 7., top + 45. + offset, 4., thumb))
+    pub fn info_limit(&self) -> usize {
+        self.information().limit()
     }
     /// Keep an odd number of slots so the selection can stay centered.
     pub fn strip_capacity(&self) -> usize {
@@ -280,28 +386,7 @@ impl Resources {
             );
             icons::glyph(p, Button::Close, m.w - 19., y + 21., c.muted, c.title, m)?;
             p.fill(rect(w + 14., y + 40., width - 28., 1.), 0., c.edge);
-            let skip = m.offset.min(m.info_limit());
-            if let Some(bar) = m.info_thumb() {
-                p.fill(bar, 2., c.muted);
-            }
-            let mut cy = y + 55.;
-            let label_width = if width < 235. { 0. } else { 97. };
-            for (name, value) in &m.rows[skip..] {
-                if cy + 12. > y + h {
-                    break;
-                }
-                let line = if label_width == 0. {
-                    format!("{name}  {value}")
-                } else {
-                    p.label(name, Style::Meta, c.muted, w + 14., cy);
-                    value.clone()
-                };
-                let text = shorten(&line, width - label_width - 28., |s| {
-                    p.text.width(s, Style::Caption)
-                });
-                p.label(&text, Style::Caption, c.text, w + 14. + label_width, cy);
-                cy += 27.;
-            }
+            m.information().draw(p, c);
         }
         if let Some(note) = m.note {
             let line = shorten(note, w - 50., |s| p.text.width(s, Style::Meta));

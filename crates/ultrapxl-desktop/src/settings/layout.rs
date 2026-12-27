@@ -120,6 +120,7 @@ pub(super) fn dialog() -> Vec<u32> {
             title,
         );
     }
+    t.button(HELP, [367, 30, 60, 17], "?  &Help");
     for (id, y, label) in [
         (OPEN_PHOTO, 55, "Opening photos"),
         (OPEN_VIDEO, 81, "Opening videos"),
@@ -146,7 +147,7 @@ pub(super) fn dialog() -> Vec<u32> {
     t.label(
         WINDOWS,
         [134, 211, 290, 34],
-        "These choices apply to files opened from Explorer. Hold Shift to open a separate window.",
+        "In Explorer, hold Shift while opening a file to use a new window just this once.",
     );
     t.check(SYSTEM, [130, 55, 153, 16], "Follow Windows theme");
     t.check(DARK, [286, 55, 142, 16], "&Dark theme");
@@ -162,38 +163,55 @@ pub(super) fn dialog() -> Vec<u32> {
     t.label(
         GENERAL,
         [134, 169, 291, 34],
-        "Applies the next time you open a folder. Your current play queue stays in place.",
+        "This takes effect the next time you open a folder. Your current queue stays the same.",
     );
     t.label(GENERAL, [134, 207, 98, 12], "Quick Edit projects");
     t.list(STORAGE, 239, 204, 188);
     t.label(
         GENERAL,
         [134, 225, 292, 22],
-        "Auto saves on close. Exports always create a separate file.",
+        "Both Auto options save your edits when you close Quick Edit.",
     );
-    t.check(GRID, [130, 53, 151, 16], "Transparency &grid");
-    t.check(STRIP, [282, 53, 147, 16], "Thumbnail stri&p");
-    t.check(RAW_PREVIEW, [130, 74, 151, 16], "RAW camera previews");
-    t.check(KEEP, [282, 74, 147, 16], "Keep zoom and pan");
-    t.check(WHEEL, [130, 95, 151, 16], "&Wheel changes images");
-    t.check(RAW_CACHE, [282, 95, 151, 16], "RAW disk cache (2 GiB)");
-    t.label(PHOTOS, [134, 123, 100, 12], "Wheel zoom step");
-    t.list(ZOOM, 239, 120, 82);
-    t.check(RAW_GPU, [327, 120, 106, 16], "GPU RAW (beta)");
-    t.label(PHOTOS, [134, 146, 100, 12], "S&ort by");
-    t.list(SORT, 239, 143, 82);
-    t.check(DESC, [327, 143, 105, 16], "D&escending");
-    t.label(PHOTOS, [134, 169, 100, 12], "&Held arrow keys");
-    t.list(SPEED, 239, 166, 120);
-    t.label(PHOTOS, [134, 192, 137, 12], "Image browsing performance");
-    t.list(RAW_MODE, 276, 189, 151);
-    t.label(PHOTOS, [134, 215, 100, 12], "Slide duration (ms)");
-    t.edit(INTERVAL, 239, 213, 82);
-    t.check(LOOP, [327, 213, 106, 16], "Loop slideshow");
+    t.label(PHOTOS, [134, 57, 100, 12], "S&ort by");
+    t.list(SORT, 239, 54, 82);
+    t.check(DESC, [327, 54, 105, 16], "D&escending");
+    t.label(PHOTOS, [134, 80, 100, 12], "&Held arrow keys");
+    t.list(SPEED, 239, 77, 120);
+    t.check(STRIP, [130, 103, 151, 16], "Thumbnail stri&p");
+    t.check(GRID, [282, 103, 147, 16], "Transparency &grid");
+    t.check(WHEEL, [130, 132, 151, 16], "&Wheel changes images");
+    t.check(KEEP, [282, 132, 147, 16], "Keep zoom and pan");
+    t.label(PHOTOS, [134, 157, 100, 12], "Wheel zoom step");
+    t.list(ZOOM, 239, 154, 82);
+    t.label(PHOTOS, [134, 193, 100, 12], "Slide duration (ms)");
+    t.edit(INTERVAL, 239, 191, 82);
+    t.check(LOOP, [327, 191, 106, 16], "Loop slideshow");
     t.label(
         PHOTOS,
-        [134, 234, 295, 12],
-        "Slideshow duration can range from 250 to 600,000 ms.",
+        [134, 214, 295, 22],
+        "Enter 250 to 600,000 ms (¼ second to 10 minutes).",
+    );
+
+    t.label(PERFORMANCE, [134, 57, 137, 12], "RAW, HEIC, HEIF and AVIF");
+    t.list(RAW_MODE, 276, 54, 151);
+    t.label(PERFORMANCE, [134, 75, 293, 26], "Faster browsing can use more CPU and memory. This mode only affects still photos in the formats above.");
+    t.check(RAW_PREVIEW, [130, 105, 298, 16], "RAW camera previews");
+    t.label(
+        PERFORMANCE,
+        [134, 123, 293, 24],
+        "Show the camera’s JPEG while UltraPXL processes the RAW file.",
+    );
+    t.check(RAW_CACHE, [130, 149, 298, 16], "RAW disk cache (2 GiB)");
+    t.label(
+        PERFORMANCE,
+        [134, 167, 293, 28],
+        "Keep unencrypted, full-resolution copies on this device so RAW photos reopen faster.",
+    );
+    t.check(RAW_GPU, [130, 199, 298, 16], "GPU RAW (beta)");
+    t.label(
+        PERFORMANCE,
+        [134, 217, 293, 28],
+        "Use the graphics card to process compatible RAW files. UltraPXL uses the CPU when needed.",
     );
 
     transport(&mut t, VIDEO, [V_RATE, V_SKIP, V_VOLUME, V_MUTE]);
@@ -212,7 +230,7 @@ pub(super) fn dialog() -> Vec<u32> {
     t.label(
         VIDEO,
         [134, 226, 292, 18],
-        "Turning off resume clears saved video positions.",
+        "Turning off Resume and saving clears all saved video positions.",
     );
 
     transport(&mut t, AUDIO, [A_RATE, A_SKIP, A_VOLUME, A_MUTE]);
@@ -253,14 +271,18 @@ pub(super) fn dialog() -> Vec<u32> {
     t.list(KEY, 215, 113, 85);
     t.check(CTRL, [309, 113, 55, 16], "Ctr&l");
     t.check(SHIFT, [372, 113, 55, 16], "Shi&ft");
-    t.label(SHORTCUTS,[134,151,286,43],"Choose None to remove a binding. Ctrl and Shift can be combined with a letter, number, punctuation key or function key.");
+    t.label(
+        SHORTCUTS,
+        [134, 151, 286, 43],
+        "Choose None to remove a shortcut. You can add Ctrl, Shift or both to a key.",
+    );
     t.label(
         SHORTCUTS,
         [134, 205, 286, 32],
-        "Reset restores the selected set of shortcuts. Save applies changes across all sections.",
+        "Reset shortcuts restores the defaults for the selected group only.",
     );
 
-    t.label(FILES,[134,54,291,34],"Choose UltraPXL for individual extensions in Windows Default apps. If UltraPXL is not listed, use Open with in File Explorer.");
+    t.label(FILES,[134,54,291,34],"Choose which file types open in UltraPXL by default. Windows lets you set each type separately.");
     t.button(DEFAULTS, [134, 90, 160, 19], "Open Windows Default apps");
     t.label(FILES, [134, 129, 110, 12], "Supported extensions");
     t.list(FORMAT, 248, 126, 179);
@@ -277,9 +299,10 @@ pub(super) fn dialog() -> Vec<u32> {
     t.label(
         ABOUT,
         [134, 83, 290, 26],
-        "Open local photos, videos and audio files. Update checks run only when you request them.",
+        "Open Version and updates to check for updates or include beta builds.",
     );
     t.button(UPDATES, [134, 112, 126, 19], "Version and updates…");
+    t.button(PROFILE, [273, 112, 152, 19], "GitHub @Avaxerrr  ↗");
     let runtime = std::env::current_exe()
         .ok()
         .is_some_and(|p| p.with_file_name("video").join("mpv.exe").is_file());
@@ -299,6 +322,7 @@ pub(super) fn dialog() -> Vec<u32> {
     );
     t.button(LICENSE, [134, 212, 126, 19], "View licenses…");
 
+    t.button(REPORT, [10, 234, 102, 17], "Report a bug  ↗");
     t.button(RESET, [10, 263, 102, 17], "&Reset section");
     t.item(NOTE, STATIC, 0, [122, 260, 190, 26], "");
     t.item(

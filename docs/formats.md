@@ -47,7 +47,7 @@ This is a local file player. Streaming services, DRM, disc menus, audio-only pla
 
 The [camera extension list](../crates/ultrapxl-image/src/still.rs) includes CR2, CR3, NEF, NRW, ARW, ORF, RW2, RAF, PEF, SRW and DNG. Keep the entire `raw` folder beside `UltraPXL.exe` when extracting a portable release. It includes both LibRaw decoders and their Visual C++ and OpenMP dependencies. For a source build, follow the [LibRaw setup instructions](../CONTRIBUTING.md#camera-raw-setup).
 
-**Settings → Photos → Image browsing performance** controls RAW lookahead and the thread limit for still HEIC, HEIF and AVIF photos. Your previous RAW browsing choice carries over. Efficient allows two threads per image, Balanced up to four and Performance up to eight. The viewer lowers these limits when processor or memory headroom is limited. Tiled images benefit most. The setting leaves animation playback and high-precision inspection unchanged.
+**Settings → Performance → RAW, HEIC, HEIF and AVIF** controls RAW lookahead and the thread limit for still HEIC, HEIF and AVIF photos. Your previous RAW browsing choice carries over. Efficient allows two threads per image, Balanced up to four and Performance up to eight. The viewer lowers these limits when processor or memory headroom is limited. Tiled images benefit most. The setting leaves animation playback and high-precision inspection unchanged.
 
 The following budgets apply to camera RAW files.
 
@@ -65,7 +65,7 @@ The parallel LibRaw runtime shares scaling, color conversion and output across C
 
 **RAW disk cache (2 GiB)** is a separate opt-in setting. UltraPXL can reuse a developed local RAW after closing and reopening the viewer. It saves only selected LibRaw results, at full display resolution. Cache files contain unencrypted pixels and can remain after the original is deleted. See [how to clear the cache](interface.md#intended-state-transitions). A missing, invalid or stale entry falls back to normal development. First visits and uncached files still require decoding.
 
-**RAW camera previews** is independent of the mode. An embedded camera JPEG can appear with a **Camera preview** label while the worker develops the full RAW. Clear **Settings → Photos → RAW camera previews** to wait for the developed photo on subsequent selections. The final image can differ from the preview in crop, white balance and contrast. Inspection, copying and printing become available when development finishes. Cameras without a usable preview open directly to the developed image. LibRaw input is capped at 512 MiB and the sensor at 67,108,864 pixels.
+**RAW camera previews** is independent of the mode. An embedded camera JPEG can appear with a **Camera preview** label while the worker develops the full RAW. Clear **Settings → Performance → RAW camera previews** to wait for the developed photo on subsequent selections. The final image can differ from the preview in crop, white balance and contrast. Inspection, copying and printing become available when development finishes. Cameras without a usable preview open directly to the developed image. LibRaw input is capped at 512 MiB and the sensor at 67,108,864 pixels.
 
 ## Size limits
 

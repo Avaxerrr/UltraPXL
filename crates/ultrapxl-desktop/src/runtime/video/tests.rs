@@ -278,6 +278,24 @@ fn silent_playback() {
                                             continue;
                                         }
                                         assert_eq!(state["audio-params"]["samplerate"], 48000);
+                                        for (kind, key) in
+                                            [("video", "video-bitrate"), ("audio", "audio-bitrate")]
+                                        {
+                                            let stream = tracks
+                                                .iter()
+                                                .find(|t| {
+                                                    t["type"] == kind && t["selected"] == true
+                                                })
+                                                .unwrap();
+                                            let rate = stream["demux-bitrate"]
+                                                .as_f64()
+                                                .filter(|n| *n > 0.)
+                                                .or_else(|| state[key].as_f64());
+                                            assert!(
+                                                rate.is_some_and(|n| n > 0.),
+                                                "{file} {key}: {state}"
+                                            );
+                                        }
                                         println!("Audio output {}", state["current-ao"]);
                                     }
                                     println!(

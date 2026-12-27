@@ -8,6 +8,16 @@ For a fresh checkout, start with the [contributor commands](../CONTRIBUTING.md#s
 
 Manual checks on the development machine covered a 3840 × 2400 JPEG, a four-photo folder, keyboard navigation, rotation, actual pixels, fullscreen, slideshow advancement, and exit. Launch latency, frame pacing at 180 Hz, and empty-window memory targets remain unmeasured.
 
+## Preview updates
+
+The update tests compare numbered betas in reverse publication order, exclude drafts and mislabeled releases, and prefer a stable release over its release candidate. Run the [signed installer test](../CONTRIBUTING.md#signing-and-verification) with a preview package to exercise the opt-in check, a truncated download, a complete download and opting out again. Use **Settings → About → Version and updates** to check both channels after publication. A beta newer than the latest stable release should stay installed when previews are off.
+
+## Information panels and settings
+
+When testing the [information panel](interface.md#files-and-settings), use a long folder path and check the last row after scrolling. Switch audio tracks in a multi-track movie, open a video without audio and try a music queue with different codecs. A video without a declared stream bitrate can show **Unavailable** until playback yields a sample. Short or paused clips may never supply one. The viewer keeps audio and video rates separate and does not scan the file to estimate them.
+
+In Settings, check that **? Help** follows the selected section and resetting Performance leaves Photos unchanged. Verify an existing audio shortcut on **I** still works after upgrading.
+
 ## Distribution preview
 
 The initial 0.2.0 viewer imported `VCRUNTIME140.dll` and failed to start on a Windows installation without it. The [dependency check](../tools/Resolve-NativeRuntime.ps1) rejected that executable. The rebuilt x64 viewer, setup, mpv and FFmpeg passed the import check. In both an extracted portable copy and an isolated all-users install, a Sigma fp DNG decoded through LibRaw at 1936 × 1090. The running viewer loaded both LibRaw DLLs and all four VC++ and OpenMP dependencies from its own `raw` directory.

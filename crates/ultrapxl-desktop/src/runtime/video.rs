@@ -236,6 +236,8 @@ fn run(
         "hwdec-current",
         "audio-params",
         "video-out-params/rotate",
+        "video-bitrate",
+        "audio-bitrate",
     ];
     for (id, name) in PROPERTIES.iter().enumerate() {
         send(&mut server, json!(["observe_property", id, name])).map_err(|_| FAILED)?;

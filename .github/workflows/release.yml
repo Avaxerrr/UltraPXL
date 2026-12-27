@@ -22,10 +22,12 @@ jobs:
       - name: Download and verify the signed installer and portable archive
         shell: pwsh
         env:
+          RELEASE_PREVIEW: ${{ github.event.release.prerelease }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
-          if ($env:RELEASE_TAG -cnotmatch '^v(\d+\.\d+\.\d+)$') { throw 'Expected a stable release tag' }
+          if ($env:RELEASE_TAG -cnotmatch '^v(\d+\.\d+\.\d+(?:-(?:beta|rc)\.[1-9]\d*)?)$') { throw 'Unexpected release tag' }
           $version = $Matches[1]
+          if ($version.Contains('-') -ne ($env:RELEASE_PREVIEW -eq 'true')) { throw 'Incorrect prerelease flag' }
           $base = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/$env:RELEASE_TAG"
           $dir = (New-Item -ItemType Directory -Path target/downloads -Force).FullName
           $setup = "UltraPXL-$version-Setup-x64.exe"
@@ -55,7 +57,7 @@ jobs:
           $meta = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
           if ($LASTEXITCODE) { throw 'Cannot read Cargo versions' }
           $versions = @($meta.packages.version | Sort-Object -Unique)
-          if ($versions.Count -ne 1 -or $versions[0] -cnotmatch '^\d+\.\d+\.\d+$') { throw 'Expected one release version' }
+          if ($versions.Count -ne 1 -or $versions[0] -cnotmatch '^\d+\.\d+\.\d+(?:-(?:beta|rc)\.[1-9]\d*)?$') { throw 'Expected one release version' }
           $version = $versions[0]
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$version") { throw 'Incorrect tag' }
           if (($env:WEAVE_REPO -or $env:WEAVE_REF) -and (!$env:WEAVE_REPO -or $env:WEAVE_REF -cnotmatch '^[0-9a-f]{40}$')) {

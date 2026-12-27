@@ -57,7 +57,7 @@ pwsh -NoProfile -File .\tools\Install-LibRaw.ps1
 
 For faster development, add `-Parallel` to the setup command. This also builds `libraw-parallel.dll` from the same source using Visual Studio x64 C++ tools and Git for Windows. The script uses `git.exe` to apply the [parallel processing patch](crates/ultrapxl-image/src/raw/parallel.patch) to a fresh copy of the verified LibRaw source. Rebuild the DLL after changing the patch. UltraPXL normally uses up to four threads. It can use eight with at least 12 available logical processors, sufficient RAM and commit headroom for the identified sensor, and memory load below 75%. See the [memory thresholds](docs/architecture.md#decoding-engine). Parallel development can temporarily use more RAM. Without the optional DLL or the Microsoft OpenMP runtime, UltraPXL uses the stock DLL. To switch back to the stock implementation, close UltraPXL and move `libraw-parallel.dll` out of `raw`.
 
-To include the experimental Direct3D 11 path, run `.\tools\Install-LibRaw.ps1 -Gpu`. This includes the parallel build and requires the Windows SDK shader compiler `fxc.exe`. The compute implementation follows the AHD method of Hirakawa, Parks and Lee and uses LibRaw 0.22.3 as its reference for pixel comparisons. The script inserts the optional hook into a fresh build copy of LibRaw 0.22.3, compiles the shader with strict arithmetic and embeds it in the parallel DLL. Rebuild after changing the shader or extension. Full release builds include this runtime. Enable **Settings → Photos → GPU RAW (beta)** to use it.
+To include the experimental Direct3D 11 path, run `.\tools\Install-LibRaw.ps1 -Gpu`. This includes the parallel build and requires the Windows SDK shader compiler `fxc.exe`. The compute implementation follows the AHD method of Hirakawa, Parks and Lee and uses LibRaw 0.22.3 as its reference for pixel comparisons. The script inserts the optional hook into a fresh build copy of LibRaw 0.22.3, compiles the shader with strict arithmetic and embeds it in the parallel DLL. Rebuild after changing the shader or extension. Full release builds include this runtime. Enable **Settings → Performance → GPU RAW (beta)** to use it.
 
 Keep the `raw` directory beside `UltraPXL.exe` when copying the viewer. LibRaw loads on demand and needs the Microsoft Visual C++ runtime. Full packages include the matching CRT and OpenMP dependencies in `raw`. Development builds can use system copies. The app also works without it. In that case Windows handles camera formats where a suitable codec is installed.
 
@@ -134,18 +134,18 @@ On the release machine, build with `-Sign` to create a detached installer signat
 
 ```powershell
 .\tools\New-Distribution.ps1 -OutputDirectory .\target\dist\candidate -Sign
-.\tools\Test-Distribution.ps1 -Directory .\target\dist\candidate -Version 0.2.0 -Signed
-$env:ULTRAPXL_TEST_SETUP = (Resolve-Path .\target\dist\candidate\UltraPXL-0.2.0-Setup-x64.exe).Path
+.\tools\Test-Distribution.ps1 -Directory .\target\dist\candidate -Version 0.3.0-beta.1 -Signed
+$env:ULTRAPXL_TEST_SETUP = (Resolve-Path .\target\dist\candidate\UltraPXL-0.3.0-beta.1-Setup-x64.exe).Path
 cargo test -p ultrapxl-desktop --locked release_signer_matches_updater -- --ignored
 ```
 
-The updater expects `vMAJOR.MINOR.PATCH` and matching asset names. The UTF-8 signature record contains the domain `UltraPXL-Windows-x64-v1`, version, decimal byte count and lowercase SHA-256 separated by single spaces, followed by a space and the hex P-256 signature (fixed-width r and s, SHA-256). This is independent of Windows Authenticode. The ZIP has a SHA-256 file and is updated manually.
+The updater expects `vMAJOR.MINOR.PATCH` and matching asset names. For an opt-in preview, append `-beta.N` or `-rc.N` with a positive sequence number to the version throughout. Mark the release as a prerelease on GitHub and keep the previous stable release as latest. The UTF-8 signature record contains the domain `UltraPXL-Windows-x64-v1`, version, decimal byte count and lowercase SHA-256 separated by single spaces, followed by a space and the hex P-256 signature (fixed-width r and s, SHA-256). This is independent of Windows Authenticode. The ZIP has a SHA-256 file and is updated manually.
 
 ### GitHub release checks
 
 1. Keep all three crate versions, lockfile, README, changelog and tests together. Run the [Windows checks](#set-up-a-checkout) and [publication checklist](#before-publication).
 2. Run [Windows release](.github/workflows/release.yml) manually on the reviewed branch. With no external SetupWeave source, CI validates the portable build. Configure repository variables `SETUPWEAVE_REPOSITORY` (owner/repository, readable by Actions) and `SETUPWEAVE_REVISION` (reviewed full commit SHA) for building the installer on GitHub instead. With local SetupWeave, run the signed distribution checks locally. Keep the release signing key off the runner.
-3. Pin the draft to the reviewed commit and name its proposed tag `vMAJOR.MINOR.PATCH`. Leave the tag uncreated until publication is approved. The workflow only reads repository content.
+3. Pin the draft to the reviewed commit and use the matching version tag, including any preview suffix. Leave the tag uncreated until publication is approved. The workflow only reads repository content.
 4. Prepare a draft release containing the verified setup, its `.sig`, the portable ZIP, both `.sha256` files, corresponding source and required notices. Complete the distribution review for mpv, FFmpeg, their enabled dependencies, LibRaw and SetupWeave, including its dependency notices. Links to upstream projects alone are not a complete source archive.
 5. On publication, the Windows release workflow downloads both editions, their checksums and the detached signature. It verifies the installer before running isolated setup checks and compares portable payloads against installed files. Confirm this check passes and verify GitHub's latest stable release. Check About from a previous installed version and the new version. Exercise failed and interrupted upgrades before recommending automatic installation.
 

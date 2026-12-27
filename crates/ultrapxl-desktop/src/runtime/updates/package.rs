@@ -37,7 +37,7 @@ struct Signed {
 }
 
 impl Signed {
-    fn parse(input: &[u8], key: &str, installed: &str) -> Option<Self> {
+    fn parse(input: &[u8], key: &str, installed: &str, previews: bool) -> Option<Self> {
         let (message, signature) = std::str::from_utf8(input)
             .ok()?
             .trim_end()
@@ -48,7 +48,7 @@ impl Signed {
         let mut parts = message.strip_prefix("UltraPXL-Windows-x64-v1 ")?.split(' ');
         let version = parts.next()?;
         let latest = Version::parse(version).ok()?;
-        if !latest.pre.is_empty()
+        if !super::eligible(&latest, previews)
             || !latest.build.is_empty()
             || version.len() > 24
             || !latest
@@ -128,6 +128,29 @@ fn cache() -> Option<PathBuf> {
     Some(prefs::data_dir()?.join("Updates"))
 }
 
+const PREVIEWS: &str = "prereleases";
+
+pub(crate) fn prereleases() -> bool {
+    prefs::data_dir().is_some_and(|dir| dir.join("Updates").join(PREVIEWS).is_file())
+}
+
+pub(crate) fn set_prereleases(enabled: bool) -> Option<()> {
+    let root = prefs::data_dir()?.join("Updates");
+    let flag = root.join(PREVIEWS);
+    if enabled {
+        fs::create_dir_all(&root).ok()?;
+        fs::write(flag, b"Include beta and release candidate updates").ok()?;
+    } else {
+        if flag.try_exists().ok()? {
+            fs::remove_file(flag).ok()?;
+        }
+        // The installer is also rechecked on exit, even if another window
+        // holds the download lock during this change.
+        cleanup();
+    }
+    Some(())
+}
+
 pub(crate) fn automatic() -> Option<bool> {
     Some(!cache()?.join("manual").try_exists().ok()?)
 }
@@ -184,7 +207,12 @@ fn load(root: &Path) -> Option<Signed> {
     if fs::metadata(&path).ok()?.len() > 512 {
         return None;
     }
-    Signed::parse(&fs::read(path).ok()?, PIN, env!("CARGO_PKG_VERSION"))
+    Signed::parse(
+        &fs::read(path).ok()?,
+        PIN,
+        env!("CARGO_PKG_VERSION"),
+        root.join(PREVIEWS).is_file(),
+    )
 }
 
 pub(crate) fn queued() -> Option<String> {
@@ -238,7 +266,11 @@ fn stage_from(
     fs::create_dir_all(root).ok()?;
     let _lock = lock(root)?;
     let manual = root.join("manual");
-    let enabled = || !auto || matches!(manual.try_exists(), Ok(false));
+    let requested = Version::parse(version).ok()?;
+    let enabled = || {
+        (!auto || matches!(manual.try_exists(), Ok(false)))
+            && super::eligible(&requested, root.join(PREVIEWS).is_file())
+    };
     if !enabled() {
         return None;
     }
@@ -252,7 +284,7 @@ fn stage_from(
     {
         return None;
     }
-    let signed = Signed::parse(&sig, PIN, installed)?;
+    let signed = Signed::parse(&sig, PIN, installed, root.join(PREVIEWS).is_file())?;
     if signed.version != version {
         return None;
     }
@@ -305,6 +337,9 @@ pub(crate) fn apply_on_exit() {
         let _ = fs::remove_file(setup);
         return;
     };
+    if signed.version.contains('-') && !prereleases() {
+        return;
+    }
     // SetupWeave validates ownership and checks other open windows before
     // changing any managed files. Failed attempts can retry on the next exit.
     let _ = Command::new(setup)
@@ -332,11 +367,17 @@ mod tests {
             let sig: Signature = fixture.sign(msg.as_bytes());
             format!("{msg} {}", encode(&sig.to_bytes()))
         };
-        let check = |line: &str| Signed::parse(line.as_bytes(), &public, "0.1.9");
+        let check = |line: &str| Signed::parse(line.as_bytes(), &public, "0.1.9", false);
         let good = sign("0.1.10", payload.len() as u64);
         let signed = check(&good).unwrap();
         assert_eq!(signed.digest, <[u8; 32]>::from(Sha256::digest(payload)));
-        assert!(Signed::parse(good.as_bytes(), PIN, "0.1.9").is_none());
+        assert!(Signed::parse(good.as_bytes(), PIN, "0.1.9", false).is_none());
+        for version in ["0.2.0-beta.2", "0.2.0-rc.1"] {
+            let record = sign(version, 1);
+            assert!(check(&record).is_none());
+            assert!(Signed::parse(record.as_bytes(), &public, "0.1.9", true).is_some());
+            assert!(Signed::parse(record.as_bytes(), &public, "0.2.0", true).is_none());
+        }
         for bad in [
             good.replace("x64", "arm"),
             good.replace("0.1.10", "0.2.0"),
@@ -364,10 +405,10 @@ mod tests {
     fn release_signer_matches_updater() {
         let setup = PathBuf::from(std::env::var_os("ULTRAPXL_TEST_SETUP").unwrap());
         let signature = fs::read(setup.with_extension("exe.sig")).unwrap();
-        let signed = Signed::parse(&signature, PIN, "0.0.0").unwrap();
+        let signed = Signed::parse(&signature, PIN, "0.0.0", true).unwrap();
         assert_eq!(signed.version, env!("CARGO_PKG_VERSION"));
         assert!(signed.verified(&setup).is_some());
-        assert!(Signed::parse(&signature, PIN, env!("CARGO_PKG_VERSION")).is_none());
+        assert!(Signed::parse(&signature, PIN, env!("CARGO_PKG_VERSION"), true).is_none());
         // Exercise the same streaming path as a GitHub download without
         // publishing a release or running an installer on the test machine.
         use std::io::Read;
@@ -405,6 +446,10 @@ mod tests {
                 },
             )
         };
+        if signed.version.contains('-') {
+            assert!(stage_test(false).is_none());
+            fs::write(root.join(PREVIEWS), b"enabled").unwrap();
+        }
         assert!(stage_test(true).is_none());
         assert!(!root.join(SETUP).exists() && !root.join("download.part").exists());
         assert_eq!(
@@ -412,6 +457,10 @@ mod tests {
             Some(Status::Ready(signed.version.clone()))
         );
         assert!(signed.verified(&root.join(SETUP)).is_some());
+        if signed.version.contains('-') {
+            fs::remove_file(root.join(PREVIEWS)).unwrap();
+            assert!(stage_test(false).is_none());
+        }
         fs::write(root.join("manual"), b"manual").unwrap();
         assert!(stage_test(false).is_none());
         for name in ["manual", SIGNATURE, SETUP, "download.lock"] {

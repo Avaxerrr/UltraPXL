@@ -4,18 +4,33 @@
 
 These are development previews. The version numbers identify builds used in testing. The repository history groups 0.1.2 through 0.1.4 in one commit.
 
-## 0.2.0 — Unreleased preview
+## 0.3.0-beta.1 — Pre-release
 
+### Updates and interface
+
+- Choose **Settings → About → Version and updates → Include beta and release candidate updates** to try preview builds. Stable updates remain the default. Turning previews off cancels pending preview installs and keeps the current version.
+- Download a newer portable ZIP or all-users installer from About. **Just me** installations can verify and install eligible previews on exit.
+
+- Show the file location and available audio and video bitrates in Information. Press **I** in the music player to see track details.
+- Group image performance and RAW options under Performance, add practical examples to Help on each Settings page and link the developer’s GitHub profile from About.
+- Open the GitHub bug report form from About or any Settings page.
+
+### Camera RAW and image browsing
 - Speed up full-resolution RAW processing on the CPU and give GPU setup a brief chance to finish on the first large photo.
 - Add optional GPU RAW development for supported Bayer cameras. The beta uses Direct3D 11, releases temporary buffers after each photo and falls back to the CPU when needed.
 - Add an optional 2 GiB disk cache for faster repeat opens of full-resolution camera RAWs. It is off by default.
-- Rename RAW browsing to Image browsing performance in Settings → Photos. Efficient, Balanced and Performance also control parallel decoding for HEIC, HEIF and AVIF photos. Existing settings carry over. Performance prepares up to four full-resolution RAWs ahead and keeps recent photos available for reversals. Parallel development adapts to sensor size and available memory.
+- Clarify that the browsing mode in **Settings → Performance** controls RAW preloading and parallel decoding for HEIC, HEIF and AVIF. Existing settings carry over. Performance prepares up to four full-resolution RAWs ahead and keeps recent photos available for reversals. Parallel development adapts to sensor size and available memory.
 - Stream more RGB PNGs on SSSE3-capable x64 processors while keeping the Windows decoder for very small or highly compressed files.
 - Speed up alpha conversion in APNG, WebP and other RGBA images on x64 CPUs with AVX2.
 - Reduce RAW preview delays when reversing direction, stream non-interlaced APNG frames one row at a time and speed up opaque RGB conversion for PNG and WebP.
+
+### Video, music and animation
 - Show track details sooner after opening music or switching songs, and reduce the work needed to draw animated GIFs.
 - Reuse compiled video shaders across launches to reduce playback startup time on supported GPUs.
-- Started video loading earlier and added silent first-frame previews for nearby local videos in both directions. The first paint can show a preview that arrived during graphics setup. Video switches now respond directly to player replies and avoid flashing an opening message.
+- Start loading video earlier and prepare silent first-frame previews of nearby local videos in both directions. Show a preview as soon as graphics setup finishes when available. Respond directly to player replies to avoid flashing a loading message between videos.
+
+## 0.2.0
+
 - Added separate photo, video, music and project icons for files and Explorer thumbnail badges. Music and video now have their own taskbar groups. The taskbar icon follows the media in each window.
 - Added **Edit with UltraPXL** for a single file in Explorer and `--edit` for direct editing without opening a player. Explorer also offers actions to play or queue selected songs.
 - Added window reuse settings for each media type, a separate-window override and automatic music pause and resume during video playback.

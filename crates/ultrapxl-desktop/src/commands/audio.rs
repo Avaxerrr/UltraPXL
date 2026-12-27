@@ -7,6 +7,7 @@ pub enum Panel {
     None,
     Queue,
     Lyrics,
+    Info,
     Equalizer,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,6 +188,7 @@ impl MenuState {
                 }
                 item(menu, "Remember listening positions", Remember, p.remember);
                 item(menu, "Lyrics", Show(Panel::Lyrics), false);
+                item(menu, "Audio information", Show(Panel::Info), false);
                 item(menu, "Spectrum", Spectrum, p.spectrum);
                 let eq = group(menu, "Equalizer");
                 item(eq, "Adjust bands", Show(Panel::Equalizer), false);

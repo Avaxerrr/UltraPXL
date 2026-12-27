@@ -26,7 +26,9 @@ pub struct Source {
     pub sample_rate: u64,
     pub channels: String,
     pub depth: u64,
-    pub bitrate: u64,
+    declared_rate: Option<u64>,
+    live_rate: Option<u64>,
+    pub info_offset: usize,
     pub lines: Vec<(Option<f64>, String)>,
     pub cover: Option<Arc<ultrapxl_image::Frame>>,
     pub cover_png: Option<Arc<Vec<u8>>>,
@@ -52,10 +54,29 @@ impl Source {
         if !self.channels.is_empty() {
             out.push(self.channels.clone())
         }
-        if self.bitrate > 0 {
-            out.push(format!("{} kbps", self.bitrate))
+        if let Some(rate) = self.declared_rate.or(self.live_rate) {
+            out.push(super::rate_label(Some(rate)))
         }
         out.join("  ·  ")
+    }
+    pub fn information(&self) -> crate::runtime::extras::Rows {
+        let mut rows = vec![(
+            "Audio bitrate",
+            super::rate_label(self.declared_rate.or(self.live_rate)),
+        )];
+        if !self.codec.is_empty() {
+            rows.push(("Codec", self.codec.to_uppercase()));
+        }
+        if self.sample_rate > 0 {
+            rows.push(("Sample rate", format!("{} Hz", self.sample_rate)));
+        }
+        if !self.channels.is_empty() {
+            rows.push(("Channels", self.channels.clone()));
+        }
+        if self.depth > 0 {
+            rows.push(("Bit depth", format!("{} bit", self.depth)));
+        }
+        rows
     }
     pub fn line(&self) -> Option<usize> {
         self.lines
@@ -502,7 +523,7 @@ impl Player {
                     "audio-codec-name" => {
                         self.source.codec = data.as_str().unwrap_or_default().into()
                     }
-                    "audio-bitrate" => self.source.bitrate = (n / 1000.).round() as u64,
+                    "audio-bitrate" => self.source.live_rate = super::bitrate(data),
                     "audio-params" => {
                         self.source.sample_rate = data["samplerate"].as_u64().unwrap_or_default();
                         self.source.channels =
@@ -513,22 +534,17 @@ impl Player {
                             Some(data.as_array().is_some_and(|tracks| {
                                 tracks.iter().any(|t| t["albumart"] == true)
                             }));
-                        if let Some(track) = data.as_array().and_then(|a| {
-                            a.iter()
-                                .find(|t| t["type"] == "audio" && t["selected"] == true)
-                        }) {
-                            if let Some(depth) =
+                        let selected = super::selected_track(data, "audio");
+                        self.source.declared_rate =
+                            selected.and_then(|t| super::bitrate(&t["demux-bitrate"]));
+                        if let Some(track) = selected
+                            && let Some(depth) =
                                 track["demux-bits-per-sample"].as_u64().or_else(|| {
                                     let pcm = track["codec"].as_str()?.strip_prefix("pcm_")?;
                                     pcm.get(1..3)?.parse().ok()
                                 })
-                            {
-                                self.source.depth = depth;
-                            }
-                            if self.source.bitrate == 0 {
-                                self.source.bitrate =
-                                    track["demux-bitrate"].as_u64().unwrap_or_default() / 1000
-                            }
+                        {
+                            self.source.depth = depth;
                         }
                     }
                     "metadata" => {
@@ -922,6 +938,7 @@ impl Player {
                 self.set("speed", rate as f64 / 100.)
             }
             Show(panel) => {
+                self.source.info_offset = 0;
                 self.focus = None;
                 self.panel = if self.panel == panel {
                     Panel::None
@@ -1013,6 +1030,28 @@ pub(crate) fn filters(prefs: Listening) -> String {
 mod tests {
     use super::*;
     use Action::*;
+    #[test]
+    fn audio_information_uses_track_rate_then_live_sample() {
+        let mut player = Player::open(
+            0,
+            "song.mp3".into(),
+            Listening::default(),
+            Order::default(),
+            vec!["song.mp3".into()],
+        );
+        player.event(json!({"event":"property-change", "name":"audio-bitrate", "data":191_999.6}));
+        assert_eq!(player.source.information()[0].1, "192 kbps");
+        player.event(
+            json!({"event":"property-change", "name":"track-list", "data":[
+                {"type":"audio","selected":false,"demux-bitrate":128_000},
+                {"type":"audio","selected":true,"demux-bitrate":256_000}
+            ]}),
+        );
+        assert_eq!(player.source.information()[0].1, "256 kbps");
+        assert!(player.source.format().ends_with("256 kbps"));
+        player.reset(0);
+        assert_eq!(player.source.information()[0].1, "Unavailable");
+    }
     #[test]
     fn fade_preserves_amplitude_at_every_step() {
         assert_eq!(fade_levels(0.), (0., 1.));
@@ -1259,6 +1298,7 @@ mod tests {
         });
         assert_eq!(p.deck.as_ref().unwrap().pid(), process);
         assert_eq!(p.title(), "Deep Water");
+        assert!(p.source.information()[0].1.ends_with("kbps"));
         assert_eq!(p.artist(), "Studio Sessions");
         assert_eq!(p.queue.len(), 3);
         assert!(p.devices.iter().any(|(n, _)| n == "auto"));

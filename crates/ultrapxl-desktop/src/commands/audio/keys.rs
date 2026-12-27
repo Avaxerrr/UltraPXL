@@ -53,6 +53,7 @@ pub(crate) const BINDINGS: &[Binding] = &[
     bind("slower", "Audio slower", Rate(-5), VK_OEM_4, false),
     bind("faster", "Audio faster", Rate(5), VK_OEM_6, false),
     bind("speed", "Audio custom speed", EditSpeed, VK_R, true),
+    bind("info", "Audio information", Show(Panel::Info), VK_I, false),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,6 +129,18 @@ impl Keys {
                 keys.0[i] = c;
             }
         }
+        // Older profiles may already use I. Preserve those assignments and
+        // leave the new Info shortcut unbound in that case.
+        if let Some(i) = BINDINGS.iter().position(|b| b.action == Show(Panel::Info))
+            && keys.0[i] == BINDINGS[i].default
+            && keys
+                .0
+                .iter()
+                .enumerate()
+                .any(|(j, c)| j != i && *c == keys.0[i])
+        {
+            keys.0[i] = Chord::default();
+        }
         if keys.conflict().is_some() {
             Self::default()
         } else {
@@ -143,6 +156,10 @@ fn audio_conflicts_and_rebinding() {
     assert_eq!(keys.lookup(VK_S, true, false), Some(SavePlaylist));
     assert_eq!(keys.lookup(VK_S, false, false), Some(Shuffle));
     assert_eq!(keys.lookup(VK_OEM_4, false, false), Some(Rate(-5)));
+    assert_eq!(keys.lookup(VK_I, false, false), Some(Show(Panel::Info)));
+    let legacy = Keys::parse("play=I");
+    assert_eq!(legacy.lookup(VK_I, false, false), Some(Toggle));
+    assert_eq!(Keys::parse(&legacy.encode()), legacy);
     keys.0[0] = keys.0[1];
     assert!(keys.conflict().is_some());
     assert_eq!(Keys::parse("play=Ctrl+O"), Keys::default());

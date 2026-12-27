@@ -25,6 +25,8 @@ Open a file and start browsing its folder. Compare two shots at full resolution,
 
 **v0.2.0** · [Release notes and checksums](https://github.com/Avaxerrr/UltraPXL/releases/tag/v0.2.0) · [Build from source](CONTRIBUTING.md#build-on-windows)
 
+**Testing the next version?** [0.3.0 Beta 1](https://github.com/Avaxerrr/UltraPXL/releases/tag/v0.3.0-beta.1) is an optional preview. Download it manually from 0.2.0. In the beta, open **Settings → About → Version and updates** to [include future previews](docs/interface.md#about-and-updates).
+
 Choose one download. Both editions include camera RAW decoding, playback and editing tools.
 
 | Edition | How to run it | Settings and updates |

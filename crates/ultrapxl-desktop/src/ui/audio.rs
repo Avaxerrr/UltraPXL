@@ -15,6 +15,7 @@ pub struct Layout {
     pub items: Vec<(Action, Rect)>,
     pub pane: Option<Rect>,
     pub rows: usize,
+    pub(super) info: Option<panels::Information<'static>>,
     top: f32,
     width: f32,
     bottom: f32,
@@ -23,6 +24,9 @@ fn inside(r: Rect, x: f32, y: f32) -> bool {
     x >= r.left && x < r.right && y >= r.top && y < r.bottom
 }
 impl Layout {
+    pub fn info_limit(&self) -> usize {
+        self.info.as_ref().map_or(0, panels::Information::limit)
+    }
     pub fn hit(&self, x: f32, y: f32) -> Option<Action> {
         self.items
             .iter()
@@ -65,6 +69,7 @@ impl Layout {
         let bottom = h - 103. - wave_h;
         let panel = if m.mini { Panel::None } else { a.panel };
         let mut rows = 0;
+        let mut info = None;
         let pane = if panel == Panel::None {
             None
         } else {
@@ -78,6 +83,16 @@ impl Layout {
             add(Show(panel), w - 24., top + 20., 32., 30.);
             match panel {
                 Panel::Queue => rows = queue::layout(a, r, compact, &mut add),
+                Panel::Info => {
+                    let mut details = a.source.information();
+                    details.insert(0, ("File", m.title.to_owned()));
+                    info = Some(panels::Information::new(
+                        r,
+                        m.location,
+                        details.into(),
+                        a.source.info_offset,
+                    ));
+                }
                 Panel::Lyrics => {
                     let line = if compact { 28. } else { 36. };
                     rows = ((r.bottom - top - 42.) / line).floor().max(0.) as usize;
@@ -115,13 +130,14 @@ impl Layout {
                 (Panel::Queue, 78.),
                 (Panel::Lyrics, 70.),
                 (Panel::Equalizer, 90.),
+                (Panel::Info, 58.),
             ]
             .into_iter()
             .enumerate()
             {
                 add(
                     Show(panel),
-                    width / 2. + [-86., -7., 78.][n],
+                    width / 2. + [-117., -38., 47., 126.][n],
                     bottom - 29.,
                     len,
                     30.,
@@ -177,6 +193,7 @@ impl Layout {
         Self {
             items,
             pane,
+            info,
             rows,
             top,
             width,
@@ -497,10 +514,14 @@ pub(super) fn draw(
         p.fill(r, 0., c.title);
         let label = match a.panel {
             Panel::Queue => "Play queue",
+            Panel::Info => "Audio information",
             Panel::Lyrics => "Lyrics",
             _ => "Equalizer",
         };
         p.label(label, Style::Label, c.text, r.left + 18., r.top + 20.);
+        if let Some(info) = &l.info {
+            info.draw(p, c);
+        }
         if a.panel == Panel::Queue && a.queue.visible_count() == 0 && l.rows > 0 {
             let message = if a.queue.query().is_empty() {
                 "Queue is empty"
@@ -620,6 +641,7 @@ pub(super) fn draw(
             Show(_) if close => icon("\u{e711}"),
             Show(panel) => center(match panel {
                 Panel::Queue => "Queue",
+                Panel::Info => "Info",
                 Panel::Lyrics => "Lyrics",
                 _ => "Equalizer",
             }),

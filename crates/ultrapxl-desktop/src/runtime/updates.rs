@@ -1,6 +1,8 @@
 //! Manual checks and installed-only background upgrades.
 mod package;
-pub(crate) use package::{apply_on_exit, automatic, queued, set_automatic};
+pub(crate) use package::{
+    apply_on_exit, automatic, prereleases, queued, set_automatic, set_prereleases,
+};
 use semver::Version;
 use std::{
     cmp::Ordering,
@@ -88,25 +90,51 @@ fn worker(version: Option<String>, auto: bool) -> Option<mpsc::Receiver<Status>>
     Some(rx)
 }
 
-fn compare(body: &[u8], installed: &str) -> Option<Status> {
-    let release: serde_json::Value = serde_json::from_slice(body).ok()?;
-    if release["draft"] != false || release["prerelease"] != false {
-        return None;
+// Share the exact release naming policy with signed installer verification.
+fn eligible(version: &Version, previews: bool) -> bool {
+    if version.pre.is_empty() {
+        return true;
     }
-    let tag = release["tag_name"].as_str()?;
-    let latest = Version::parse(tag.strip_prefix('v').unwrap_or(tag)).ok()?;
-    if !latest.pre.is_empty() {
-        return None;
+    previews
+        && version
+            .pre
+            .as_str()
+            .split_once('.')
+            .is_some_and(|(kind, number)| {
+                matches!(kind, "beta" | "rc") && number.parse::<u32>().is_ok_and(|n| n > 0)
+            })
+}
+
+fn compare(body: &[u8], installed: &str, previews: bool) -> Option<Status> {
+    let data: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let releases = if previews {
+        data.as_array()?.as_slice()
+    } else {
+        std::slice::from_ref(&data)
+    };
+    if releases.is_empty() {
+        return Some(Status::Unpublished);
     }
-    let label = format!("{}.{}.{}", latest.major, latest.minor, latest.patch);
-    if label.len() > 24 {
-        return None;
-    }
+    let latest = releases
+        .iter()
+        .filter_map(|release| {
+            if release["draft"] != false {
+                return None;
+            }
+            let tag = release["tag_name"].as_str()?;
+            let mut v = Version::parse(tag.strip_prefix('v').unwrap_or(tag)).ok()?;
+            if release["prerelease"].as_bool()? == v.pre.is_empty() || !eligible(&v, previews) {
+                return None;
+            }
+            v.build = semver::BuildMetadata::EMPTY;
+            (v.to_string().len() <= 24).then_some(v)
+        })
+        .max_by(Version::cmp_precedence)?;
     Some(
         match latest.cmp_precedence(&Version::parse(installed).ok()?) {
-            Ordering::Greater => Status::Available(label),
+            Ordering::Greater => Status::Available(latest.to_string()),
             Ordering::Equal => Status::Current,
-            Ordering::Less => Status::Ahead(label),
+            Ordering::Less => Status::Ahead(latest.to_string()),
         },
     )
 }
@@ -130,16 +158,17 @@ impl Drop for Handle {
 
 fn request() -> Option<Status> {
     let mut body = Vec::new();
-    match fetch(
-        "api.github.com",
-        "/repos/Avaxerrr/UltraPXL/releases/latest",
-        1024 * 1024,
-        |chunk| {
-            body.extend_from_slice(chunk);
-            true
-        },
-    )? {
-        200 => compare(&body, env!("CARGO_PKG_VERSION")),
+    let previews = prereleases();
+    let path = if previews {
+        "/repos/Avaxerrr/UltraPXL/releases?per_page=30"
+    } else {
+        "/repos/Avaxerrr/UltraPXL/releases/latest"
+    };
+    match fetch("api.github.com", path, 1024 * 1024, |chunk| {
+        body.extend_from_slice(chunk);
+        true
+    })? {
+        200 => compare(&body, env!("CARGO_PKG_VERSION"), previews),
         404 => Some(Status::Unpublished),
         403 | 429 => Some(Status::RateLimited),
         _ => None,
@@ -253,7 +282,7 @@ mod tests {
     fn compare_published_versions_numerically() {
         let check = |tag: &str| {
             let body = serde_json::json!({"tag_name": tag, "draft": false, "prerelease": false});
-            compare(body.to_string().as_bytes(), "0.1.9")
+            compare(body.to_string().as_bytes(), "0.1.9", false)
         };
         assert_eq!(check("v0.1.10"), Some(Status::Available("0.1.10".into())));
         assert_eq!(check("0.1.9+build"), Some(Status::Current));
@@ -264,6 +293,40 @@ mod tests {
     }
 
     #[test]
+    fn previews_require_opt_in_and_follow_semver_instead_of_publish_order() {
+        let feed = br#"[
+            {"tag_name":"v0.3.0-beta.10","draft":false,"prerelease":true},
+            {"tag_name":"v0.4.0","draft":true,"prerelease":false},
+            {"tag_name":"v0.4.0-beta.1","draft":false,"prerelease":false},
+            {"tag_name":"v0.4.0-test.1","draft":false,"prerelease":true},
+            {"tag_name":"v0.2.0","draft":false,"prerelease":false},
+            {"tag_name":"v0.3.0-beta.2","draft":false,"prerelease":true}
+        ]"#;
+        assert_eq!(
+            compare(feed, "0.3.0-beta.2", true),
+            Some(Status::Available("0.3.0-beta.10".into()))
+        );
+        assert_eq!(compare(feed, "0.3.0-beta.10", true), Some(Status::Current));
+        assert_eq!(
+            compare(feed, "0.3.0", true),
+            Some(Status::Ahead("0.3.0-beta.10".into()))
+        );
+        let stable = br#"[{"tag_name":"v0.3.0","draft":false,"prerelease":false},{"tag_name":"v0.3.0-rc.1","draft":false,"prerelease":true}]"#;
+        assert_eq!(
+            compare(stable, "0.3.0-rc.1", true),
+            Some(Status::Available("0.3.0".into()))
+        );
+        assert_eq!(
+            compare(
+                br#"{"tag_name":"v0.3.0-beta.1","draft":false,"prerelease":true}"#,
+                "0.2.0",
+                false
+            ),
+            None
+        );
+    }
+
+    #[test]
     fn unexpected_responses_cannot_report_success() {
         for bad in [
             "not JSON",
@@ -271,7 +334,7 @@ mod tests {
             r#"{"tag_name":"v1.0.0","draft":true,"prerelease":false}"#,
             r#"{"tag_name":"v1.0.0","draft":false,"prerelease":true}"#,
         ] {
-            assert_eq!(compare(bad.as_bytes(), "0.1.0"), None);
+            assert_eq!(compare(bad.as_bytes(), "0.1.0", false), None);
         }
     }
 

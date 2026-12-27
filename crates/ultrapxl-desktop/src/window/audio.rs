@@ -265,6 +265,15 @@ fn mouse(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
                 };
                 match p.panel {
                     Panel::Queue => p.offset = shift(p.offset, p.queue.visible_count()),
+                    Panel::Info => {
+                        let limit = layout.info_limit();
+                        p.source.info_offset = p
+                            .source
+                            .info_offset
+                            .min(limit)
+                            .saturating_add_signed(-delta.signum() as isize)
+                            .min(limit);
+                    }
                     Panel::Lyrics => {
                         p.lyrics_offset = Some(shift(
                             p.lyrics_offset.unwrap_or_else(|| {

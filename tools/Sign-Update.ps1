@@ -4,7 +4,7 @@
 param(
     [Parameter(Mandatory, ParameterSetName='Init')][switch]$Initialize,
     [Parameter(Mandatory, ParameterSetName='Sign')][string]$Installer,
-    [Parameter(Mandatory, ParameterSetName='Sign')][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
+    [Parameter(Mandatory, ParameterSetName='Sign')][ValidatePattern('^(?-i:\d+\.\d+\.\d+(?:-(?:beta|rc)\.[1-9]\d*)?)$')][string]$Version,
     [Parameter(ParameterSetName='Sign')][switch]$VerifyOnly,
     [string]$PublicKey = (Join-Path $PSScriptRoot 'update-key.hex'),
     [string]$KeyPath = (Join-Path $env:LOCALAPPDATA 'UltraPXL-Release\signing-key.dpapi')
