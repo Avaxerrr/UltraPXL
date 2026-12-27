@@ -1030,6 +1030,7 @@ version = "0.2.0"
 name = "ultrapxl-desktop"
 version = "0.2.0"
 dependencies = [
+ "crc32fast",
  "kamadak-exif",
  "moxcms",
  "p256",

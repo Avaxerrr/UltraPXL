@@ -385,6 +385,35 @@ The [viewer tests](../crates/ultrapxl-desktop/src/viewer/tests.rs) exercise actu
 
 ## RAW browsing modes
 
+### RAW disk cache and GPU experiments
+
+The [release worker test](../CONTRIBUTING.md#raw-browsing-and-reversals) opened the same 11 local RAWs as the adaptive comparison below, then reversed to the first. Performance mode and camera previews were enabled. Each process started fresh with no intentional pause between full results. Timings end when the viewer accepts the developed pixels. They exclude painting, display refresh and instrumentation between selections. The Windows file cache was warm.
+
+| Performance mode | First full image | Ten forward | Ten backward | Peak working set | Private after 5 s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Saved release before disk caching | 542 ms | 4,335 ms | 5.95 ms | 676 MiB | 394 MiB |
+| Empty disk cache, writing entries | 598 ms | 4,506 ms | 5.88 ms | 676 MiB | 395 MiB |
+| Populated disk cache, median of three launches | 11.7 ms | 20.1 ms | 6.55 ms | 403 MiB | 393 MiB |
+
+The first two rows are single runs. During an earlier trial the camera JPEG could hold up an in-progress cache read. Deferring a cold JPEG until a cache miss cut the median wait for the Samsung SRW from 185 to 15 ms and the median forward total from 190 to 20 ms. A prepared JPEG can still appear immediately. Held arrows in the native viewer reached all 21 expected positions in order, including the reversal.
+
+The 11 complete entries used 392 MiB and matched independently developed BGRA pixels byte for byte. The initial camera JPEG on the saved build arrived in 3.9 ms. A cache hit can take longer to show its first pixels while delivering full detail much earlier. First visits, changed files and entries evicted from the 2 GiB cache still require development. A busy worker can skip a save. The [setting](interface.md#intended-state-transitions) defaults to off because it writes unencrypted copies of full-resolution display pixels.
+
+A separate Direct3D 11 compute experiment moved Bayer AHD demosaicing to the GPU. LibRaw still unpacked the sensor and performed the remaining color and output processing. Across three runs the median total for all 11 files fell from 4.88 to 3.31 seconds with whole-frame transfers. Device startup made the first file slower. Starting initialization during unpacking and processing 512 rows at a time brought the median from 4.82 to 2.88 seconds, including transfers. The first file fell from 510 to 340 ms. For the 6496 × 4336 sensor, the three temporary buffers for one band totaled about 79 MiB versus 645 MiB for the entire frame. Actual GPU memory use depends on the driver and was not measured.
+
+An isolated build ran the shader through the viewer workers with disk caching disabled. Ranges cover two runs each, except for buffer reuse with three runs. The measurements include transfers and per-process GPU setup. Each return traversal took 4.9–6.4 ms in total.
+
+| Worker experiment | First full image | Ten forward | Peak working set | Private after 5 s |
+| --- | ---: | ---: | ---: | ---: |
+| CPU control | 530–566 ms | 4.26–4.35 s | 676–691 MiB | 394–395 MiB |
+| GPU, separate buffers per band | 371–378 ms | 2.64–2.72 s | 1,090 MiB | 682–687 MiB |
+| GPU, reuse buffers | 368–377 ms | 2.71–2.86 s | 1,080–1,127 MiB | 702–715 MiB |
+| GPU, release buffers and trim after each photo | 411–464 ms | 2.88–2.91 s | 756–772 MiB | 438–450 MiB |
+
+Reusing buffers alone gave no consistent improvement. Explicitly releasing them and asking the graphics driver to trim unused allocations recovered most of the extra working set at a cost of about 0.2 seconds over the ten forward switches.
+
+The shader reproduced every RGB byte for the 11 files and four additional Bayer samples on the test machine. Two other samples used LibRaw's CPU path. The GPU prototype remains separate from the release. Shipping it would require testing more drivers, cancellation, device loss and fallback to the CPU without partial output.
+
 ### Adaptive RAW development and lookahead
 
 This comparison uses the saved release of the two-file Performance mode with its original 4 GiB headroom requirement. The route used 11 local files in ARW, CR2, CR3, DNG, NEF, NRW, ORF, PEF, RAF, RW2 and SRW order, then reversed to the ARW. Ten had camera JPEGs. The Sigma fp DNG had none. At the start of the baseline run, Windows reported about 20 GiB of free physical RAM and 3.1 GiB of commit headroom. The earlier build therefore developed every new selection on demand using stock LibRaw.
@@ -416,9 +445,9 @@ A series of single-variable release experiments used the same route and a 600 ms
 
 With four threads and two ahead, starting work alongside the selected decode increased first-open time from 659 to 766 ms. Running two background developments together reduced forward waits from 4.90 to 3.92 s with no pause after each full image, but first-pixel waits grew from 95 to 1,696 ms. A single background development leaves a worker available for camera previews.
 
-Separate experiments used the same 11 files. LibRaw interpolation settings 0 and 2 both changed the developed byte hash on every image. An experimental Direct3D compute shader produced the same BGRA bytes as a CPU reference. Across all files the CPU conversion took 118 ms and GPU conversion including transfers took 203 ms on the first pass and 93 ms on the third. These figures cover final pixel packing only. Full GPU sensor development was not tested.
+Separate experiments used the same 11 files. LibRaw interpolation settings 0 and 2 both changed the developed byte hash on every image. An experimental Direct3D compute shader produced the same BGRA bytes as a CPU reference. Across all files the CPU conversion took 118 ms and GPU conversion including transfers took 203 ms on the first pass and 93 ms on the third. These figures cover final pixel packing only. See the [separate demosaicing experiment](#raw-disk-cache-and-gpu-experiments) above.
 
-Uncompressed developed pixels occupied 392 MiB. A temporary file experiment verified identical data after unbuffered reads in 2.5–20.4 ms per file. This could help repeat opens after a restart. It would also store a second copy of each rendered photo and require eviction and invalidation. UltraPXL keeps this cache in memory.
+Uncompressed developed pixels occupied 392 MiB. A temporary file experiment verified identical data after unbuffered reads in 2.5–20.4 ms per file. The [optional disk cache](#raw-disk-cache-and-gpu-experiments) adds revision checks, checksums and eviction to this approach.
 
 ### Earlier two-file comparison
 

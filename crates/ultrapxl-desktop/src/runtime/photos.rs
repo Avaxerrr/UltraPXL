@@ -11,6 +11,8 @@ use std::{
 use ultrapxl_core::{CachePolicy, RawMode};
 use ultrapxl_image::{Cancellation, Decoder};
 
+mod disk;
+
 const BURST: Duration = Duration::from_secs(1);
 const IDLE: Duration = Duration::from_secs(4);
 type Entry = (PathBuf, Arc<Photo>);
@@ -125,6 +127,7 @@ impl Selection {
 
 struct Flight {
     develop: bool,
+    checking_cache: bool,
     cancel: Cancellation,
     path: PathBuf,
     bytes: usize,
@@ -132,6 +135,8 @@ struct Flight {
 
 #[derive(Default)]
 struct Queue {
+    cache: Option<disk::Cache>,
+    save: Option<(PathBuf, std::sync::Weak<Photo>)>,
     raw_mode: RawMode,
     raw_active: bool,
     raw_work: Vec<PathBuf>,
@@ -434,11 +439,27 @@ impl Queue {
         {
             return None;
         }
+        // A promoted disk read usually finishes before a cold camera JPEG.
+        // Let an already decoded preview through, and resume on a cache miss.
+        if s.hit.is_none()
+            && self
+                .running
+                .iter()
+                .any(|job| job.path == s.path && job.checking_cache)
+        {
+            return None;
+        }
         let preview = s.clone();
         s.hit = None;
         s.raw_preview = false;
         s.delivering = true;
         Some(preview)
+    }
+
+    fn cache_miss(&mut self, path: &Path) {
+        if let Some(job) = self.running.iter_mut().find(|job| job.path == path) {
+            job.checking_cache = false;
+        }
     }
 
     fn resume(&mut self, selection: Selection) {
@@ -472,6 +493,7 @@ impl Queue {
         let cancel = Cancellation::default();
         self.running.push(Flight {
             develop: false,
+            checking_cache: false,
             cancel: cancel.clone(),
             path: path.clone(),
             bytes: 0,
@@ -500,6 +522,7 @@ impl Queue {
         let cancel = Cancellation::default();
         self.running.push(Flight {
             develop: true,
+            checking_cache: self.cache.is_some(),
             cancel: cancel.clone(),
             path: path.clone(),
             bytes: 0,
@@ -515,6 +538,14 @@ impl Queue {
         if !selected && (!self.wanted.iter().any(|p| p == path) || bytes > limit) {
             return false;
         }
+        // An invalid disk entry can fall back to a different size on the
+        // same flight. Its read buffer has been released before retrying.
+        let flight = self
+            .running
+            .iter()
+            .position(|job| job.path == path)
+            .unwrap();
+        self.running[flight].bytes = 0;
         let room = if selected { usize::MAX } else { limit - bytes };
         if !selected && self.wanted.iter().take(2).any(|p| p == path) {
             self.trim_history(limit, self.occupied() + bytes);
@@ -522,11 +553,7 @@ impl Queue {
         if self.occupied() > room {
             return false;
         }
-        self.running
-            .iter_mut()
-            .find(|job| job.path == path)
-            .unwrap()
-            .bytes = bytes;
+        self.running[flight].bytes = bytes;
         true
     }
 
@@ -582,6 +609,7 @@ enum Job {
     Load(Selection),
     Preview(Selection),
     Predict(PathBuf, Cancellation, bool),
+    Save(disk::Cache, PathBuf, std::sync::Weak<Photo>),
 }
 
 impl Shared {
@@ -603,6 +631,10 @@ impl Shared {
                     .or_else(|| {
                         q.development()
                             .map(|(path, cancel)| Job::Predict(path, cancel, true))
+                    })
+                    .or_else(|| {
+                        let (path, photo) = q.save.take()?;
+                        Some(Job::Save(q.cache.clone()?, path, photo))
                     })
             };
             if job.is_some() {
@@ -641,6 +673,24 @@ impl Shared {
             return None;
         }
         let rev = speculative_revision(path)?;
+        // A full disk hit can replace both the embedded JPEG and the sensor
+        // job. Only use the expanded prediction budget for these reads.
+        if limit > policy.bytes {
+            let cache = self.queue.lock().unwrap().cache.clone();
+            if let Some(cache) = cache
+                && let Some(photo) = cache.read(path, rev, cancel, |bytes| {
+                    let admitted = self.queue.lock().unwrap().reserve(path, bytes, limit);
+                    self.wake.notify_all();
+                    admitted
+                })
+            {
+                return Some(Prepared::Final(photo));
+            }
+            if develop {
+                self.queue.lock().unwrap().cache_miss(path);
+                self.wake.notify_all();
+            }
+        }
         if !develop && ultrapxl_image::camera_raw(path) {
             if !policy.camera_preview()
                 || !self.queue.lock().unwrap().reserve(
@@ -701,9 +751,28 @@ impl Photos {
                                 pool.queue.lock().unwrap().resume(s);
                                 pool.wake.notify_all();
                             }
+                            Job::Save(cache, path, photo) => {
+                                let _ = cache.save(&path, photo);
+                            }
                             Job::Load(mut s) => {
                                 if !s.cancel.current() {
                                     continue;
+                                }
+                                if s.page.is_none()
+                                    && !matches!(s.hit, Some(Prepared::Final(_)))
+                                    && ultrapxl_image::camera_raw(&s.path)
+                                {
+                                    let cache = pool.queue.lock().unwrap().cache.clone();
+                                    if let Some(cache) = cache
+                                        && let Some(rev) = crate::runtime::local_revision(&s.path)
+                                        && let Some(photo) =
+                                            cache.read(&s.path, rev, &s.cancel, |_| true)
+                                    {
+                                        s.hit = Some(Prepared::Final(photo));
+                                        if let Some(info) = &mut s.profile {
+                                            info.source = "disk";
+                                        }
+                                    }
                                 }
                                 if let Some(frame) = s.preview() {
                                     notify(Event::Preview(s.id, frame));
@@ -726,7 +795,19 @@ impl Photos {
                                             p.image.bgra_len() <= ultrapxl_image::NORMAL_FRAME_BYTES
                                         })
                                     });
+                                let save = result
+                                    .as_ref()
+                                    .ok()
+                                    .filter(|p| p.codec == "libraw")
+                                    .map(Arc::downgrade);
                                 notify(Event::Loaded(s.id, result));
+                                if let Some(photo) = save {
+                                    let mut q = pool.queue.lock().unwrap();
+                                    if q.cache.is_some() && s.cancel.current() {
+                                        q.save = Some((s.path, photo));
+                                        pool.wake.notify_all();
+                                    }
+                                }
                                 if let Some(next) = hint {
                                     let policy = budget();
                                     pool.queue.lock().unwrap().prime(s.id, next, policy);
@@ -745,6 +826,18 @@ impl Photos {
                 .expect("photo worker");
         }
         Self(shared)
+    }
+
+    pub(super) fn set_raw_cache(&self, dir: Option<PathBuf>) {
+        let mut q = self.0.queue.lock().unwrap();
+        if q.cache.is_some() == dir.is_some() {
+            return;
+        }
+        if let Some(cache) = q.cache.take() {
+            cache.stop();
+        }
+        q.save = None;
+        q.cache = dir.map(disk::Cache::new);
     }
 
     pub(super) fn raw_mode(&self) -> RawMode {
@@ -860,6 +953,9 @@ impl Drop for Photos {
     fn drop(&mut self) {
         let mut q = self.0.queue.lock().unwrap();
         q.closed = true;
+        if let Some(cache) = q.cache.take() {
+            cache.stop();
+        }
         q.foreground.cancel();
         q.discard();
         self.0.wake.notify_all();

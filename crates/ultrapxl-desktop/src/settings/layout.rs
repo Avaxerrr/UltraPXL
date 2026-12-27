@@ -176,6 +176,7 @@ pub(super) fn dialog() -> Vec<u32> {
     t.check(RAW_PREVIEW, [130, 74, 151, 16], "RAW camera previews");
     t.check(KEEP, [282, 74, 147, 16], "Keep zoom and pan");
     t.check(WHEEL, [130, 95, 151, 16], "&Wheel changes images");
+    t.check(RAW_CACHE, [282, 95, 151, 16], "RAW disk cache (2 GiB)");
     t.label(PHOTOS, [134, 123, 100, 12], "Wheel zoom step");
     t.list(ZOOM, 239, 120, 82);
     t.label(PHOTOS, [134, 146, 100, 12], "S&ort by");

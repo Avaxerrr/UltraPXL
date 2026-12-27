@@ -20,6 +20,19 @@ fn fake() -> Arc<Photo> {
 }
 
 #[test]
+fn fallback_after_a_cache_read_charges_the_new_buffer_once() {
+    let mut q = Queue::default();
+    let path = Path::new("sample.nef");
+    q.predict([Some(path), None], AMPLE);
+    let (job, _) = q.prediction().unwrap();
+    assert!(q.reserve(path, 80, 100));
+    assert!(q.reserve(path, 40, 100));
+    assert_eq!(q.reserved(), 40);
+    q.finish(job, None, AMPLE);
+    assert_eq!(q.reserved(), 0);
+}
+
+#[test]
 fn nearest_reserves_first_and_both_decoders_share_one_budget() {
     let mut q = Queue::default();
     let near = Path::new("068.jpg");
@@ -487,6 +500,33 @@ fn selecting_a_distant_development_can_show_a_preview_without_losing_a_ready_fin
             q.selection().unwrap().hit,
             Some(Prepared::Final(_))
         ));
+    }
+}
+
+#[test]
+fn promoted_disk_read_only_starts_a_cold_jpeg_on_a_miss() {
+    let path = Path::new("3.srw");
+    for hit in [true, false] {
+        let mut q = Queue {
+            raw_active: true,
+            raw_mode: RawMode::Performance,
+            cache: Some(disk::Cache::new(PathBuf::from("cache"))),
+            ..Queue::default()
+        };
+        q.predict([Some(path), None], AMPLE);
+        let (job, _) = q.development().unwrap();
+        q.select(1, path, None, NONE, AMPLE);
+        assert!(q.assist_preview().is_none());
+        if hit {
+            q.finish(job, Some(Prepared::Final(fake())), AMPLE);
+            assert!(matches!(
+                q.selection().unwrap().hit,
+                Some(Prepared::Final(_))
+            ));
+        } else {
+            q.cache_miss(&job);
+            assert!(q.assist_preview().is_some());
+        }
     }
 }
 

@@ -10,6 +10,7 @@ name = "UltraPXL"
 path = "src/main.rs"
 
 [dependencies]
+crc32fast = "1"
 semver = "1"
 sha2 = "0.10"
 p256 = { version = "0.13", default-features = false, features = ["ecdsa"] }

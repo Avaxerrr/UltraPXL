@@ -34,6 +34,7 @@ const SHIFT: i32 = 113;
 const NOTE: i32 = 114;
 const RESET: i32 = 115;
 const RAW_PREVIEW: i32 = 116;
+const RAW_CACHE: i32 = 124;
 const RAW_MODE: i32 = 123;
 const RAW_MODES: [RawMode; 3] = [RawMode::Efficient, RawMode::Balanced, RawMode::Performance];
 const KEEP: i32 = 117;
@@ -117,8 +118,8 @@ fn is_edit(id: i32) -> bool {
 fn section(id: i32) -> Option<i32> {
     Some(match id {
         DARK | TOP | SYSTEM | STARTUP | MIXED | MEMORY | STORAGE => GENERAL,
-        GRID | STRIP | WHEEL | SORT | DESC | SPEED | INTERVAL | RAW_PREVIEW | RAW_MODE | KEEP
-        | LOOP | ZOOM => PHOTOS,
+        GRID | STRIP | WHEEL | SORT | DESC | SPEED | INTERVAL | RAW_PREVIEW | RAW_CACHE
+        | RAW_MODE | KEEP | LOOP | ZOOM => PHOTOS,
         V_RATE..=AUTOPLAY => VIDEO,
         A_RATE..=LAST_BAND => AUDIO,
         SCOPE | KEY | ACTION | CTRL | SHIFT => SHORTCUTS,
@@ -319,6 +320,7 @@ fn photos(hwnd: HWND, s: Settings) {
     check(hwnd, STRIP, s.thumbnails);
     check(hwnd, WHEEL, s.wheel);
     check(hwnd, RAW_PREVIEW, s.raw_preview);
+    check(hwnd, RAW_CACHE, s.raw_cache);
     for (i, label) in [
         "Efficient (on demand)",
         "Balanced (1 ahead)",
@@ -509,6 +511,7 @@ fn collect(hwnd: HWND, mut s: Settings) -> Result<Settings, (i32, String)> {
         show_memory: checked(hwnd, MEMORY),
         wheel: checked(hwnd, WHEEL),
         raw_preview: checked(hwnd, RAW_PREVIEW),
+        raw_cache: checked(hwnd, RAW_CACHE),
         raw_mode: *RAW_MODES
             .get(index(hwnd, RAW_MODE))
             .ok_or_else(|| (RAW_MODE, "Choose a RAW browsing mode.".into()))?,
@@ -901,6 +904,8 @@ mod tests {
             check(hwnd, STRIP, true);
             check(hwnd, MEMORY, true);
             assert!(checked(hwnd, RAW_PREVIEW));
+            assert!(!checked(hwnd, RAW_CACHE));
+            check(hwnd, RAW_CACHE, true);
             check(hwnd, RAW_PREVIEW, false);
             assert_eq!(index(hwnd, RAW_MODE), 2);
             choose(hwnd, RAW_MODE, 1);
@@ -938,6 +943,7 @@ mod tests {
             assert!(s.keep_zoom && s.loop_slides);
             assert_eq!(s.speed, BrowseSpeed::Slow);
             assert_eq!(s.raw_mode, RawMode::Balanced);
+            assert!(s.raw_cache);
             assert_eq!(s.sort, SortBy::Type);
             assert!(s.show_memory);
             assert!(s.descending && s.thumbnails && s.checkerboard && !s.raw_preview);

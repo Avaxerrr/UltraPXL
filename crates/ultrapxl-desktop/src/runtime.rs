@@ -274,6 +274,9 @@ pub struct Workers {
 }
 
 impl Workers {
+    pub fn set_raw_cache(&self, dir: Option<PathBuf>) {
+        self.photos.set_raw_cache(dir);
+    }
     pub fn set_raw_mode(&self, mode: ultrapxl_core::RawMode) -> bool {
         self.photos.set_raw_mode(mode)
     }

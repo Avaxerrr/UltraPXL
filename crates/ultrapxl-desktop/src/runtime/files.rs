@@ -32,6 +32,24 @@ impl Revision {
         Some(hash.finish())
     }
 
+    pub(super) fn raw_key(self) -> Option<[u8; 32]> {
+        use sha2::{Digest, Sha256};
+        let (volume, index) = self.identity?;
+        if self.changed == 0 {
+            return None;
+        }
+        // Bump the format tag whenever LibRaw or our display processing changes.
+        let mut key = Sha256::new();
+        key.update(b"UltraPXL BGRA v1 LibRaw 0.22.3");
+        key.update(volume.to_le_bytes());
+        key.update(index.to_le_bytes());
+        key.update(self.created.to_le_bytes());
+        key.update(self.written.to_le_bytes());
+        key.update(self.bytes.to_le_bytes());
+        key.update(self.changed.to_le_bytes());
+        Some(key.finalize().into())
+    }
+
     pub fn identifiable(self) -> bool {
         self.identity.is_some()
     }

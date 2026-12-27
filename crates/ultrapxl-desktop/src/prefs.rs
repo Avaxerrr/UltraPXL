@@ -146,6 +146,7 @@ pub struct Settings {
     pub dark: bool,
     pub wheel: bool,
     pub raw_preview: bool,
+    pub raw_cache: bool,
     pub raw_mode: RawMode,
     pub speed: BrowseSpeed,
     pub checkerboard: bool,
@@ -215,6 +216,7 @@ impl Settings {
             dark,
             wheel: false,
             raw_preview: true,
+            raw_cache: false,
             raw_mode: RawMode::Performance,
             speed: BrowseSpeed::default(),
             checkerboard: false,
@@ -293,6 +295,7 @@ impl Settings {
                         _ => RawMode::Efficient,
                     }
                 }
+                Some(("raw_cache", v)) => settings.raw_cache = v == "true",
                 Some(("raw_preview", v)) => settings.raw_preview = v != "false",
                 Some(("wheel", v)) => settings.wheel = v == "true",
                 Some(("keep_zoom", v)) => settings.keep_zoom = v == "true",
@@ -370,10 +373,11 @@ impl Settings {
     }
     fn serialize(&self, r: RECT) -> String {
         let mut text = format!(
-            "dark={}\nwheel={}\nraw_preview={}\nraw_mode={}\nbrowse_ms={}\nmaximized={}\nbounds={},{},{},{}\n",
+            "dark={}\nwheel={}\nraw_preview={}\nraw_cache={}\nraw_mode={}\nbrowse_ms={}\nmaximized={}\nbounds={},{},{},{}\n",
             self.dark,
             self.wheel,
             self.raw_preview,
+            self.raw_cache,
             match self.raw_mode {
                 RawMode::Efficient => "efficient",
                 RawMode::Balanced => "balanced",
@@ -533,6 +537,9 @@ mod tests {
 
     #[test]
     fn raw_mode_round_trips_independently_of_camera_previews() {
+        assert!(!Settings::parse("", false).raw_cache);
+        let enabled = Settings::parse("raw_cache=true", false);
+        assert!(Settings::parse(&enabled.serialize(RECT::default()), false).raw_cache);
         assert_eq!(Settings::parse("", false).raw_mode, RawMode::Performance);
         assert_eq!(
             Settings::parse("raw_mode=bad", false).raw_mode,

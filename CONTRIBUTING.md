@@ -245,7 +245,7 @@ $env:ULTRAPXL_RAW_RAPID = '1'
 Remove-Item Env:ULTRAPXL_RAW_RAPID
 ```
 
-Set `ULTRAPXL_RAW_MODE` to `efficient` (test default), `balanced` or `performance`. Set `ULTRAPXL_RAW_DWELL_MS` to simulate time spent inspecting each completed photo, for example `600`. Set `ULTRAPXL_RAW_NO_PREVIEW` to exercise full developments without camera JPEGs. Clear these variables after comparing the same route and order.
+Set `ULTRAPXL_RAW_MODE` to `efficient` (test default), `balanced` or `performance`. Set `ULTRAPXL_RAW_DWELL_MS` to simulate time spent inspecting each completed photo, for example `600`. Set `ULTRAPXL_RAW_NO_PREVIEW` to exercise full developments without camera JPEGs. For a cross-process cache comparison, set `ULTRAPXL_RAW_CACHE` to a new, empty absolute directory on a fixed local drive. Run the same route twice. The test writes full developed images there. Remove the test cache afterward and clear the variables.
 
 The first run waits for full development on each file. The second simulates an advance 65 ms after receiving a preview and waits for the full image at the end. The timings include worker delivery and test polling. They exclude rendering and display latency.
 
