@@ -4,7 +4,7 @@ use crate::runtime::video::capture::{Capture, Output};
 use crate::{
     commands::Transport,
     prefs::{AfterVideo, Playback, Positions},
-    runtime::video::{Event, Session},
+    runtime::video::{Event, Session, preview::Openings},
 };
 use serde_json::{Value, json};
 mod options;
@@ -47,6 +47,8 @@ pub struct Status {
     pub sound: Sound,
     pub tracks: Vec<Track>,
     pub ready: bool,
+    pub opening: Option<Arc<ultrapxl_image::Frame>>,
+    pub show_progress: bool,
 }
 #[derive(Clone)]
 pub struct Track {
@@ -132,6 +134,7 @@ impl Movie {
     }
     pub(super) fn minimize(&mut self, minimized: bool) {
         if minimized {
+            self.status.opening = None;
             self.resume_after_minimize = !self.end_drag().unwrap_or(self.status.paused);
             self.pause(true);
         } else if self.resume_after_minimize {
@@ -273,6 +276,7 @@ impl Movie {
                     return Err("No playable video track.");
                 }
                 self.status.ready = true;
+                self.status.opening = None;
                 if self.decoder_pending {
                     self.apply_decoder();
                     self.decoder_pending = false;
@@ -648,6 +652,7 @@ impl Viewer {
     pub fn close_video(&mut self) {
         self.remember_video();
         self.movie = None;
+        self.video_openings = None;
         if let Some(positions) = &self.positions {
             positions.save();
         }
@@ -713,6 +718,66 @@ impl Viewer {
     pub fn parked_video(&self) -> bool {
         self.movie.as_ref().is_some_and(|m| m.parked.is_some())
     }
+    fn prepare_openings(&mut self, paths: Vec<PathBuf>) {
+        if paths.is_empty() || !Openings::available() {
+            self.video_openings = None;
+            return;
+        }
+        if self.video_openings.is_none() {
+            self.video_openings = Openings::start(self.window);
+        }
+        if let Some(openings) = &mut self.video_openings {
+            openings.prepare(paths);
+        }
+    }
+    pub(super) fn prepare_video_opening(&mut self) {
+        if !self.minimized
+            && self.movie.as_ref().is_some_and(|m| m.parked.is_none())
+            && self.video_openings.is_none()
+            && let Some(path) = self.gallery.current()
+        {
+            self.prepare_openings(vec![path.to_owned()]);
+        }
+    }
+    pub(super) fn prepare_video_neighbors(&mut self) {
+        if self.window == 0
+            || self.minimized
+            || self.gallery.is_scanning()
+            || self.loading
+            || !self.taps.is_empty()
+            || self.video().is_some_and(|s| !s.ready)
+        {
+            return;
+        }
+        if self.error.is_some()
+            || self
+                .photo
+                .as_ref()
+                .is_some_and(|(_, p)| p.image.bgra_len() > 64 << 20)
+        {
+            self.video_openings = None;
+            return;
+        }
+        if self.movie.is_none() && !self.can_interact() {
+            return;
+        }
+        let paths = [self.direction, -self.direction]
+            .into_iter()
+            .filter_map(|d| self.gallery.neighbor(d))
+            .filter(|p| crate::runtime::video::supported(p))
+            .map(Path::to_owned)
+            .collect();
+        self.prepare_openings(paths);
+    }
+    pub fn video_progress(&mut self) -> bool {
+        if let Some(m) = &mut self.movie
+            && !m.status.ready
+        {
+            m.status.show_progress = true;
+            return m.status.opening.is_none();
+        }
+        false
+    }
     pub fn start_video(&mut self, surface: usize) {
         if let Some(m) = &mut self.movie
             && m.session.is_none()
@@ -725,7 +790,10 @@ impl Viewer {
                 return;
             }
             match Session::start(self.window, surface, path.to_owned(), self.software_video) {
-                Ok(s) => m.session = Some(s),
+                Ok(s) => {
+                    m.session = Some(s);
+                    self.prepare_video_opening();
+                }
                 Err(_) => self.fail_video("Cannot start video worker."),
             }
         }
@@ -734,6 +802,8 @@ impl Viewer {
         if let Some(m) = &mut self.movie {
             m.session = None;
             m.parked = None;
+            self.video_openings = None;
+            m.status.opening = None;
             m.status.ready = false;
         }
         self.error = Some(message.into());
@@ -742,6 +812,7 @@ impl Viewer {
         let Some(m) = &mut self.movie else {
             return false;
         };
+        let ready = m.status.ready;
         let mut changed = false;
         while let Some(event) = m.session.as_ref().and_then(Session::next) {
             changed = true;
@@ -760,8 +831,20 @@ impl Viewer {
             };
             if let Err(msg) = result {
                 self.fail_video(msg);
-                break;
+                return true;
             }
+        }
+        if !ready && m.status.ready {
+            self.prepare_video_neighbors();
+        } else if !m.status.ready
+            && m.status.opening.is_none()
+            && m.resume_at.is_none()
+            && let (Some(cache), Some(rev), Some(path)) =
+                (&self.video_openings, m.revision, self.gallery.current())
+            && let Some(frame) = cache.get(path, rev)
+        {
+            m.status.opening = Some(frame);
+            changed = true;
         }
         changed
     }
@@ -859,6 +942,29 @@ mod tests {
         v
     }
 
+    #[test]
+    fn opening_picture_is_temporary_and_never_enables_playback() {
+        let mut v = movie_gallery();
+        assert!(!v.video().unwrap().show_progress);
+        assert!(v.video_progress());
+        let frame = Arc::new(ultrapxl_image::Frame::from_rgb(1, 1, vec![0, 1, 2]).unwrap());
+        v.movie.as_mut().unwrap().status.opening = Some(frame.clone());
+        assert!(!v.video_progress());
+        assert!(!v.video().unwrap().ready && v.displayed().is_none());
+        v.navigate(2);
+        assert!(v.video().unwrap().opening.is_none());
+        assert!(!v.video().unwrap().show_progress);
+        let m = v.movie.as_mut().unwrap();
+        m.status.opening = Some(frame.clone());
+        m.message(json!({"name":"track-list","data":[{"type":"video","selected":true}]}))
+            .unwrap();
+        m.message(json!({"event":"playback-restart"})).unwrap();
+        assert!(m.status.ready && m.status.opening.is_none());
+        v.navigate(-2);
+        v.movie.as_mut().unwrap().status.opening = Some(frame);
+        v.fail_video("Broken movie");
+        assert!(v.video().unwrap().opening.is_none());
+    }
     #[test]
     fn skip_and_time_settings_follow_selection_and_boost_is_session_only() {
         let mut v = movie_gallery();

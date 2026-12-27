@@ -159,6 +159,40 @@ A generated 30-second MKV included H.264, silent AAC, embedded SubRip and chapte
 
 The [video integration test](../tools/Test-Video.ps1) explicitly starts software decoding, checks audio and subtitle offsets of +100 ms and −250 ms, checks subtitle scale, observes a 1–2 second loop wrap, then replaces the file and checks that repeat and timing clear. An independent audio test rendered a 10-second 440 Hz sine wave to PCM at 1×, 1.25×, 1.67× and 2×. Durations were 10, 8, 5.988 and 5 seconds. Rising zero crossings in the interior measured 439.7–440 Hz. Speaker quality and physical A/V timing were not measured.
 
+### Time to first video picture
+
+Compared a saved x64 release at `570099c` with the updated release on the same machine. Each build launched three times on an isolated Windows desktop with five 12-second H.264 clips containing silent AAC. Solid colors identified the clips at 640 × 360, 1280 × 720, 1920 × 1080, 854 × 480 and 1280 × 720. Each launch started on the first clip, went to the fifth and returned in order, waiting 300 ms after each player surface was ready.
+
+| Median across three launches and 24 switches per build | Saved build | Earlier start and opening pictures |
+| --- | ---: | ---: |
+| Launch to first matching center color | 581 ms | 245 ms |
+| Launch to ready player surface | 581 ms | 415 ms |
+| Next or previous to first matching color | 97 ms | 16 ms |
+| Next or previous to ready player surface | 97 ms | 81 ms |
+| Sampled peak combined working set per run | 263 MiB | 340 MiB |
+| Combined working set after 1.3 seconds on the last clip | 249 MiB | 259 MiB |
+
+The test captured the window with `PrintWindow` and checked the filename and center color. All 24 switches in each build followed the requested order. The new first-picture p95 was 25 ms, down from 128 ms. The temporary picture differed from the playback surface by up to 23 levels per RGB channel on these samples. The final video colors matched the saved build. The release also passed eleven taps and sixteen held steps with two different-sized PNGs between three movies.
+
+The first picture can be static until playback starts. These times include capture overhead and exclude physical display and audible latency. Launches used fresh processes without flushing the Windows file cache. The first updated launch took 455 ms to show a picture. Files with difficult opening frames, saved positions, low memory or unavailable local previews can still wait for playback. Working sets include shared pages across the viewer and its children and exclude dedicated GPU memory. Sampling can miss brief peaks.
+
+### Video startup and player replies
+
+Repeated the same route with the opening-picture build saved as the baseline. First the worker began waiting directly for player replies during startup. Then the window began checking for a completed picture after graphics setup. The first two builds ran three launches and 24 switches each. The final build ran four launches and 32 switches.
+
+| Median | Opening pictures | Direct reply waits | Also check first paint |
+| --- | ---: | ---: | ---: |
+| Launch to first matching color | 247 ms | 244 ms | 212 ms |
+| Launch to ready player surface | 424 ms | 403 ms | 410 ms |
+| Next or previous to first matching color | 15 ms | 15 ms | 15 ms |
+| Next or previous to ready player surface | 85 ms | 62 ms | 61 ms |
+| Sampled peak combined working set | 342 MiB | 333 MiB | 333 MiB |
+| Settled combined working set | 260 MiB | 255 MiB | 256 MiB |
+
+The first matching color on switches took 39 ms at p95 before these changes and 40 ms afterward. All switches matched the requested file and color. In six additional paired launches, checking the first paint brought the median first picture from 234 to 205 ms. Player readiness varied from 390 to 397 ms across those two medians. The first launch of the final build took 409 ms to show a picture and 606 ms to reveal the player. These small samples measure window contents and player visibility. They cannot establish a guaranteed latency or the onset of motion or sound.
+
+The final build also passed 53 replacements on one player connection, mixed photo and movie navigation with held keys and reversals, animated image and slideshow checks, music pause and resume, and rapid audio closes. Six camera RAW files matched stock LibRaw pixel for pixel. Both normal and rapid RAW browsing preserved order in both directions.
+
 ### Native window and resources
 
 A separate native run traversed 16 mixed entries in both directions with held keys. It also opened movies individually, switched tracks, stepped, scrubbed, changed speed, looped, replayed and navigated away from a failed selection. At 125% scaling the footer fit a narrow 460-pixel window. The fullscreen surface expanded to 2560 × 1440 after inactivity. A stationary mouse initially retriggered the controls when the child resized. Rechecking pointer coordinates fixed that issue. The audio details now refresh after a decoder reconfiguration even if the property observer only reports the temporary loss of the sample rate.

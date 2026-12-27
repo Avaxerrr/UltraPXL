@@ -1,9 +1,12 @@
-//! Silent frame extraction for the visible strip and the timeline.
+//! Silent frame extraction for opening movies, the strip and the timeline.
 //! A strip pass reuses one headless player across misses. Hovering owns a
 //! separate, short-lived player so seeking never disturbs actual playback.
 use super::*;
 use crate::runtime::{budget, local_revision};
 use ultrapxl_image::{Cancellation, Decoder, Frame};
+
+mod opening;
+pub(crate) use opening::Openings;
 
 pub const UPDATED: u32 = WM_APP + 23;
 const HOVER_SIDE: usize = 192;

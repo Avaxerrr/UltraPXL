@@ -198,7 +198,9 @@ impl Ui {
             }
             return Ok(());
         }
-        self.panels.album = None;
+        if m.video.is_none_or(|s| s.opening.is_none()) {
+            self.panels.album = None;
+        }
         self.panels.draw(&p, m, &colors, monitor)?;
         if m.linear.is_none() {
             inspection::draw(&p, m, &colors);
@@ -208,15 +210,33 @@ impl Ui {
         }
         if m.empty || m.error.is_some() {
             empty(&p, m, &colors, &layout)?;
-        } else if m.video.is_some_and(|s| !s.ready) {
+        } else if let Some(s) = m.video.filter(|s| !s.ready) {
             let (x, y, w, h) = m.active_canvas();
-            p.center(
-                "Opening video…",
-                Style::Body,
-                colors.muted,
-                x + w / 2.,
-                y + h / 2.,
-            );
+            if let Some(frame) = &s.opening {
+                p.fill(rect(x, y, w, h), 0., 0);
+                let scale = (w / frame.width as f32).min(h / frame.height as f32);
+                let (dw, dh) = (frame.width as f32 * scale, frame.height as f32 * scale);
+                let dest = rect(x + (w - dw) / 2., y + (h - dh) / 2., dw, dh);
+                let image = self.panels.cover(rt, frame)?;
+                // SAFETY: the cached bitmap belongs to this render target.
+                unsafe {
+                    rt.DrawBitmap(
+                        image,
+                        Some(&dest),
+                        1.,
+                        windows::Win32::Graphics::Direct2D::D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                        None,
+                    );
+                }
+            } else if s.show_progress {
+                p.center(
+                    "Opening video…",
+                    Style::Body,
+                    colors.muted,
+                    x + w / 2.,
+                    y + h / 2.,
+                );
+            }
         } else if m.loading && !m.has_image {
             p.center(
                 "Opening image…",

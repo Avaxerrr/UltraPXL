@@ -220,6 +220,8 @@ For eligible local files the player looks for embedded artwork, then cover.jpg, 
 
 The full packages include the video runtime. For a source build, see [video setup](../CONTRIBUTING.md#video-setup). Open a movie from the file picker, drop it on the window or pass its path on the command line. Left and Right still change files. Playback starts muted on first use. A normal close saves the time display, skip interval, mute state, volume up to 100% and playback speed for next time. Minimizing pauses playback and restoring resumes it if it was playing.
 
+While playback starts, UltraPXL can show a scaled first frame as soon as the window opens. It prepares nearby local videos in both directions when memory allows, including from a photo in a mixed folder. The picture switches to normal video output as soon as the player is ready. Resuming a saved position skips the opening picture. If no picture is available, a longer wait shows **Opening video…**.
+
 | Action | Video controls |
 | --- | --- |
 | Play, pause or replay | Click the picture or blue button, **Space** or **K**. Playback normally stops on the last frame. |

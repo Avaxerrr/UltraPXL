@@ -94,6 +94,35 @@ fn check_rotated_previews(dir: &Path) {
     }
 }
 
+fn check_openings(hwnd: HWND, dir: &Path) {
+    if !preview::Openings::available() {
+        println!("Skipping opening pictures under memory pressure");
+        return;
+    }
+    let mut cache = preview::Openings::start(hwnd as usize).unwrap();
+    let paths = [90, 270].map(|a| dir.join(format!("previews/libx264-{a}.mp4")));
+    cache.prepare(paths.to_vec());
+    let start = Instant::now();
+    for i in [0, 1, 0] {
+        let path = &paths[i];
+        let rev = revision(path).unwrap();
+        let frame = loop {
+            if let Some(frame) = cache.get(path, rev) {
+                break frame;
+            }
+            assert!(start.elapsed() < Duration::from_secs(6), "{path:?}");
+            std::thread::sleep(Duration::from_millis(4));
+        };
+        assert_eq!((frame.width, frame.height), (540, 960));
+        let [r, _, b, _] = frame.rgba(270, 100);
+        assert!(if i == 0 {
+            b > 180 && r < 60
+        } else {
+            r > 180 && b < 60
+        });
+    }
+}
+
 fn check_timeline(path: PathBuf) {
     let mut timeline = preview::Timeline::start(0, path).unwrap();
     let mut frame_at = |fraction: f64| {
@@ -141,6 +170,7 @@ fn silent_playback() {
             std::ptr::null(),
         );
         assert!(!hwnd.is_null());
+        check_openings(hwnd, &dir);
         let mut paths = std::fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().path())

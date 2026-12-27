@@ -18,6 +18,7 @@ use windows_sys::Win32::{
 
 pub const UPDATED: u32 = WM_APP + 21;
 pub mod capture;
+mod ipc;
 pub const EXTENSIONS: &[&str] = &[
     "mp4", "mov", "m4v", "mkv", "webm", "avi", "wmv", "asf", "mpeg", "mpg", "mpe", "ts", "mts",
     "m2ts", "m2v", "vob", "ogv", "ogm", "flv", "f4v", "3gp", "3g2", "divx", "mxf", "rm", "rmvb",
@@ -143,7 +144,7 @@ fn run(
     if Arc::strong_count(child) == 1 {
         return Ok(());
     }
-    let (mut server, client) = pipe().map_err(|_| FAILED)?;
+    let (mut server, client) = ipc::Connection::open().map_err(|_| FAILED)?;
     let mut command = player_command().map_err(|_| MISSING)?;
     // Hosted Windows workers may have neither a speaker nor a physical GPU.
     // Keep a real video surface, decoder and audio clock for the IPC tests.
@@ -237,10 +238,12 @@ fn run(
     loop {
         // While paused a seek completion can unlock the next drag preview.
         // Return to idle polling if a damaged stream never restarts.
-        let delay = if seeking && interaction.elapsed() < Duration::from_secs(1) {
+        let delay = if !loaded {
+            // Wait on the player reply below instead of sleeping between
+            // the first picture and the metadata refresh.
+            0
+        } else if seeking && interaction.elapsed() < Duration::from_secs(1) {
             3
-        } else if !loaded {
-            12
         } else if interaction.elapsed() < Duration::from_millis(180) {
             20
         } else if paused {
@@ -280,14 +283,9 @@ fn run(
             _ => {}
         }
         let mut time = None;
-        loop {
-            if available(&server).map_err(|_| FAILED)? == 0 {
-                break;
-            }
-            let n = server.read(&mut buf).map_err(|_| FAILED)?;
-            if n == 0 {
-                return Err(FAILED);
-            }
+        let mut wait = !loaded;
+        while let Some(n) = server.receive(&mut buf, wait).map_err(|_| FAILED)? {
+            wait = false;
             pending.extend_from_slice(&buf[..n]);
             if pending.len() > 2 << 20 {
                 return Err(FAILED);

@@ -22,6 +22,7 @@ pub(super) fn sync(parent: HWND) {
         let warm = with(|a| a.viewer.parked_video());
         unsafe {
             KillTimer(parent, START_VIDEO);
+            KillTimer(parent, VIDEO_PROGRESS);
             if warm && !s.hwnd.is_null() {
                 ShowWindow(s.hwnd, SW_HIDE);
                 reuse = s.hwnd;
@@ -30,7 +31,7 @@ pub(super) fn sync(parent: HWND) {
             }
         }
     }
-    let start = with(|a| {
+    let pending = with(|a| {
         let v = &a.viewer;
         if a.surface.is_none() && v.video().is_some() && v.error.is_none() {
             a.surface = Some(Surface {
@@ -38,20 +39,17 @@ pub(super) fn sync(parent: HWND) {
                 hwnd: reuse,
                 bounds: None,
             });
-            return Some(if a.held.as_ref().is_some_and(hold::HeldKey::repeating) {
-                165
-            } else if v.gallery.is_scanning() || v.parked_video() {
-                1
-            } else {
-                45
-            });
+            return Some(a.held.as_ref().is_some_and(hold::HeldKey::repeating));
         }
         None
     });
-    if let Some(delay) = start {
-        // A held key can pass through a movie without booting a decoder.
-        unsafe {
-            SetTimer(parent, START_VIDEO, delay, None);
+    if let Some(repeating) = pending {
+        // Avoid flashing the loading label on fast switches.
+        unsafe { SetTimer(parent, VIDEO_PROGRESS, 400, None) };
+        // Only a held key can pass through a movie without booting a
+        // decoder. Otherwise overlap startup with the first window paint.
+        if !repeating || unsafe { SetTimer(parent, START_VIDEO, 165, None) } == 0 {
+            start(parent);
         }
     }
     let change = with(|a| {

@@ -88,6 +88,7 @@ const ANIMATE: usize = 6;
 const SETTLE_FIT: usize = 16;
 const START_VIDEO: usize = 18;
 const VIDEO_CLICK: usize = 19;
+const VIDEO_PROGRESS: usize = 21;
 const RAM_SAMPLE: usize = 17;
 
 fn sample_memory(hwnd: HWND) {
@@ -210,7 +211,8 @@ fn paint(hwnd: HWND) {
     // Device setup can outlast decoding. Consume a completed first frame
     // before the first EndDraw instead of submitting an obsolete placeholder.
     let drained = with(|a| {
-        if !std::mem::take(&mut a.first_paint) || !a.viewer.loading {
+        if !std::mem::take(&mut a.first_paint) || (!a.viewer.loading && a.viewer.video().is_none())
+        {
             return false;
         }
         let v = &mut a.viewer;
@@ -225,9 +227,14 @@ fn paint(hwnd: HWND) {
         {
             a.renderer.reset();
         }
-        v.drain()
+        if v.video().is_some() {
+            v.video_events()
+        } else {
+            v.drain()
+        }
     });
     if drained {
+        video::sync(hwnd);
         update_title(hwnd);
     }
     let failed = with(|a| {
@@ -468,6 +475,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             WM_TIMER if wp == adjust::DISMISS => adjust::dismiss(hwnd),
             WM_TIMER if wp == START_VIDEO => video::start(hwnd),
+            WM_TIMER if wp == VIDEO_PROGRESS => {
+                KillTimer(hwnd, VIDEO_PROGRESS);
+                if with(|a| a.viewer.video_progress()) {
+                    repaint(hwnd);
+                }
+            }
             WM_TIMER if wp == VIDEO_CLICK => {
                 KillTimer(hwnd, VIDEO_CLICK);
                 if with(|a| a.viewer.video().is_some()) {

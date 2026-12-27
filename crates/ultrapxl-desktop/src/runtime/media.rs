@@ -92,6 +92,10 @@ pub(super) fn include_players(
 // Pass the already-connected client as stdin. There is no listening
 // command server. mpv needs overlapped I/O on its end of the pipe.
 pub(super) fn pipe() -> io::Result<(File, File)> {
+    connected_pipe(0)
+}
+
+pub(super) fn connected_pipe(server_flags: u32) -> io::Result<(File, File)> {
     let name = format!(
         r"\\.\pipe\UltraPXL-{}-{}",
         std::process::id(),
@@ -104,7 +108,7 @@ pub(super) fn pipe() -> io::Result<(File, File)> {
     let server = unsafe {
         let h = CreateNamedPipeW(
             wide.as_ptr(),
-            PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | server_flags,
             PIPE_REJECT_REMOTE_CLIENTS,
             1,
             65536,

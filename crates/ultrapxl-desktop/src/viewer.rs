@@ -52,6 +52,7 @@ pub struct Viewer {
     pub photo: Option<(u64, Arc<Photo>)>,
     page: Option<(ultrapxl_image::Page, crate::runtime::Revision)>,
     movie: Option<video::Movie>,
+    video_openings: Option<crate::runtime::video::preview::Openings>,
     pub audio: Option<Box<audio::Player>>,
     pub listening: crate::prefs::Listening,
     sound: video::Sound,
@@ -116,6 +117,7 @@ impl Viewer {
             photo: None,
             page: None,
             movie: None,
+            video_openings: None,
             audio: None,
             listening: Default::default(),
             sound: Default::default(),
@@ -266,9 +268,11 @@ impl Viewer {
             }
             if minimized {
                 self.workers.discard();
+                self.video_openings = None;
                 self.extras.clear();
             } else {
                 self.prepare();
+                self.prepare_video_neighbors();
                 self.refresh_extras();
             }
             return true;
@@ -369,6 +373,8 @@ impl Viewer {
         self.direction = 1;
         self.gallery.open(path);
         self.begin(None);
+        // Direct opens can start a silent picture before graphics setup.
+        self.prepare_video_opening();
         if !self.comparing() {
             self.inspection.remembered = None;
         }
@@ -590,7 +596,13 @@ impl Viewer {
         } else {
             None
         };
+        // A still between two movies ends playback, but its neighbors can
+        // still reuse the same revision-checked opening pictures.
+        let openings = self.video_openings.take();
         self.reset_for_load();
+        if !self.gallery.is_scanning() && !self.gallery.is_empty() {
+            self.video_openings = openings;
+        }
         if let Some(path) = self.gallery.current() {
             self.workers.select(
                 self.gallery.generation(),
@@ -716,6 +728,7 @@ impl Viewer {
                     }
                 } else {
                     self.identify();
+                    self.prepare_video_neighbors();
                     if self.thumbnails {
                         self.refresh_extras();
                     }
@@ -735,6 +748,7 @@ impl Viewer {
                     if !self.loading {
                         self.refresh_extras();
                         self.prepare();
+                        self.prepare_video_neighbors();
                     } else if self.showing_preview() {
                         self.prepare_camera_neighbor();
                     }
@@ -774,6 +788,7 @@ impl Viewer {
                 self.update_labels();
                 if !self.gallery.is_scanning() {
                     self.prepare();
+                    self.prepare_video_neighbors();
                 }
             }
             _ => {}
@@ -827,6 +842,7 @@ impl Viewer {
         }
         self.remember_video();
         self.movie = None;
+        self.video_openings = None;
         self.page = None;
         self.precision.clear();
         self.player.stop();
