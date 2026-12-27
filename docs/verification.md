@@ -403,6 +403,12 @@ Two paired release comparisons against `fedbacf` each included two launches per 
 
 On an AVX2 machine the median time per frame for a 640 × 360 RGBA APNG fell from 0.51–0.52 to 0.25–0.26 ms. An animated 720p WebP with the alpha flag fell from 9.37–9.73 to 8.28–8.80 ms. A still WebP with alpha fell from 6.24–6.28 to 5.38–5.42 ms. RGB-only APNG and WebP timings showed no consistent gain. These times exclude painting and encoded delays. One updated run peaked at 32 MiB and held 18 MiB after 300 ms. Other runs on both builds peaked at 21–24 MiB and held 8–9 MiB.
 
+### Selective RGB PNG streaming
+
+Compared release decoder probes with `7f42c7c` on seven PNGs in the same order, alternating builds across two runs each. Each launch verified the first pass and timed three more. All pixel hashes matched. The four newly eligible 8-bit RGB images ranged from 1280 × 720 to 3840 × 2160. Their median decode times fell from 5.58–44.08 ms to 3.36–28.48 ms. The highly compressed 16384 × 520 grid stayed on WIC at about 15 ms. The other two images kept their previous paths. Peak working set was 42–43 MiB. At 300 ms the updated process held 9.5 and 19.6 MiB. One saved run held 9.5 MiB and the other idle sample was unavailable. These are short decoder measurements. The density threshold is a heuristic and does not guarantee a speedup for every file.
+
+A combined comparison with `254c4c4` checked ten HEIF-family stills, seven PNGs, two still WebPs and eight animations. All 206 image and frame hashes matched, including animation delays and loop counts.
+
 ## RAW browsing modes
 
 ### RAW disk cache and GPU experiments

@@ -27,6 +27,12 @@ fn eligible(header: &[u8], bytes: u64) -> bool {
     let n = size as u64 / 4;
     // WIC wins on very compressible screenshots. Require a higher
     // density for RGBA because every channel needs premultiplication.
+    // RGB8 can expand directly with SSSE3. The Windows decoder remains
+    // faster for sparse grids, and other color types keep their thresholds.
+    #[cfg(target_arch = "x86_64")]
+    if h[17] == 2 && n >= 1280 * 720 && std::is_x86_feature_detected!("ssse3") {
+        return bytes >= n.div_ceil(10);
+    }
     n >= 1_000_000
         && match h[17] {
             2 | 3 | 0 => bytes >= n / 2,
@@ -248,7 +254,27 @@ fn size_density_depth_and_interlace_guard_the_png_path() {
     header[24] = 8;
     header[25] = 2;
     assert!(eligible(&header, 500_000));
-    assert!(!eligible(&header, 499_999));
+    #[cfg(target_arch = "x86_64")]
+    let fast_rgb = std::is_x86_feature_detected!("ssse3");
+    #[cfg(not(target_arch = "x86_64"))]
+    let fast_rgb = false;
+    assert_eq!(eligible(&header, 100_000), fast_rgb);
+    assert!(!eligible(&header, 99_999));
+    header[16..20].copy_from_slice(&1280u32.to_be_bytes());
+    header[20..24].copy_from_slice(&720u32.to_be_bytes());
+    assert_eq!(eligible(&header, 92_160), fast_rgb);
+    header[28] = 1;
+    assert!(!eligible(&header, 92_160));
+    header[28] = 0;
+    header[20..24].copy_from_slice(&719u32.to_be_bytes());
+    assert!(!eligible(&header, 92_160));
+    header[16..20].copy_from_slice(&1000u32.to_be_bytes());
+    header[20..24].copy_from_slice(&1000u32.to_be_bytes());
+    for kind in [0, 3] {
+        header[25] = kind;
+        assert!(!eligible(&header, 499_999));
+        assert!(eligible(&header, 500_000));
+    }
     header[25] = 6;
     assert!(!eligible(&header, 1_499_999));
     assert!(eligible(&header, 1_500_000));
