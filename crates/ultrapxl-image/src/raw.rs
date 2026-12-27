@@ -29,8 +29,7 @@ fn open<'a>(
     let Some(ctx) = native::Context::open(path, cancel, develop) else {
         return Ok(None);
     };
-    let (w, h, _) = ctx.dimensions();
-    if ctx.sensor_pixels().max(u64::from(w) * u64::from(h)) > MAX_SENSOR_PIXELS {
+    if ctx.pixels() > MAX_SENSOR_PIXELS {
         return Err("RAW sensor exceeds the development memory limit.".into());
     }
     Ok(Some(ctx))
@@ -86,14 +85,28 @@ fn preview_jpeg(bytes: &[u8], flip: i32, cancel: &Cancellation) -> Option<Image>
     cancel.current().then_some(image)
 }
 
+// can_open_large checks eight times this amount against physical and
+// commit headroom. Allow 32 bytes per sensor pixel for LibRaw and retain
+// 1.25 GiB for the active photo, graphics and other allocations.
+fn prediction_budget(pixels: u64) -> u64 {
+    (160 << 20) + pixels * 4
+}
+
 pub(super) fn try_decode(
     path: &Path,
     request: &mut Request<'_, impl FnOnce(usize) -> bool>,
+    prediction: bool,
 ) -> Result<Option<Image>, String> {
+    if prediction && !super::can_open_large(prediction_budget(0)) {
+        return Err("Insufficient memory for background RAW development.".into());
+    }
     let Some(ctx) = open(path, request.cancel, true)? else {
         request.check()?;
         return Ok(None); // Allow the Windows RAW decoder to try.
     };
+    if prediction && !super::can_open_large(prediction_budget(ctx.pixels())) {
+        return Err("Insufficient memory for background RAW development.".into());
+    }
     let (w, h, flip) = ctx.dimensions();
     let (w, h) = if flip & 4 == 0 { (w, h) } else { (h, w) };
     request.reserve(w, h)?;

@@ -3,6 +3,21 @@ use crate::Decoder;
 use std::path::PathBuf;
 
 #[test]
+fn speculative_sensor_cost_reserves_foreground_space() {
+    let available = 2 << 30;
+    let fits = |pixels| crate::ample_memory(prediction_budget(pixels), 12 << 30, available, 50);
+    assert!(fits(10_000_000));
+    assert!(!fits(28_000_000));
+    assert!(!crate::ample_memory(
+        prediction_budget(1),
+        available,
+        8 << 30,
+        75
+    ));
+    assert!(prediction_budget(MAX_SENSOR_PIXELS) * 8 > 3 << 30);
+}
+
+#[test]
 fn camera_rgb_and_monochrome_are_opaque_bgra() {
     let token = Cancellation::default();
     assert_eq!(

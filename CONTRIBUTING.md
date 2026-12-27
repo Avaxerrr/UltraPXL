@@ -55,7 +55,7 @@ For the optional Windows x64 decoder, run the [setup script](tools/Install-LibRa
 pwsh -NoProfile -File .\tools\Install-LibRaw.ps1
 ```
 
-For faster development, add `-Parallel` to the setup command. This also builds `libraw-parallel.dll` from the same source using Visual Studio x64 C++ tools. UltraPXL normally uses up to four threads. It can use eight with at least 12 available logical processors, 8 GiB each of available RAM and commit headroom, and memory load below 75%. Parallel development can temporarily use more RAM. Without the optional DLL or the Microsoft OpenMP runtime, UltraPXL uses the stock DLL. To switch back to the stock implementation, close UltraPXL and move `libraw-parallel.dll` out of `raw`.
+For faster development, add `-Parallel` to the setup command. This also builds `libraw-parallel.dll` from the same source using Visual Studio x64 C++ tools. UltraPXL normally uses up to four threads. It can use eight with at least 12 available logical processors, sufficient RAM and commit headroom for the identified sensor, and memory load below 75%. See the [memory thresholds](docs/architecture.md#decoding-engine). Parallel development can temporarily use more RAM. Without the optional DLL or the Microsoft OpenMP runtime, UltraPXL uses the stock DLL. To switch back to the stock implementation, close UltraPXL and move `libraw-parallel.dll` out of `raw`.
 
 Keep the `raw` directory beside `UltraPXL.exe` when copying the viewer. LibRaw loads on demand and needs the Microsoft Visual C++ runtime. Full packages include the matching CRT and OpenMP dependencies in `raw`. Development builds can use system copies. The app also works without it. In that case Windows handles camera formats where a suitable codec is installed.
 
@@ -244,6 +244,8 @@ $env:ULTRAPXL_RAW_RAPID = '1'
 & "$testDir\viewer-test.exe" camera_route_timings --ignored --nocapture
 Remove-Item Env:ULTRAPXL_RAW_RAPID
 ```
+
+Set `ULTRAPXL_RAW_MODE` to `efficient` (test default), `balanced` or `performance`. Set `ULTRAPXL_RAW_DWELL_MS` to simulate time spent inspecting each completed photo, for example `600`. Set `ULTRAPXL_RAW_NO_PREVIEW` to exercise full developments without camera JPEGs. Clear these variables after comparing the same route and order.
 
 The first run waits for full development on each file. The second simulates an advance 65 ms after receiving a preview and waits for the full image at the end. The timings include worker delivery and test polling. They exclude rendering and display latency.
 

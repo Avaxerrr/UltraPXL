@@ -12,8 +12,20 @@ fn camera_route_timings() {
         .collect();
     ultrapxl_core::sort_paths(&mut paths);
     let rapid = std::env::var_os("ULTRAPXL_RAW_RAPID").is_some();
+    let mode = match std::env::var("ULTRAPXL_RAW_MODE").as_deref() {
+        Ok("performance") => ultrapxl_core::RawMode::Performance,
+        Ok("balanced") => ultrapxl_core::RawMode::Balanced,
+        Ok("efficient") | Err(_) => ultrapxl_core::RawMode::Efficient,
+        _ => panic!("unknown RAW mode"),
+    };
+    let dwell = std::env::var("ULTRAPXL_RAW_DWELL_MS")
+        .map(|s| s.parse::<u64>().unwrap())
+        .unwrap_or(0);
     assert!(paths.len() >= 3);
     let mut v = Viewer::new(null_mut(), false);
+    v.workers.set_raw_mode(mode);
+    v.workers
+        .set_raw_previews(std::env::var_os("ULTRAPXL_RAW_NO_PREVIEW").is_none());
     v.workers.enable_profile();
     v.resize(1200, 800, 96, false);
     for (step, i) in (0..paths.len())
@@ -59,17 +71,24 @@ fn camera_route_timings() {
         }
         let (path, _, _) = v.file().expect("missing final");
         assert_eq!(path, paths[i]);
-        let codec = v.workers.profile().codec;
+        let profile = v.workers.profile();
+        let codec = profile.codec;
         assert_eq!(codec, "libraw");
         let memory = crate::runtime::memory_counters().unwrap();
         eprintln!(
-            "step={step} index={i} first_us={} final_us={} codec={} peak_mib={} private_mib={}",
+            "step={step} index={i} first_us={} final_us={} codec={} peak_mib={} private_mib={} source={} cached_mib={}",
             preview.unwrap_or(elapsed).as_micros(),
             elapsed.as_micros(),
             codec,
             memory.PeakWorkingSetSize >> 20,
-            memory.PrivateWorkingSetSize >> 20
+            memory.PrivateWorkingSetSize >> 20,
+            profile.source,
+            profile.cached_bytes >> 20
         );
+        v.did_paint(Instant::now());
+        if step + 2 < 2 * paths.len() {
+            std::thread::sleep(Duration::from_millis(dwell));
+        }
     }
     std::thread::sleep(Duration::from_secs(5));
     eprintln!(

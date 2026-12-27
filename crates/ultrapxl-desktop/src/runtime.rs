@@ -34,6 +34,8 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::{PostMessageW, WM_APP},
 };
 
+pub type Predictions<'a> = [Option<&'a Path>; CachePolicy::MAX_RAW_AHEAD];
+
 pub const READY: u32 = WM_APP + 5;
 #[cfg(test)]
 use std::time::Duration;
@@ -272,8 +274,14 @@ pub struct Workers {
 }
 
 impl Workers {
-    pub fn set_raw_previews(&self, enabled: bool) {
-        self.photos.set_raw_previews(enabled);
+    pub fn set_raw_mode(&self, mode: ultrapxl_core::RawMode) -> bool {
+        self.photos.set_raw_mode(mode)
+    }
+    pub fn raw_mode(&self) -> ultrapxl_core::RawMode {
+        self.photos.raw_mode()
+    }
+    pub fn set_raw_previews(&self, enabled: bool) -> bool {
+        self.photos.set_raw_previews(enabled)
     }
 
     pub fn new(hwnd: HWND) -> Self {
@@ -380,7 +388,7 @@ impl Workers {
         generation: u64,
         path: &Path,
         previous: Option<(PathBuf, Arc<Photo>)>,
-        neighbors: [Option<&Path>; 2],
+        neighbors: Predictions<'_>,
         opening: Option<(u64, bool)>,
     ) {
         self.results.lock().unwrap().select(generation);
@@ -413,7 +421,7 @@ impl Workers {
             }
         }
     }
-    pub fn prepare(&self, neighbors: [Option<&Path>; 2]) {
+    pub fn prepare(&self, neighbors: Predictions<'_>) {
         self.photos.predict(neighbors);
     }
     pub fn thin(&self) {

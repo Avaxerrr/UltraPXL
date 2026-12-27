@@ -2,12 +2,13 @@
 //! slow, non-interruptible codecs. Only metadata and scheduling use the mutex.
 use super::{Event, Photo, Revision, budget, decode, revision, speculative_revision};
 use std::{
+    collections::VecDeque,
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, OnceLock},
     thread,
     time::{Duration, Instant},
 };
-use ultrapxl_core::CachePolicy;
+use ultrapxl_core::{CachePolicy, RawMode};
 use ultrapxl_image::{Cancellation, Decoder};
 
 const BURST: Duration = Duration::from_secs(1);
@@ -28,7 +29,9 @@ pub struct LoadProfile {
 }
 
 // Only a developed frame may satisfy a load, enter history or be exported.
+#[derive(Clone)]
 enum Prepared {
+    NoPreview,
     Final(Arc<Photo>),
     Preview(Arc<Photo>),
 }
@@ -36,6 +39,7 @@ enum Prepared {
 impl Prepared {
     fn bytes(&self) -> usize {
         match self {
+            Self::NoPreview => 0,
             Self::Final(p) | Self::Preview(p) => p.image.bgra_len(),
         }
     }
@@ -54,7 +58,9 @@ fn camera_preview(path: &Path, rev: Revision, cancel: &Cancellation) -> Option<A
     })
 }
 
+#[derive(Clone)]
 struct Selection {
+    delivering: bool,
     page: Option<(u32, Revision)>,
     raw_preview: bool,
     assist_cold: bool,
@@ -118,6 +124,7 @@ impl Selection {
 }
 
 struct Flight {
+    develop: bool,
     cancel: Cancellation,
     path: PathBuf,
     bytes: usize,
@@ -125,6 +132,9 @@ struct Flight {
 
 #[derive(Default)]
 struct Queue {
+    raw_mode: RawMode,
+    raw_active: bool,
+    raw_work: Vec<PathBuf>,
     skip_raw_preview: bool,
     developing: bool,
     foreground: Cancellation,
@@ -135,54 +145,74 @@ struct Queue {
     wanted: Vec<PathBuf>,
     ready: Vec<(PathBuf, Prepared)>,
     history: Option<Entry>,
+    // Recently viewed full RAWs share the prediction budget. Oldest goes first.
+    recent: VecDeque<Entry>,
     running: Vec<Flight>,
     thin_at: Option<Instant>,
     expiry: Option<Instant>,
 }
 
 impl Queue {
-    fn select(
+    fn select<const N: usize>(
         &mut self,
         id: u64,
         path: &Path,
         previous: Option<Entry>,
-        neighbors: [Option<&Path>; 2],
+        neighbors: [Option<&Path>; N],
         policy: CachePolicy,
     ) -> Option<Arc<Photo>> {
         let start = self.profile.as_ref().map(|_| Instant::now());
         let mut retired = self.history.take();
-        let history = retired.as_ref().is_some_and(|(p, _)| p == path);
-        let hit = if history {
-            retired.take().map(|(_, p)| Prepared::Final(p))
+        self.raw_active = ultrapxl_image::camera_raw(path);
+        let back = if retired.as_ref().is_some_and(|(p, _)| p == path) {
+            retired.take()
+        } else {
+            self.recent
+                .iter()
+                .position(|(p, _)| p == path)
+                .and_then(|i| self.recent.remove(i))
+        };
+        let history = back.is_some();
+        let hit = if let Some((_, photo)) = back {
+            Some(Prepared::Final(photo))
         } else {
             self.ready
                 .iter()
                 .position(|(p, _)| p == path)
                 .map(|i| self.ready.swap_remove(i).1)
         };
-        let cold = hit.is_none() && !self.running.iter().any(|job| job.path == path);
+        let flight = self.running.iter().find(|job| job.path == path);
+        let running = flight.is_some();
+        let promoted = flight.is_some_and(|job| job.develop);
+        let cold = hit.is_none() && !running;
         let profile = start.map(|t| LoadProfile {
             lookup_us: t.elapsed().as_micros(),
             source: if history {
                 "history"
+            } else if running {
+                "in_flight"
             } else if hit.is_some() {
                 "ready"
-            } else if cold {
-                "demand"
             } else {
-                "in_flight"
+                "demand"
             },
             ..Default::default()
         });
         self.foreground.cancel();
         self.foreground = Cancellation::default();
+        if self.limits(policy).raw_history() != 0
+            && let Some(entry) = retired
+                .take_if(|(p, _)| ultrapxl_image::camera_raw(p) && p.parent() == path.parent())
+        {
+            self.recent.push_back(entry);
+        }
         self.pending = Some(Selection {
+            delivering: false,
             page: None,
             raw_preview: !self.skip_raw_preview,
-            assist_cold: cold
-                && self.developing
+            assist_cold: ((cold && self.developing) || promoted)
                 && policy.camera_preview()
-                && ultrapxl_image::camera_raw(path),
+                && self.raw_active,
             cancel: self.foreground.clone(),
             first_neighbor: None,
             profile,
@@ -194,7 +224,7 @@ impl Queue {
         // Publish the new selection and travel direction atomically. A
         // running neighbor must never see a transient empty prediction list.
         self.predict(neighbors, policy);
-        if cold || (!history && ultrapxl_image::camera_raw(path)) {
+        if cold || (!history && self.raw_active) {
             // Don't launch more decoders against a cold foreground read.
             // A prepared camera JPEG still leaves the sensor decode ahead.
             // Viewer::accept refreshes the plan once the preview arrives.
@@ -213,32 +243,74 @@ impl Queue {
         }
     }
 
-    fn predict(&mut self, [near, far]: [Option<&Path>; 2], policy: CachePolicy) {
+    fn limits(&self, policy: CachePolicy) -> CachePolicy {
+        if self.raw_active {
+            policy.raw(self.raw_mode)
+        } else {
+            policy
+        }
+    }
+
+    fn predict<const N: usize>(&mut self, plan: [Option<&Path>; N], policy: CachePolicy) {
+        let mut plan = plan.into_iter();
+        let near = plan.next().flatten();
+        let far = plan.next().flatten();
         self.opening = None;
         if policy.bytes == 0 {
             self.discard();
             return;
         }
         self.wanted.clear();
-        // Allow one local camera JPEG only when memory is plentiful.
-        // A speculative job never unpacks a RAW sensor.
-        let allow_raw = !self.skip_raw_preview && policy.camera_preview();
+        let limits = self.limits(policy);
+        let develop = limits.bytes > policy.bytes;
+        let extended = self.raw_active
+            && policy.raw_depth(self.raw_mode) > 1
+            && near.is_some_and(ultrapxl_image::camera_raw);
+        let allow_raw = develop || (!self.skip_raw_preview && policy.camera_preview());
         self.wanted.extend(
             near.filter(|p| allow_raw || !ultrapxl_image::camera_raw(p))
                 .map(PathBuf::from),
         );
         if policy.second_neighbor() {
             self.wanted.extend(
-                far.filter(|p| !ultrapxl_image::camera_raw(p))
+                far.filter(|p| extended || !ultrapxl_image::camera_raw(p))
+                    .map(PathBuf::from),
+            );
+        }
+        if extended && far.is_some_and(ultrapxl_image::camera_raw) {
+            self.wanted.extend(
+                plan.take(CachePolicy::MAX_RAW_AHEAD - 2)
+                    .map_while(|p| p.filter(|p| ultrapxl_image::camera_raw(p)))
                     .map(PathBuf::from),
             );
         }
         self.ready.retain(|(path, _)| self.wanted.contains(path));
-        self.trim(policy.bytes);
+        self.raw_work.clear();
+        if develop {
+            self.raw_work.extend(
+                self.wanted
+                    .iter()
+                    .filter(|p| ultrapxl_image::camera_raw(p))
+                    .cloned(),
+            );
+        }
+        self.trim(limits.bytes);
         self.cancel_unused();
         let now = Instant::now();
-        self.thin_at = (self.history.is_some() || self.wanted.len() > 1).then_some(now + BURST);
-        self.expiry = Some(now + IDLE);
+        let burst = if develop {
+            Duration::from_secs(12)
+        } else {
+            BURST
+        };
+        self.thin_at = (self.history.is_some() || !self.recent.is_empty() || self.wanted.len() > 1)
+            .then_some(now + burst);
+        self.expiry = Some(
+            now + if develop {
+                Duration::from_secs(30)
+            } else {
+                IDLE
+            },
+        );
     }
 
     fn expire(&mut self, now: Instant) {
@@ -253,7 +325,9 @@ impl Queue {
         self.opening = None;
         self.thin_at = None;
         self.history = None;
+        self.recent.clear();
         self.wanted.truncate(1);
+        self.raw_work.retain(|p| self.wanted.contains(p));
         self.ready.retain(|(path, _)| self.wanted.contains(path));
         self.cancel_unused();
     }
@@ -262,7 +336,9 @@ impl Queue {
         self.opening = None;
         self.wanted.clear();
         self.ready.clear();
+        self.raw_work.clear();
         self.history = None;
+        self.recent.clear();
         self.expiry = None;
         self.thin_at = None;
         self.cancel_unused();
@@ -274,7 +350,11 @@ impl Queue {
         // until finish, even if the plan has already changed.
         for job in &self.running {
             let selected = self.pending.as_ref().is_some_and(|s| s.path == job.path);
-            if self.closed || (!selected && !self.wanted.contains(&job.path)) {
+            if self.closed
+                || (!selected
+                    && (!self.wanted.contains(&job.path)
+                        || (job.develop && !self.raw_work.contains(&job.path))))
+            {
                 job.cancel.cancel();
             }
         }
@@ -286,7 +366,8 @@ impl Queue {
         let ready: usize = self.ready.iter().map(|(_, p)| p.bytes()).sum();
         let reserved = self.reserved();
         let back = self.history.as_ref().map_or(0, |(_, p)| p.image.bgra_len());
-        ready + reserved + back
+        let recent: usize = self.recent.iter().map(|(_, p)| p.image.bgra_len()).sum();
+        ready + reserved + back + recent
     }
 
     fn reserved(&self) -> usize {
@@ -297,13 +378,27 @@ impl Queue {
             .sum()
     }
 
-    fn trim_history(&mut self, limit: usize, total: usize) {
+    fn in_history(&self, path: &Path) -> bool {
+        self.history
+            .iter()
+            .chain(&self.recent)
+            .any(|(p, _)| p == path)
+    }
+
+    fn trim_history(&mut self, limit: usize, mut total: usize) {
         let policy = CachePolicy { bytes: limit };
-        if self
-            .history
-            .as_ref()
-            .is_some_and(|(_, back)| !policy.retain_history(back.image.bgra_len(), total))
+        while (self.recent.len() > policy.raw_history() || total > limit)
+            && let Some((_, old)) = self.recent.pop_front()
         {
+            total -= old.image.bgra_len();
+        }
+        if self.history.as_ref().is_some_and(|(path, back)| {
+            if policy.expanded_raw() && ultrapxl_image::camera_raw(path) {
+                total > limit
+            } else {
+                !policy.retain_history(back.image.bgra_len(), total)
+            }
+        }) {
             self.history = None;
         }
     }
@@ -321,7 +416,7 @@ impl Queue {
     fn selection(&mut self) -> Option<Selection> {
         let pending = self.pending.as_ref()?;
         // Promote the prediction, including one still inside its decoder.
-        if self.running.iter().any(|job| job.path == pending.path) {
+        if pending.delivering || self.running.iter().any(|job| job.path == pending.path) {
             return None;
         }
         self.developing = ultrapxl_image::camera_raw(&pending.path);
@@ -330,18 +425,28 @@ impl Queue {
 
     // A canceled sensor decode can still occupy the foreground worker.
     // A free worker can deliver a prepared JPEG or start a missing one
-    // during cancellation. Move the selection so the final cannot overtake it.
+    // during cancellation. Keep the selection in the queue so an in-flight
+    // development can finish without racing the preview or losing its result.
     fn assist_preview(&mut self) -> Option<Selection> {
-        self.pending.take_if(|s| {
-            s.raw_preview && (matches!(s.hit, Some(Prepared::Preview(_))) || s.assist_cold)
-        })
+        let s = self.pending.as_mut()?;
+        if !s.raw_preview
+            || !(matches!(s.hit, Some(Prepared::Preview(_))) || (s.assist_cold && s.hit.is_none()))
+        {
+            return None;
+        }
+        let preview = s.clone();
+        s.hit = None;
+        s.raw_preview = false;
+        s.delivering = true;
+        Some(preview)
     }
 
-    fn resume(&mut self, mut selection: Selection) {
-        if selection.cancel.current() && !self.closed {
-            debug_assert!(self.pending.is_none());
-            selection.raw_preview = false;
-            self.pending = Some(selection);
+    fn resume(&mut self, selection: Selection) {
+        if let Some(s) = &mut self.pending
+            && s.id == selection.id
+            && selection.cancel.current()
+        {
+            s.delivering = false;
         }
     }
 
@@ -351,17 +456,50 @@ impl Queue {
         if self.running.iter().any(|job| job.bytes == 0) {
             return None;
         }
+        // Keep the two nearby JPEGs responsive. More distant RAWs only
+        // get full development after the nearer files have finished.
         let path = self
             .wanted
             .iter()
+            .take(2)
             .find(|p| {
-                !self.running.iter().any(|job| job.path == **p)
+                !(self.skip_raw_preview && ultrapxl_image::camera_raw(p))
+                    && !self.running.iter().any(|job| job.path == **p)
                     && !self.ready.iter().any(|(ready, _)| ready == *p)
-                    && !self.history.as_ref().is_some_and(|(back, _)| back == *p)
+                    && !self.in_history(p)
             })?
             .clone();
         let cancel = Cancellation::default();
         self.running.push(Flight {
+            develop: false,
+            cancel: cancel.clone(),
+            path: path.clone(),
+            bytes: 0,
+        });
+        Some((path, cancel))
+    }
+
+    // Finish the selected RAW and the cheap previews first. Run at most
+    // one speculative sensor decode, leaving the other worker available.
+    fn development(&mut self) -> Option<(PathBuf, Cancellation)> {
+        if self.developing || self.pending.is_some() || !self.running.is_empty() {
+            return None;
+        }
+        let path = self
+            .raw_work
+            .iter()
+            .find(|p| {
+                self.wanted.contains(p)
+                    && !self
+                        .ready
+                        .iter()
+                        .any(|(k, v)| k == *p && matches!(v, Prepared::Final(_)))
+                    && !self.in_history(p)
+            })?
+            .clone();
+        let cancel = Cancellation::default();
+        self.running.push(Flight {
+            develop: true,
             cancel: cancel.clone(),
             path: path.clone(),
             bytes: 0,
@@ -378,7 +516,7 @@ impl Queue {
             return false;
         }
         let room = if selected { usize::MAX } else { limit - bytes };
-        if !selected {
+        if !selected && self.wanted.iter().take(2).any(|p| p == path) {
             self.trim_history(limit, self.occupied() + bytes);
         }
         if self.occupied() > room {
@@ -403,13 +541,28 @@ impl Queue {
             && pending.path == path
         {
             // A declined prediction falls back to the normal unrestricted load.
-            pending.hit = photo;
+            if photo.is_some() {
+                pending.hit = photo;
+            }
         } else if self.wanted.contains(&path) {
-            if matches!(photo, Some(Prepared::Preview(_))) && !policy.camera_preview() {
+            let limits = self.limits(policy);
+            if job.develop {
+                self.raw_work.retain(|p| p != &path);
+                if limits.bytes > policy.bytes
+                    && job.cancel.current()
+                    && let Some(photo) = photo
+                {
+                    self.ready.retain(|(p, _)| p != &path);
+                    self.ready.push((path, photo));
+                    self.trim(limits.bytes);
+                }
+            } else if matches!(photo, Some(Prepared::Preview(_))) && !policy.camera_preview() {
                 self.wanted.retain(|p| p != &path);
             } else if let Some(photo) = photo {
                 self.ready.push((path, photo));
-                self.trim(policy.bytes);
+                self.trim(limits.bytes);
+            } else if self.raw_work.contains(&path) && job.cancel.current() {
+                self.ready.push((path, Prepared::NoPreview));
             } else if job.cancel.current() {
                 // Do not spin on unsupported, unavailable, or oversized files.
                 // A canceled path wanted again after a reversal can retry.
@@ -428,14 +581,15 @@ struct Shared {
 enum Job {
     Load(Selection),
     Preview(Selection),
-    Predict(PathBuf, Cancellation),
+    Predict(PathBuf, Cancellation, bool),
 }
 
 impl Shared {
     fn next(&self, foreground: bool) -> Option<Job> {
         let mut q = self.queue.lock().unwrap();
-        if foreground {
+        if foreground && q.developing {
             q.developing = false;
+            self.wake.notify_all();
         }
         while !q.closed {
             q.expire(Instant::now());
@@ -445,7 +599,11 @@ impl Shared {
                 Some(Job::Preview(selection))
             } else {
                 q.prediction()
-                    .map(|(path, cancel)| Job::Predict(path, cancel))
+                    .map(|(path, cancel)| Job::Predict(path, cancel, false))
+                    .or_else(|| {
+                        q.development()
+                            .map(|(path, cancel)| Job::Predict(path, cancel, true))
+                    })
             };
             if job.is_some() {
                 return job;
@@ -468,14 +626,22 @@ impl Shared {
         decoder: &mut Decoder,
         path: &Path,
         cancel: &Cancellation,
+        develop: bool,
     ) -> Option<Prepared> {
         let policy = budget();
-        let limit = policy.bytes;
+        let limit = if ultrapxl_image::camera_raw(path) {
+            self.queue.lock().unwrap().limits(policy).bytes
+        } else {
+            policy.bytes
+        };
+        if develop && limit <= policy.bytes {
+            return None;
+        }
         if !cancel.current() || limit == 0 {
             return None;
         }
         let rev = speculative_revision(path)?;
-        if ultrapxl_image::camera_raw(path) {
+        if !develop && ultrapxl_image::camera_raw(path) {
             if !policy.camera_preview()
                 || !self.queue.lock().unwrap().reserve(
                     path,
@@ -519,7 +685,11 @@ impl Photos {
             thread::Builder::new()
                 .name(name.into())
                 .spawn(move || {
-                    let mut decoder = Decoder::default();
+                    let mut decoder = if foreground {
+                        Decoder::default()
+                    } else {
+                        Decoder::for_prediction()
+                    };
                     while let Some(job) = pool.next(foreground) {
                         match job {
                             Job::Preview(mut s) => {
@@ -563,8 +733,8 @@ impl Photos {
                                     pool.wake.notify_all();
                                 }
                             }
-                            Job::Predict(path, cancel) => {
-                                let photo = pool.prepare(&mut decoder, &path, &cancel);
+                            Job::Predict(path, cancel, develop) => {
+                                let photo = pool.prepare(&mut decoder, &path, &cancel, develop);
                                 let policy = budget();
                                 pool.queue.lock().unwrap().finish(path, photo, policy);
                                 pool.wake.notify_all();
@@ -577,8 +747,26 @@ impl Photos {
         Self(shared)
     }
 
-    pub(super) fn set_raw_previews(&self, enabled: bool) {
+    pub(super) fn raw_mode(&self) -> RawMode {
+        self.0.queue.lock().unwrap().raw_mode
+    }
+
+    pub(super) fn set_raw_mode(&self, mode: RawMode) -> bool {
         let mut q = self.0.queue.lock().unwrap();
+        if q.raw_mode == mode {
+            return false;
+        }
+        q.raw_mode = mode;
+        q.discard();
+        self.0.wake.notify_all();
+        true
+    }
+
+    pub(super) fn set_raw_previews(&self, enabled: bool) -> bool {
+        let mut q = self.0.queue.lock().unwrap();
+        if q.skip_raw_preview != enabled {
+            return false;
+        }
         q.skip_raw_preview = !enabled;
         if !enabled {
             q.wanted.retain(|p| !ultrapxl_image::camera_raw(p));
@@ -588,6 +776,7 @@ impl Photos {
             }
             q.cancel_unused();
         }
+        true
     }
 
     pub(super) fn enable_profile(&self) {
@@ -626,11 +815,14 @@ impl Photos {
         id: u64,
         path: &Path,
         previous: Option<Entry>,
-        neighbors: [Option<&Path>; 2],
+        neighbors: super::Predictions<'_>,
         first_neighbor: Option<Arc<OnceLock<PathBuf>>>,
     ) -> Option<Arc<Photo>> {
         let policy = budget();
         let mut q = self.0.queue.lock().unwrap();
+        if first_neighbor.is_some() {
+            q.recent.clear();
+        }
         let retired = q.select(id, path, previous, neighbors, policy);
         if first_neighbor.is_some() {
             q.opening = Some(id);
@@ -641,7 +833,7 @@ impl Photos {
         retired
     }
 
-    pub(super) fn predict(&self, neighbors: [Option<&Path>; 2]) {
+    pub(super) fn predict(&self, neighbors: super::Predictions<'_>) {
         let policy = budget();
         self.0.queue.lock().unwrap().predict(neighbors, policy);
         self.0.wake.notify_all();

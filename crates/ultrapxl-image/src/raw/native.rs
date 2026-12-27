@@ -111,12 +111,21 @@ struct Parallel {
 
 // Leave logical CPUs for rendering and I/O. The larger team also needs
 // extra scratch space during demosaic, particularly on X-Trans cameras.
-fn team_size(cpus: usize, previous: i32, headroom: impl Fn(u64) -> bool) -> Option<i32> {
+fn team_size(
+    cpus: usize,
+    previous: i32,
+    pixels: u64,
+    headroom: impl Fn(u64) -> bool,
+) -> Option<i32> {
+    // The headroom check multiplies by eight. Scale the scratch allowance
+    // with the identified sensor, keeping a floor even for tiny outputs.
+    let small = (160 << 20).max((64 << 20) + pixels * 4);
+    let large = (256 << 20).max((128 << 20) + pixels * 5);
     let available = previous.min(cpus.min(8) as i32);
-    if available < 2 || !headroom(crate::MAX_BYTES) {
+    if available < 2 || !headroom(small) {
         return None;
     }
-    let wide = cpus >= 12 && available == 8 && headroom(crate::MAX_RASTER_BYTES);
+    let wide = cpus >= 12 && available == 8 && headroom(large);
     Some(if wide { 8 } else { available.min(4) })
 }
 
@@ -141,11 +150,11 @@ impl Parallel {
         }
     }
 
-    fn enter(&'static self) -> Option<Team> {
+    fn enter(&'static self, pixels: u64) -> Option<Team> {
         let cpus = std::thread::available_parallelism().ok()?.get();
         // SAFETY: bound above. No process-wide environment overrides.
         let previous = unsafe { (self.get)() };
-        let workers = team_size(cpus, previous, crate::can_open_large)?;
+        let workers = team_size(cpus, previous, pixels, crate::can_open_large)?;
         // SAFETY: positive team size, restored on this thread by Team.
         unsafe { (self.set)(workers) };
         Some(Team {
@@ -183,16 +192,13 @@ impl<'a> Context<'a> {
     pub fn open(path: &Path, cancel: &'a Cancellation, develop: bool) -> Option<Self> {
         static API: OnceLock<Option<Api>> = OnceLock::new();
         static PARALLEL: OnceLock<Option<Parallel>> = OnceLock::new();
-        let team = if develop {
-            PARALLEL
-                .get_or_init(Parallel::load)
-                .as_ref()
-                .and_then(Parallel::enter)
+        let parallel = if develop && crate::can_open_large(160 << 20) {
+            PARALLEL.get_or_init(Parallel::load).as_ref()
         } else {
             None
         };
-        let api = match &team {
-            Some(t) => &t.runtime.api,
+        let api = match parallel {
+            Some(runtime) => &runtime.api,
             None => API.get_or_init(|| Api::load("libraw.dll")).as_ref()?,
         };
         let path = path.canonicalize().ok()?;
@@ -201,14 +207,26 @@ impl<'a> Context<'a> {
         // a failed open. Flag 2 disables stderr data-error reports.
         unsafe {
             let data = NonNull::new((api.init)(2))?;
-            let ctx = Self {
+            let mut ctx = Self {
                 api,
                 data,
                 cancel,
-                _team: team,
+                _team: None,
             };
             (api.set_progress_handler)(data.as_ptr(), progress, cancel);
-            ((api.open_wfile)(data.as_ptr(), wide.as_ptr()) == 0).then_some(ctx)
+            if (api.open_wfile)(data.as_ptr(), wide.as_ptr()) != 0 || !cancel.current() {
+                return None;
+            }
+            // Identification supplies the sensor dimensions before unpacking.
+            // Fall back once to stock LibRaw if this team would be too large.
+            if let Some(runtime) = parallel {
+                let Some(team) = runtime.enter(ctx.pixels()) else {
+                    drop(ctx);
+                    return Self::open(&path, cancel, false);
+                };
+                ctx._team = Some(team);
+            }
+            Some(ctx)
         }
     }
 
@@ -218,10 +236,11 @@ impl<'a> Context<'a> {
         (d.width.into(), d.height.into(), d.flip)
     }
 
-    pub fn sensor_pixels(&self) -> u64 {
+    pub fn pixels(&self) -> u64 {
         // SAFETY: same as dimensions.
         let d = unsafe { self.data.as_ref() };
-        u64::from(d.raw_width) * u64::from(d.raw_height)
+        (u64::from(d.raw_width) * u64::from(d.raw_height))
+            .max(u64::from(d.width) * u64::from(d.height))
     }
 
     pub fn preview(self) -> Option<Buffer> {
@@ -334,9 +353,9 @@ fn parallel_team_is_bounded_and_restored_if_installed() {
     // SAFETY: same loaded runtime and thread throughout this check.
     let size = || unsafe { (runtime.get)() };
     let before = size();
-    if let Some(_team) = runtime.enter() {
+    if let Some(_team) = runtime.enter(10_000_000) {
         let cpus = std::thread::available_parallelism().unwrap().get();
-        let ceiling = team_size(cpus, before, |_| true).unwrap();
+        let ceiling = team_size(cpus, before, 10_000_000, |_| true).unwrap();
         assert!((2..=ceiling).contains(&size()));
     }
     assert_eq!(size(), before);
@@ -344,10 +363,13 @@ fn parallel_team_is_bounded_and_restored_if_installed() {
 
 #[test]
 fn raw_team_requires_processor_and_memory_headroom() {
-    assert_eq!(team_size(16, 16, |_| true), Some(8));
-    assert_eq!(team_size(8, 8, |_| true), Some(4));
-    assert_eq!(team_size(16, 3, |_| true), Some(3));
-    assert_eq!(team_size(16, 16, |size| size <= crate::MAX_BYTES), Some(4));
-    assert_eq!(team_size(16, 16, |_| false), None);
-    assert_eq!(team_size(1, 16, |_| true), None);
+    let fits = |available| move |bytes| bytes * 8 <= available;
+    assert_eq!(team_size(16, 16, 10_000_000, fits(2 << 30)), Some(8));
+    assert_eq!(team_size(16, 16, 30_000_000, fits(2 << 30)), Some(4));
+    assert_eq!(team_size(16, 16, 60_000_000, fits(2 << 30)), None);
+    assert_eq!(team_size(16, 16, 1, fits((1280 << 20) - 1)), None);
+    assert_eq!(team_size(8, 8, 1, |_| true), Some(4));
+    assert_eq!(team_size(16, 3, 1, |_| true), Some(3));
+    assert_eq!(team_size(16, 16, 1, |_| false), None);
+    assert_eq!(team_size(1, 16, 1, |_| true), None);
 }

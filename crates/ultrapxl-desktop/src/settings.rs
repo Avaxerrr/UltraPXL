@@ -6,7 +6,7 @@ use crate::{
     commands::audio::keys::BINDINGS,
     commands::shortcuts::VIDEO as VIDEO_KEYS,
     commands::shortcuts::{ACTIONS, Chord, Shortcuts, key_label, keys},
-    prefs::{BrowseSpeed, Opening, Reuse, SLIDE_RANGE, Settings, SortBy},
+    prefs::{BrowseSpeed, Opening, RawMode, Reuse, SLIDE_RANGE, Settings, SortBy},
     shell::{warn, wide},
 };
 use std::ptr::null;
@@ -34,6 +34,8 @@ const SHIFT: i32 = 113;
 const NOTE: i32 = 114;
 const RESET: i32 = 115;
 const RAW_PREVIEW: i32 = 116;
+const RAW_MODE: i32 = 123;
+const RAW_MODES: [RawMode; 3] = [RawMode::Efficient, RawMode::Balanced, RawMode::Performance];
 const KEEP: i32 = 117;
 const LOOP: i32 = 118;
 const ZOOM: i32 = 119;
@@ -102,8 +104,8 @@ const REMEMBER: i32 = 411;
 const BAND: i32 = 420;
 const LAST_BAND: i32 = 429;
 const LISTS: &[i32] = &[
-    SORT, SPEED, ZOOM, ACTION, KEY, SCOPE, STARTUP, DECODER, CAPTION, AFTER, FADE, REPEAT, GAIN,
-    EQ, SCRUB, FORMAT, STORAGE, OPEN_PHOTO, OPEN_VIDEO, OPEN_AUDIO,
+    SORT, SPEED, RAW_MODE, ZOOM, ACTION, KEY, SCOPE, STARTUP, DECODER, CAPTION, AFTER, FADE,
+    REPEAT, GAIN, EQ, SCRUB, FORMAT, STORAGE, OPEN_PHOTO, OPEN_VIDEO, OPEN_AUDIO,
 ];
 fn is_edit(id: i32) -> bool {
     matches!(
@@ -115,8 +117,8 @@ fn is_edit(id: i32) -> bool {
 fn section(id: i32) -> Option<i32> {
     Some(match id {
         DARK | TOP | SYSTEM | STARTUP | MIXED | MEMORY | STORAGE => GENERAL,
-        GRID | STRIP | WHEEL | SORT | DESC | SPEED | INTERVAL | RAW_PREVIEW | KEEP | LOOP
-        | ZOOM => PHOTOS,
+        GRID | STRIP | WHEEL | SORT | DESC | SPEED | INTERVAL | RAW_PREVIEW | RAW_MODE | KEEP
+        | LOOP | ZOOM => PHOTOS,
         V_RATE..=AUTOPLAY => VIDEO,
         A_RATE..=LAST_BAND => AUDIO,
         SCOPE | KEY | ACTION | CTRL | SHIFT => SHORTCUTS,
@@ -307,7 +309,7 @@ fn general(h: HWND, s: Settings) {
     choose(h, STARTUP, s.startup as usize);
 }
 fn photos(hwnd: HWND, s: Settings) {
-    for id in [ZOOM, SORT, SPEED] {
+    for id in [ZOOM, SORT, SPEED, RAW_MODE] {
         // SAFETY: the native list owns its copied strings.
         unsafe {
             SendDlgItemMessageW(hwnd, id, CB_RESETCONTENT, 0, 0);
@@ -317,6 +319,19 @@ fn photos(hwnd: HWND, s: Settings) {
     check(hwnd, STRIP, s.thumbnails);
     check(hwnd, WHEEL, s.wheel);
     check(hwnd, RAW_PREVIEW, s.raw_preview);
+    for (i, label) in [
+        "Efficient (on demand)",
+        "Balanced (1 ahead)",
+        "Performance (up to 4 ahead)",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        add(hwnd, RAW_MODE, label);
+        if s.raw_mode == RAW_MODES[i] {
+            choose(hwnd, RAW_MODE, i);
+        }
+    }
     check(hwnd, DESC, s.descending);
     check(hwnd, KEEP, s.keep_zoom);
     check(hwnd, LOOP, s.loop_slides);
@@ -494,6 +509,9 @@ fn collect(hwnd: HWND, mut s: Settings) -> Result<Settings, (i32, String)> {
         show_memory: checked(hwnd, MEMORY),
         wheel: checked(hwnd, WHEEL),
         raw_preview: checked(hwnd, RAW_PREVIEW),
+        raw_mode: *RAW_MODES
+            .get(index(hwnd, RAW_MODE))
+            .ok_or_else(|| (RAW_MODE, "Choose a RAW browsing mode.".into()))?,
         descending: checked(hwnd, DESC),
         sort: *SortBy::ALL
             .get(index(hwnd, SORT))
@@ -884,6 +902,8 @@ mod tests {
             check(hwnd, MEMORY, true);
             assert!(checked(hwnd, RAW_PREVIEW));
             check(hwnd, RAW_PREVIEW, false);
+            assert_eq!(index(hwnd, RAW_MODE), 2);
+            choose(hwnd, RAW_MODE, 1);
             check(hwnd, DESC, true);
             choose(hwnd, SORT, 3);
             choose(hwnd, SPEED, 2);
@@ -917,6 +937,7 @@ mod tests {
             assert_eq!(s.zoom_percent, 40);
             assert!(s.keep_zoom && s.loop_slides);
             assert_eq!(s.speed, BrowseSpeed::Slow);
+            assert_eq!(s.raw_mode, RawMode::Balanced);
             assert_eq!(s.sort, SortBy::Type);
             assert!(s.show_memory);
             assert!(s.descending && s.thumbnails && s.checkerboard && !s.raw_preview);

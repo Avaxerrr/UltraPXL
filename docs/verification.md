@@ -383,6 +383,63 @@ This is one local comparison. File dimensions, decoder scratch space, and graphi
 
 The [viewer tests](../crates/ultrapxl-desktop/src/viewer/tests.rs) exercise actual workers and simulated draw completions. They inject repeats during decode, between completion and presentation, and after presentation in both directions. Separate cases preserve a sequence of early right and left taps, clear queued taps on a new open, and advance after a failed frame. For a manual check, hold Right in a folder of numbered images, watch the image content and position, and release. The selected image can finish loading. No backlog of auto-repeats should keep moving the selection.
 
+## RAW browsing modes
+
+### Adaptive RAW development and lookahead
+
+This comparison uses the saved release of the two-file Performance mode with its original 4 GiB headroom requirement. The route used 11 local files in ARW, CR2, CR3, DNG, NEF, NRW, ORF, PEF, RAF, RW2 and SRW order, then reversed to the ARW. Ten had camera JPEGs. The Sigma fp DNG had none. At the start of the baseline run, Windows reported about 20 GiB of free physical RAM and 3.1 GiB of commit headroom. The earlier build therefore developed every new selection on demand using stock LibRaw.
+
+The [worker test](../CONTRIBUTING.md#raw-browsing-and-reversals) reports time until the viewer accepts full-resolution pixels. Pauses, drawing and monitor refresh are excluded. Each row covers one round trip. For the final runs a temporary test process reserved unused commit space to bring the starting headroom back to 3.1 GiB without changing Windows settings. Peak is process working set. Idle is private working set after five seconds.
+
+| Performance mode | Pause after full image | First open | Ten forward | Ten backward | Peak | Idle |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Saved | 600 ms | 1.16 s | 10.24 s | 1.16 s | 636 MiB | 286 MiB |
+| Adaptive | 600 ms | 0.53 s | 5.55 ms | 5.47 ms | 649 MiB | 394 MiB |
+| Saved | None | 1.15 s | 10.57 s | 1.18 s | 651 MiB | 286 MiB |
+| Adaptive | None | 0.53 s | 4.41 s | 6.08 ms | 676 MiB | 394 MiB |
+
+At 600 ms, every forward step reused a completed development. Without a pause the largest individual forward wait was 1.19 s for the Samsung SRW. A repeat with 4.1 GiB of starting headroom and camera previews disabled delivered all ten forward developments in 5.68 ms total at the 600 ms pace. In a separate 65 ms preview-driven run the total first-pixel wait across 20 steps changed only slightly, from 313 to 299 ms. The new build spent 187 ms on the first encounter with the previewless DNG. Rapid movement can still interrupt development before a file enters history.
+
+All 11 files matched stock LibRaw pixel for pixel. The native viewer kept all 21 positions in order with both taps and held arrows. In a 700 ms tap run its sampled working set peaked at 722 MiB and fell to 517, 195 and 164 MiB after 5, 14 and 32 seconds idle.
+
+A series of single-variable release experiments used the same route and a 600 ms pause after each completed image. Totals below cover ten forward switches and exclude the first open. Each prototype represents one measurement. The final build sizes its thread team and reserves memory using the identified sensor.
+
+| Prototype | Total wait for full detail | What changed |
+| --- | ---: | --- |
+| Saved build | 10,240 ms | The old memory gate disabled preloading and parallelism |
+| Four threads | 5,371 ms | Allow parallelism under the measured commit limit |
+| Four threads and two ahead | 450 ms | Admit full developments using a size estimate |
+| Eight threads and two ahead | 338 ms | Raise the team ceiling when resources permit |
+| Four threads and two ahead with longer history | 518 ms | Keep all ten return images ready |
+| Same history and four ahead | 6 ms | Start the largest file earlier |
+| Same history and the whole folder ahead | 6 ms | No further improvement on this route |
+
+With four threads and two ahead, starting work alongside the selected decode increased first-open time from 659 to 766 ms. Running two background developments together reduced forward waits from 4.90 to 3.92 s with no pause after each full image, but first-pixel waits grew from 95 to 1,696 ms. A single background development leaves a worker available for camera previews.
+
+Separate experiments used the same 11 files. LibRaw interpolation settings 0 and 2 both changed the developed byte hash on every image. An experimental Direct3D compute shader produced the same BGRA bytes as a CPU reference. Across all files the CPU conversion took 118 ms and GPU conversion including transfers took 203 ms on the first pass and 93 ms on the third. These figures cover final pixel packing only. Full GPU sensor development was not tested.
+
+Uncompressed developed pixels occupied 392 MiB. A temporary file experiment verified identical data after unbuffered reads in 2.5–20.4 ms per file. This could help repeat opens after a restart. It would also store a second copy of each rendered photo and require eviction and invalidation. UltraPXL keeps this cache in memory.
+
+### Earlier two-file comparison
+
+The [release worker test](../CONTRIBUTING.md#raw-browsing-and-reversals) visited Canon CR3, Fujifilm RAF, Leica DNG, Nikon NEF, Panasonic RW2 and Sony ARW in that order, then returned through every file. The table covers ten switches in one run per mode with a 600 ms pause after each full image. Waits exclude the initial open, pauses, drawing and monitor refresh. Peak working set includes opening. Idle memory is private working set five seconds after the final return.
+
+| Mode | Total wait for full detail | Full results under 1 ms | Peak | Idle |
+| --- | ---: | ---: | ---: | ---: |
+| Efficient | 11.45 s | 1 of 10 | 750 MiB | 118 MiB |
+| Balanced | 8.21 s | 3 of 10 | 746 MiB | 211 MiB |
+| Performance | 2.82 s | 7 of 10 | 794 MiB | 487 MiB |
+
+All five backward steps in Performance reused full images in 0.51–0.59 ms each. First pixels were already fast with camera previews in all three modes. The largest remaining wait in Performance was 2.26 s for the Fujifilm file while development was in progress. The initial Canon took 186 ms for the preview and 1.38 s for full detail. CPU load, available memory and browsing speed affect how much work can finish in advance. A repeat Performance run delivered eight of ten full frames in under 1 ms.
+
+Three paired runs against the saved `804e3d9` release advanced 65 ms after each camera preview. Both builds kept all 11 positions in order. The median total wait for first pixels over ten switches fell from 252 to 40 ms with Performance. Rapid browsing can still outrun sensor development. The median wait for full detail on the last file rose from 3.27 to 3.38 s, with individual waits across both builds ranging from 1.23 to 3.48 s.
+
+In a separate Windows run from Leica through Sony and back, Performance reached 1,059 MiB of sampled working set including graphics and decoder allocations. After 5, 14 and 32 seconds idle it used 591, 291 and 198 MiB respectively. The decoded pixel budget is only part of the process total.
+
+All six developments matched stock LibRaw pixel for pixel. A second route through Panasonic, Sigma fp DNG without a camera JPEG and Sony checked full preloading with camera previews both enabled and disabled. After 1.1 seconds on the previous image, the first move to the Sigma delivered full detail in 0.60 and 0.57 ms respectively.
+
+Separate LibRaw experiments compared three paired runs per camera. Moving from eight to sixteen decoder threads changed the sum of the six median times from 4.98 to 5.00 s. A half-size sensor pass reusing the unpacked data delivered a smaller image in 72–352 ms on five cameras but delayed full detail by 72–164 ms. The monochrome Leica still returned full dimensions. Neither experiment changed the production decoder.
+
 ## RAW preview handoff and animation decoding
 
 Compared with the release saved at `15e6769`. The [RAW route test](../CONTRIBUTING.md#raw-browsing-and-reversals) advanced 65 ms after each preview on a six-camera round trip. Three paired runs covered 30 transitions per build in order. The first direction change returned from the Sony ARW to the Panasonic RW2. The saved build spent 7.2, 79.3 and 107.2 ms waiting for first pixels there. A free worker starting the requested preview during cancellation reduced those waits to 6.6–7.0 ms. The median sum of waits across ten transitions fell from 307 to 167 ms. These are worker delivery times and exclude display latency. Other transitions varied, particularly when a large preview was still decoding.

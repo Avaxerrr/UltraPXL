@@ -7,6 +7,7 @@ use crate::commands::Shortcuts;
 pub use audio::Listening;
 pub use positions::Positions;
 use std::{fs, path::PathBuf, time::Duration};
+pub use ultrapxl_core::RawMode;
 use windows_sys::{
     Win32::{
         Foundation::RECT,
@@ -145,6 +146,7 @@ pub struct Settings {
     pub dark: bool,
     pub wheel: bool,
     pub raw_preview: bool,
+    pub raw_mode: RawMode,
     pub speed: BrowseSpeed,
     pub checkerboard: bool,
     pub keep_zoom: bool,
@@ -213,6 +215,7 @@ impl Settings {
             dark,
             wheel: false,
             raw_preview: true,
+            raw_mode: RawMode::Performance,
             speed: BrowseSpeed::default(),
             checkerboard: false,
             keep_zoom: false,
@@ -283,6 +286,13 @@ impl Settings {
                     settings.follow_theme = false;
                 }
                 Some(("loop_slides", v)) => settings.loop_slides = v == "true",
+                Some(("raw_mode", v)) => {
+                    settings.raw_mode = match v {
+                        "performance" => RawMode::Performance,
+                        "balanced" => RawMode::Balanced,
+                        _ => RawMode::Efficient,
+                    }
+                }
                 Some(("raw_preview", v)) => settings.raw_preview = v != "false",
                 Some(("wheel", v)) => settings.wheel = v == "true",
                 Some(("keep_zoom", v)) => settings.keep_zoom = v == "true",
@@ -360,10 +370,15 @@ impl Settings {
     }
     fn serialize(&self, r: RECT) -> String {
         let mut text = format!(
-            "dark={}\nwheel={}\nraw_preview={}\nbrowse_ms={}\nmaximized={}\nbounds={},{},{},{}\n",
+            "dark={}\nwheel={}\nraw_preview={}\nraw_mode={}\nbrowse_ms={}\nmaximized={}\nbounds={},{},{},{}\n",
             self.dark,
             self.wheel,
             self.raw_preview,
+            match self.raw_mode {
+                RawMode::Efficient => "efficient",
+                RawMode::Balanced => "balanced",
+                RawMode::Performance => "performance",
+            },
             self.speed.interval().as_millis(),
             self.maximized,
             r.left,
@@ -513,6 +528,22 @@ mod tests {
         assert_eq!(old.speed.interval(), Duration::from_millis(65));
         for invalid in ["", "browse_ms=0", "browse_ms=9999", "browse_ms=bad"] {
             assert_eq!(Settings::parse(invalid, false).speed, BrowseSpeed::Fast);
+        }
+    }
+
+    #[test]
+    fn raw_mode_round_trips_independently_of_camera_previews() {
+        assert_eq!(Settings::parse("", false).raw_mode, RawMode::Performance);
+        assert_eq!(
+            Settings::parse("raw_mode=bad", false).raw_mode,
+            RawMode::Efficient
+        );
+        for mode in [RawMode::Efficient, RawMode::Balanced, RawMode::Performance] {
+            let mut s = Settings::parse("raw_preview=false", false);
+            s.raw_mode = mode;
+            let read = Settings::parse(&s.serialize(RECT::default()), false);
+            assert_eq!(read.raw_mode, mode);
+            assert!(!read.raw_preview);
         }
     }
 

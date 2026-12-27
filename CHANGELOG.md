@@ -6,6 +6,7 @@ These are development previews. The version numbers identify builds used in test
 
 ## 0.2.0 — Unreleased preview
 
+- Choose Efficient, Balanced or Performance RAW browsing in Settings → Photos. Performance prepares up to four full-resolution RAWs ahead and keeps recent photos available for reversals. Parallel development adapts to sensor size and available memory.
 - Reduce RAW preview delays when reversing direction, stream non-interlaced APNG frames one row at a time and speed up opaque RGB conversion for PNG and WebP.
 - Show track details sooner after opening music or switching songs, and reduce the work needed to draw animated GIFs.
 - Reuse compiled video shaders across launches to reduce playback startup time on supported GPUs.

@@ -183,12 +183,14 @@ pub(super) fn dialog() -> Vec<u32> {
     t.check(DESC, [327, 143, 105, 16], "D&escending");
     t.label(PHOTOS, [134, 169, 100, 12], "&Held arrow keys");
     t.list(SPEED, 239, 166, 120);
-    t.label(PHOTOS, [134, 197, 100, 12], "Slide duration (ms)");
-    t.edit(INTERVAL, 239, 195, 82);
-    t.check(LOOP, [327, 195, 106, 16], "Loop slideshow");
+    t.label(PHOTOS, [134, 192, 100, 12], "RAW browsing");
+    t.list(RAW_MODE, 239, 189, 188);
+    t.label(PHOTOS, [134, 215, 100, 12], "Slide duration (ms)");
+    t.edit(INTERVAL, 239, 213, 82);
+    t.check(LOOP, [327, 213, 106, 16], "Loop slideshow");
     t.label(
         PHOTOS,
-        [134, 220, 285, 14],
+        [134, 234, 295, 12],
         "Slideshow duration can range from 250 to 600,000 ms.",
     );
 

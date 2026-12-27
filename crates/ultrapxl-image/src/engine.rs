@@ -88,12 +88,21 @@ impl<A: FnOnce(usize) -> bool> Request<'_, A> {
 
 #[derive(Default)]
 pub struct Decoder {
+    prediction: bool,
     wic: Option<wic::Context>,
     backend: &'static str,
     animation_candidate: bool,
 }
 
 impl Decoder {
+    /// Prediction workers must leave space for another foreground RAW.
+    pub fn for_prediction() -> Self {
+        Self {
+            prediction: true,
+            ..Self::default()
+        }
+    }
+
     /// Decode an in-memory PNG from the video capture pipe using the same
     /// row conversion and allocation checks as a local still image.
     pub fn video_frame(data: &[u8], limit: usize, cancel: &Cancellation) -> Option<Frame> {
@@ -271,7 +280,7 @@ impl Decoder {
             && !is_png
             && !is_webp
             && super::camera_raw(path)
-            && let Some(image) = super::raw::try_decode(path, &mut request)?
+            && let Some(image) = super::raw::try_decode(path, &mut request, self.prediction)?
         {
             (Frame::from(image), "libraw")
         } else if let Some(format) = format {

@@ -366,6 +366,189 @@ fn packed_history_is_charged_by_expanded_size() {
 }
 
 #[test]
+fn performance_reuses_developed_raws_across_reversals_and_releases_them() {
+    let mut q = Queue {
+        raw_mode: RawMode::Performance,
+        ..Queue::default()
+    };
+    let path = |n| PathBuf::from(format!("photo{n}.nef"));
+    let first = fake();
+    q.select(1, &path(1), Some((path(0), first.clone())), NONE, AMPLE);
+    q.select(2, &path(2), Some((path(1), fake())), NONE, AMPLE);
+    assert_eq!(q.occupied(), 8);
+    q.predict([Some(&path(1)), Some(&path(0))], AMPLE);
+    assert!(q.prediction().is_none());
+    assert!(q.development().is_none());
+    q.select(3, &path(0), Some((path(2), fake())), NONE, AMPLE);
+    assert!(
+        matches!(q.selection().unwrap().hit, Some(Prepared::Final(p)) if Arc::ptr_eq(&p, &first))
+    );
+    for n in 4..24 {
+        q.select(n, &path(n), Some((path(n - 1), fake())), NONE, AMPLE);
+    }
+    assert_eq!(q.recent.len(), 16);
+    q.predict(NONE, CachePolicy { bytes: 64 << 20 });
+    assert!(q.recent.is_empty());
+    q.discard();
+    assert_eq!(q.occupied(), 0);
+}
+
+#[test]
+fn raw_modes_stage_previews_before_full_development_and_bound_depth() {
+    let near = Path::new("one.nef");
+    let far = Path::new("two.raf");
+    for (mode, count) in [
+        (RawMode::Efficient, 0),
+        (RawMode::Balanced, 1),
+        (RawMode::Performance, 2),
+    ] {
+        let mut q = Queue {
+            raw_active: true,
+            raw_mode: mode,
+            developing: true,
+            ..Queue::default()
+        };
+        q.predict([Some(near), Some(far)], AMPLE);
+        for expected in [near, far].into_iter().take(count.max(1)) {
+            let (path, _) = q.prediction().unwrap();
+            assert_eq!(path, expected);
+            assert!(q.development().is_none());
+            q.finish(path, Some(Prepared::Preview(fake())), AMPLE);
+        }
+        assert!(q.prediction().is_none());
+        assert!(q.development().is_none());
+        q.developing = false;
+        for expected in [near, far].into_iter().take(count) {
+            let (path, _) = q.development().unwrap();
+            assert_eq!(path, expected);
+            assert!(q.development().is_none());
+            q.finish(path, Some(Prepared::Final(fake())), AMPLE);
+        }
+        assert!(q.development().is_none());
+        assert_eq!(q.ready.len(), count.max(1));
+        q.expire(q.expiry.unwrap());
+        assert_eq!(q.occupied(), 0);
+    }
+}
+
+#[test]
+fn distant_raw_waits_for_nearer_files_and_keeps_history() {
+    let paths = ["1.nef", "2.nef", "3.nef", "4.nef"].map(Path::new);
+    let mut q = Queue {
+        raw_active: true,
+        raw_mode: RawMode::Performance,
+        history: Some(("back.nef".into(), fake())),
+        ..Queue::default()
+    };
+    q.predict(paths.map(Some), AMPLE);
+    for expected in &paths[..2] {
+        let (jpeg, _) = q.prediction().unwrap();
+        assert_eq!(jpeg, *expected);
+        q.finish(jpeg, Some(Prepared::Preview(fake())), AMPLE);
+    }
+    assert!(q.prediction().is_none());
+    for expected in &paths[..2] {
+        let (job, _) = q.development().unwrap();
+        assert_eq!(job, *expected);
+        q.finish(job, Some(Prepared::Final(fake())), AMPLE);
+    }
+    let (third, _) = q.development().unwrap();
+    assert_eq!(third, paths[2]);
+    assert!(!q.reserve(&third, q.limits(AMPLE).bytes, q.limits(AMPLE).bytes));
+    assert!(q.history.is_some());
+    q.finish(third, None, AMPLE);
+    let (fourth, cancel) = q.development().unwrap();
+    assert_eq!(fourth, paths[3]);
+    q.thin();
+    assert!(!cancel.current());
+    assert_eq!(q.wanted, &paths[..1]);
+}
+
+#[test]
+fn selecting_a_distant_development_can_show_a_preview_without_losing_a_ready_final() {
+    let path = Path::new("3.nef");
+    for first in [true, false] {
+        let mut q = Queue {
+            raw_active: true,
+            raw_mode: RawMode::Performance,
+            ..Queue::default()
+        };
+        q.predict([Some(path), None], AMPLE);
+        let (job, _) = q.development().unwrap();
+        q.select(1, path, None, NONE, AMPLE);
+        let preview = first.then(|| q.assist_preview().unwrap());
+        q.finish(job, Some(Prepared::Final(fake())), AMPLE);
+        assert!(q.assist_preview().is_none());
+        if let Some(p) = preview {
+            assert!(q.selection().is_none());
+            q.resume(p);
+        }
+        assert!(matches!(
+            q.selection().unwrap().hit,
+            Some(Prepared::Final(_))
+        ));
+    }
+}
+
+#[test]
+fn promoted_raw_keeps_the_final_that_finishes_during_preview_delivery() {
+    let path = Path::new("one.cr3");
+    let mut q = Queue {
+        raw_active: true,
+        raw_mode: RawMode::Performance,
+        ..Queue::default()
+    };
+    q.predict([Some(path), None], AMPLE);
+    let (jpeg, _) = q.prediction().unwrap();
+    q.finish(jpeg, Some(Prepared::Preview(fake())), AMPLE);
+    let (job, cancel) = q.development().unwrap();
+    q.select(1, path, None, NONE, AMPLE);
+    assert!(cancel.current());
+    let preview = q.assist_preview().unwrap();
+    q.discard();
+    assert!(cancel.current());
+    let full = fake();
+    q.finish(job, Some(Prepared::Final(full.clone())), AMPLE);
+    assert!(q.selection().is_none());
+    q.resume(preview);
+    assert!(
+        matches!(q.selection().unwrap().hit, Some(Prepared::Final(p)) if Arc::ptr_eq(&p, &full))
+    );
+}
+
+#[test]
+fn raw_predictions_handle_missing_jpegs_pressure_and_failed_development() {
+    let path = Path::new("no-thumbnail.dng");
+    let plan = [Some(path), None];
+    let mut q = Queue {
+        raw_active: true,
+        raw_mode: RawMode::Performance,
+        ..Queue::default()
+    };
+    q.predict(plan, AMPLE);
+    let (jpeg, _) = q.prediction().unwrap();
+    q.finish(jpeg, None, AMPLE);
+    assert!(q.prediction().is_none());
+    let (job, _) = q.development().unwrap();
+    q.finish(job, None, AMPLE);
+    assert!(q.development().is_none());
+    assert!(q.prediction().is_none());
+    q.discard();
+    q.skip_raw_preview = true;
+    q.predict(plan, AMPLE);
+    assert!(q.prediction().is_none());
+    let (job, token) = q.development().unwrap();
+    assert!(q.reserve(&job, 100 << 20, q.limits(AMPLE).bytes));
+    let low = CachePolicy { bytes: 64 << 20 };
+    q.predict(plan, low);
+    assert!(!token.current());
+    assert_eq!(q.occupied(), 100 << 20);
+    q.finish(job, Some(Prepared::Final(fake())), low);
+    assert_eq!(q.occupied(), 0);
+    assert!(q.development().is_none());
+}
+
+#[test]
 fn camera_prediction_only_prepares_the_nearest_preview_and_expires() {
     let mut q = Queue::default();
     let near = Path::new("one.raf");

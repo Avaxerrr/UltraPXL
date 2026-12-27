@@ -4,7 +4,45 @@ pub struct CachePolicy {
     pub bytes: usize,
 }
 
+/// Speculative RAW development shares the existing photo workers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RawMode {
+    #[default]
+    Efficient,
+    Balanced,
+    Performance,
+}
+
 impl CachePolicy {
+    pub const MAX_RAW_AHEAD: usize = 4;
+
+    /// The ordinary budget is 1/64 of free memory. Only enlarge it for
+    /// a RAW sequence with enough room for the decoder's temporary data.
+    pub fn raw(self, mode: RawMode) -> Self {
+        let bytes = match self.raw_depth(mode) {
+            Self::MAX_RAW_AHEAD => 1 << 30,
+            1 => 512 << 20,
+            _ => self.bytes,
+        };
+        Self { bytes }
+    }
+
+    pub fn raw_depth(self, mode: RawMode) -> usize {
+        match mode {
+            RawMode::Performance if self.bytes >= 128 << 20 => Self::MAX_RAW_AHEAD,
+            RawMode::Balanced | RawMode::Performance if self.camera_preview() => 1,
+            _ => 0,
+        }
+    }
+
+    pub fn raw_history(self) -> usize {
+        if self.bytes >= 1 << 30 { 16 } else { 0 }
+    }
+
+    pub fn expanded_raw(self) -> bool {
+        self.bytes > 224 << 20
+    }
+
     pub fn for_memory(measurement: Option<(u64, u32)>) -> Self {
         let bytes = match measurement {
             Some((_, load)) if load >= 85 => 0,
@@ -34,6 +72,26 @@ impl CachePolicy {
     /// spare capacity but must still leave room for the nearest prediction.
     pub fn retain_history(self, previous: usize, total: usize) -> bool {
         total <= self.bytes && (previous > 64 << 20 || total <= 64 << 20)
+    }
+}
+
+#[test]
+fn raw_prediction_steps_down_before_memory_pressure() {
+    let ample = CachePolicy::for_memory(Some((12 << 30, 40)));
+    assert_eq!(ample.raw(RawMode::Efficient), ample);
+    assert_eq!(ample.raw(RawMode::Balanced).bytes, 512 << 20);
+    assert_eq!(ample.raw(RawMode::Performance).bytes, 1 << 30);
+    let less = CachePolicy::for_memory(Some((6 << 30, 60)));
+    assert_eq!(less.raw(RawMode::Performance).bytes, 512 << 20);
+    for m in [
+        None,
+        Some((3 << 30, 50)),
+        Some((16 << 30, 75)),
+        Some((16 << 30, 85)),
+    ] {
+        let p = CachePolicy::for_memory(m);
+        assert_eq!(p.raw(RawMode::Performance), p);
+        assert_eq!(p.raw(RawMode::Balanced), p);
     }
 }
 

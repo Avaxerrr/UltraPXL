@@ -22,6 +22,53 @@ fn settle(v: &mut Viewer) {
 }
 
 #[test]
+fn performance_extends_only_a_contiguous_raw_run() {
+    let mut v = Viewer::new(null_mut(), false);
+    let files = [
+        "1.dng", "2.arw", "3.nef", "4.cr2", "5.raf", "6.jpg", "7.cr3",
+    ]
+    .map(PathBuf::from);
+    v.gallery.open(files[0].clone());
+    v.gallery.set_files(files.to_vec());
+    v.direction = 1;
+    v.workers.set_raw_mode(ultrapxl_core::RawMode::Performance);
+    assert_eq!(
+        v.predictions(),
+        [1, 2, 3, 4].map(|i| Some(files[i].as_path()))
+    );
+    v.gallery.navigate(1);
+    assert_eq!(v.predictions()[3], None);
+    v.gallery.navigate(3);
+    v.direction = -1;
+    assert_eq!(
+        v.predictions(),
+        [3, 2, 1, 0].map(|i| Some(files[i].as_path()))
+    );
+    v.workers.set_raw_mode(ultrapxl_core::RawMode::Balanced);
+    assert_eq!(v.predictions()[2..], [None, None]);
+    v.set_minimized(true);
+    assert_eq!(v.predictions(), [None; 4]);
+}
+
+#[test]
+fn performance_predicts_a_reversal_at_the_raw_boundary_without_moving() {
+    let mut v = Viewer::new(null_mut(), false);
+    let files: Vec<PathBuf> = ["1.dng", "2.dng", "3.dng"].map(PathBuf::from).into();
+    v.gallery.open(files[2].clone());
+    v.gallery.set_files(files.clone());
+    v.direction = 1;
+    assert_eq!(v.neighbors(), [None, None]);
+    v.workers.set_raw_mode(ultrapxl_core::RawMode::Performance);
+    assert_eq!(
+        v.neighbors(),
+        [Some(files[1].as_path()), Some(files[0].as_path())]
+    );
+    assert_eq!(v.gallery.current(), Some(files[2].as_path()));
+    v.set_minimized(true);
+    assert_eq!(v.neighbors(), [None, None]);
+}
+
+#[test]
 fn path_to_worker_to_view_with_early_navigation() {
     let mut v = Viewer::new(null_mut(), false);
     v.resize(1200, 800, 144, false);

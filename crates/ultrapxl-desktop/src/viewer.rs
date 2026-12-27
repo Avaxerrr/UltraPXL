@@ -608,7 +608,7 @@ impl Viewer {
                 self.gallery.generation(),
                 path,
                 previous,
-                self.neighbors(),
+                self.predictions(),
                 self.gallery
                     .is_scanning()
                     .then_some((self.session, !self.minimized)),
@@ -794,6 +794,26 @@ impl Viewer {
             _ => {}
         }
     }
+    fn prediction_direction(&self) -> isize {
+        let direction = self.taps.front().copied().unwrap_or(self.direction);
+        // At a RAW folder boundary the only possible next step is back.
+        if self.gallery.neighbor(direction).is_none()
+            && self
+                .gallery
+                .current()
+                .is_some_and(ultrapxl_image::camera_raw)
+            && self
+                .gallery
+                .neighbor(-direction)
+                .is_some_and(ultrapxl_image::camera_raw)
+            && self.workers.raw_mode() == ultrapxl_core::RawMode::Performance
+        {
+            -direction
+        } else {
+            direction
+        }
+    }
+
     fn predicted_neighbor(&self) -> Option<&Path> {
         if (self.loading && self.photo.is_none())
             || self.minimized
@@ -810,12 +830,17 @@ impl Viewer {
         {
             return None;
         }
-        let direction = self.taps.front().copied().unwrap_or(self.direction);
-        self.gallery.neighbor(direction)
+        self.gallery.neighbor(self.prediction_direction())
     }
     fn neighbors(&self) -> [Option<&Path>; 2] {
         let near = self.predicted_neighbor();
-        let far = if near.is_some() && self.fast_browse && self.taps.is_empty() {
+        let far = if near.is_some_and(ultrapxl_image::camera_raw) && self.taps.len() <= 1 {
+            self.gallery
+                .neighbor(2 * self.prediction_direction())
+                .filter(|p| {
+                    ultrapxl_image::camera_raw(p) || (self.fast_browse && self.taps.is_empty())
+                })
+        } else if near.is_some() && self.fast_browse && self.taps.is_empty() {
             self.gallery.neighbor(2 * self.direction)
         } else {
             None
@@ -824,17 +849,42 @@ impl Viewer {
             p.filter(|x| !crate::runtime::video::supported(x) && !crate::runtime::audio::song(x))
         })
     }
-    // While LibRaw is busy, only overlap a bounded camera JPEG with it.
-    fn prepare_camera_neighbor(&self) {
-        if let Some(path) = self
-            .predicted_neighbor()
-            .filter(|p| ultrapxl_image::camera_raw(p))
+    fn predictions(&self) -> crate::runtime::Predictions<'_> {
+        let [near, far] = self.neighbors();
+        let mut plan = [None; ultrapxl_core::CachePolicy::MAX_RAW_AHEAD];
+        plan[..2].copy_from_slice(&[near, far]);
+        if near.is_some_and(ultrapxl_image::camera_raw)
+            && far.is_some_and(ultrapxl_image::camera_raw)
+            && self
+                .gallery
+                .current()
+                .is_some_and(ultrapxl_image::camera_raw)
+            && self.workers.raw_mode() == ultrapxl_core::RawMode::Performance
         {
-            self.workers.prepare([Some(path), None]);
+            let direction = self.prediction_direction();
+            for (i, slot) in plan.iter_mut().enumerate().skip(2) {
+                *slot = self
+                    .gallery
+                    .neighbor(direction * (i as isize + 1))
+                    .filter(|p| ultrapxl_image::camera_raw(p));
+                if slot.is_none() {
+                    break;
+                }
+            }
+        }
+        plan
+    }
+
+    // While LibRaw is busy, the queue only starts camera JPEGs.
+    fn prepare_camera_neighbor(&self) {
+        let mut plan = self.predictions();
+        if plan[0].is_some_and(ultrapxl_image::camera_raw) {
+            plan[1] = plan[1].filter(|p| ultrapxl_image::camera_raw(p));
+            self.workers.prepare(plan);
         }
     }
     fn prepare(&self) {
-        self.workers.prepare(self.neighbors());
+        self.workers.prepare(self.predictions());
     }
     fn stop_media(&mut self) {
         if let Some(audio) = self.audio.take() {
@@ -885,7 +935,10 @@ impl Viewer {
         self.checkerboard = visible;
     }
     pub fn configure(&mut self, prefs: &crate::prefs::Settings) -> Option<PathBuf> {
-        self.workers.set_raw_previews(prefs.raw_preview);
+        let previews_changed = self.workers.set_raw_previews(prefs.raw_preview);
+        if (self.workers.set_raw_mode(prefs.raw_mode) || previews_changed) && self.can_interact() {
+            self.prepare();
+        }
         self.inspection.keep_zoom = prefs.keep_zoom;
         self.speed = prefs.speed;
         self.dark = prefs.dark;
