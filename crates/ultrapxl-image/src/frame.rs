@@ -174,6 +174,74 @@ impl Frame {
     }
 }
 
+/// Convert straight RGBA8 to the viewer's premultiplied BGRA8 in place.
+pub(crate) fn premultiply_rgba(bytes: &mut [u8]) {
+    #[cfg(target_arch = "x86_64")]
+    let bytes = if bytes.len() >= 32 && std::is_x86_feature_detected!("avx2") {
+        let (blocks, tail) = bytes.as_chunks_mut::<32>();
+        // SAFETY: the feature check covers the entire call.
+        unsafe { premultiply_avx2(blocks) };
+        tail
+    } else {
+        bytes
+    };
+    premultiply_scalar(bytes);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+fn premultiply_avx2(blocks: &mut [[u8; 32]]) {
+    use std::arch::x86_64::*;
+    // Byte shuffles operate independently on the two 128-bit lanes.
+    let bgra = _mm256_broadcastsi128_si256(_mm_setr_epi8(
+        2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15,
+    ));
+    let alpha = _mm256_broadcastsi128_si256(_mm_setr_epi8(
+        3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15,
+    ));
+    let zero = _mm256_setzero_si256();
+    let scale = |color, factor| {
+        // Exact rounded division by 255 for products in 0..=65025.
+        let t = _mm256_add_epi16(_mm256_mullo_epi16(color, factor), _mm256_set1_epi16(128));
+        _mm256_srli_epi16::<8>(_mm256_add_epi16(t, _mm256_srli_epi16::<8>(t)))
+    };
+    for block in blocks {
+        // SAFETY: each exclusive block contains exactly 32 bytes. Both
+        // operations allow unaligned addresses and stay within that block.
+        unsafe {
+            let pixels = _mm256_loadu_si256(block.as_ptr().cast());
+            let colors = _mm256_shuffle_epi8(pixels, bgra);
+            // Multiply alpha itself by 255 to preserve it unchanged.
+            let factors = _mm256_or_si256(
+                _mm256_shuffle_epi8(pixels, alpha),
+                _mm256_set1_epi32(0xff00_0000u32 as i32),
+            );
+            let lo = scale(
+                _mm256_unpacklo_epi8(colors, zero),
+                _mm256_unpacklo_epi8(factors, zero),
+            );
+            let hi = scale(
+                _mm256_unpackhi_epi8(colors, zero),
+                _mm256_unpackhi_epi8(factors, zero),
+            );
+            _mm256_storeu_si256(block.as_mut_ptr().cast(), _mm256_packus_epi16(lo, hi));
+        }
+    }
+}
+
+fn premultiply_scalar(bytes: &mut [u8]) {
+    for rgba in bytes.as_chunks_mut::<4>().0 {
+        let premultiply = |v: u8| ((u16::from(v) * u16::from(rgba[3]) + 127) / 255) as u8;
+        let color = [
+            premultiply(rgba[2]),
+            premultiply(rgba[1]),
+            premultiply(rgba[0]),
+            rgba[3],
+        ];
+        *rgba = color;
+    }
+}
+
 // A complete SIMD block contains 16 opaque pixels. Finish partial edges
 // with the same portable conversion used on CPUs without byte shuffles.
 pub(super) fn expand_triplets<const RGB: bool>(src: &[u8], out: &mut [u8]) {
@@ -242,6 +310,24 @@ fn expand_ssse3<const RGB: bool>(src: &[u8], out: &mut [u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rgba_conversion_matches_scalar_for_every_product_and_odd_tails() {
+        let mut input = vec![91];
+        for alpha in 0..=255u8 {
+            for color in 0..=255u8 {
+                input.extend([color, !color, color.rotate_left(3), alpha]);
+            }
+        }
+        for skip in 0..8 {
+            let start = 1 + skip * 4;
+            let mut expected = input.clone();
+            let mut actual = input.clone();
+            premultiply_scalar(&mut expected[start..]);
+            premultiply_rgba(&mut actual[start..]);
+            assert_eq!(actual, expected);
+        }
+    }
 
     #[test]
     fn packed_regions_preserve_rows_corners_and_odd_tails() {

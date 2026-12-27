@@ -45,6 +45,13 @@ pub(super) fn row(output: &mut [u8], data: &[u8], kind: ColorType) -> bool {
     match kind {
         ColorType::Rgb => super::frame::expand_triplets::<true>(data, output),
         ColorType::Rgba => {
+            #[cfg(target_arch = "x86_64")]
+            if data.len() >= 32 && std::is_x86_feature_detected!("avx2") {
+                let row = out.as_flattened_mut();
+                row.copy_from_slice(data);
+                super::premultiply_rgba(row);
+                return true;
+            }
             for (p, &[r, g, b, a]) in out.iter_mut().zip(data.as_chunks::<4>().0) {
                 *p = [premul(b, a), premul(g, a), premul(r, a), a];
             }

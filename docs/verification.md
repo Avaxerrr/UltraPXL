@@ -397,6 +397,12 @@ Release decoder probes opened ten local HEIC, HEIF and AVIF photos including two
 
 Efficient retains the two-thread ceiling. The memory columns are single native runs. In an earlier comparison on the same folder, two 65 ms round trips per configuration averaged 4.88, 5.74 and 6.73 seconds of total process CPU time respectively. The extra parallelism can cost CPU time even as waits shrink. Tiled files benefited most. A separate HEIC took 218, 214 and 214 ms. The [limits](architecture.md#decoding-engine) apply per image and leave other formats and animation thread limits unchanged.
 
+### RGBA conversion
+
+Two paired release comparisons against `fedbacf` each included two launches per build. Each launch checked one cycle and timed four more for eight animations and two still WebPs. Hashes of all 187 animation frames, their delays and loop counts and both still images matched. The conversion test covers all 65,536 combinations of channel and alpha and partial vector tails.
+
+On an AVX2 machine the median time per frame for a 640 × 360 RGBA APNG fell from 0.51–0.52 to 0.25–0.26 ms. An animated 720p WebP with the alpha flag fell from 9.37–9.73 to 8.28–8.80 ms. A still WebP with alpha fell from 6.24–6.28 to 5.38–5.42 ms. RGB-only APNG and WebP timings showed no consistent gain. These times exclude painting and encoded delays. One updated run peaked at 32 MiB and held 18 MiB after 300 ms. Other runs on both builds peaked at 21–24 MiB and held 8–9 MiB.
+
 ## RAW browsing modes
 
 ### RAW disk cache and GPU experiments

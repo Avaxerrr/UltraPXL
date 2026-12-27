@@ -82,18 +82,7 @@ pub fn supported(path: &Path) -> bool {
         })
 }
 
-pub(crate) fn premultiply_rgba(bytes: &mut [u8]) {
-    for rgba in bytes.as_chunks_mut::<4>().0 {
-        let premultiply = |v: u8| ((u16::from(v) * u16::from(rgba[3]) + 127) / 255) as u8;
-        let color = [
-            premultiply(rgba[2]),
-            premultiply(rgba[1]),
-            premultiply(rgba[0]),
-            rgba[3],
-        ];
-        *rgba = color;
-    }
-}
+pub(crate) use frame::premultiply_rgba;
 
 impl Image {
     // Validate the output before allocating or
