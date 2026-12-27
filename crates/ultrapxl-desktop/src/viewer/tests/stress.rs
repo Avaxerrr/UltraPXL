@@ -24,8 +24,10 @@ fn camera_route_timings() {
     assert!(paths.len() >= 3);
     let mut v = Viewer::new(null_mut(), false);
     v.workers.set_raw_mode(mode);
-    v.workers
-        .set_raw_cache(std::env::var_os("ULTRAPXL_RAW_CACHE").map(PathBuf::from));
+    v.workers.set_raw_options(
+        std::env::var_os("ULTRAPXL_RAW_CACHE").map(PathBuf::from),
+        std::env::var_os("ULTRAPXL_RAW_GPU").is_some(),
+    );
     v.workers
         .set_raw_previews(std::env::var_os("ULTRAPXL_RAW_NO_PREVIEW").is_none());
     v.workers.enable_profile();
@@ -75,7 +77,7 @@ fn camera_route_timings() {
         assert_eq!(path, paths[i]);
         let profile = v.workers.profile();
         let codec = profile.codec;
-        assert!(matches!(codec, "libraw" | "RAW disk cache"));
+        assert!(matches!(codec, "libraw" | "libraw-gpu" | "RAW disk cache"));
         let memory = crate::runtime::memory_counters().unwrap();
         eprintln!(
             "step={step} index={i} first_us={} final_us={} codec={} peak_mib={} private_mib={} source={} cached_mib={}",

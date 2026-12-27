@@ -49,8 +49,10 @@ Push-Location -LiteralPath $root
 try { cargo build --config $configFlag --release --locked --workspace } finally { Pop-Location }
 if ($LASTEXITCODE) { throw 'UltraPXL build failed' }
 Assert-PortableBuildPaths "$release/UltraPXL.exe"
-if (!(Test-Path -LiteralPath "$release/raw/libraw-parallel.dll")) {
-    & "$PSScriptRoot/Install-LibRaw.ps1" -TargetDirectory $target -Parallel
+if (!(Test-Path -LiteralPath "$release/raw/libraw-parallel.dll") -or
+    !(Test-Path -LiteralPath "$release/raw/SOURCE.txt") -or
+    !(Select-String -LiteralPath "$release/raw/SOURCE.txt" -SimpleMatch 'UltraPXL optional AHD hook')) {
+    & "$PSScriptRoot/Install-LibRaw.ps1" -TargetDirectory $target -Gpu
 }
 & "$PSScriptRoot/Prepare-Media.ps1" -Release $release
 $icon=Get-ChildItem -LiteralPath "$release/build" -Recurse -File -Filter UltraPXL.ico | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1

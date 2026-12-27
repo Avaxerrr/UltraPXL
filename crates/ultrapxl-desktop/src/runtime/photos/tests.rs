@@ -510,7 +510,7 @@ fn promoted_disk_read_only_starts_a_cold_jpeg_on_a_miss() {
         let mut q = Queue {
             raw_active: true,
             raw_mode: RawMode::Performance,
-            cache: Some(disk::Cache::new(PathBuf::from("cache"))),
+            cache: Some(disk::Cache::new(PathBuf::from("cache"), false)),
             ..Queue::default()
         };
         q.predict([Some(path), None], AMPLE);

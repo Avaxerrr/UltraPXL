@@ -4,9 +4,12 @@
 param(
     [string]$TargetDirectory = $(if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $PSScriptRoot '..\target' }),
     [string]$Archive,
-    [switch]$Parallel
+    [switch]$Parallel,
+    [switch]$Gpu
 )
 $ErrorActionPreference = 'Stop'
+if ($Gpu) { $Parallel = $true }
+$gpuSource = Join-Path $PSScriptRoot '../crates/ultrapxl-image/src/raw'
 $version = '0.22.3'
 $file = "LibRaw-$version-Win64.zip"
 $source = "https://www.libraw.org/data/$file"
@@ -43,7 +46,29 @@ try {
             [System.IO.Compression.ZipFileExtensions]::ExtractToDirectory($zip, $scratch)
             Push-Location (Join-Path $scratch "LibRaw-$version")
             try {
-                & nmake.exe /nologo /f Makefile.msvc COPT_OPT=/openmp 'DLL=bin\parallel.dll' 'LIBDLL=lib\parallel.lib' 'bin\parallel.dll'
+                $extra = @()
+                if ($Gpu) {
+                    # Modify only the freshly extracted, hash-checked build copy.
+                    # Leave LibRaw's algorithm selection and border handling intact.
+                    $ahd = (Resolve-Path 'src\demosaic\ahd_demosaic.cpp').Path
+                    $sourceText = [IO.File]::ReadAllText($ahd)
+                    $anchor = '    border_interpolate(5);'
+                    if ([regex]::Matches($sourceText, [regex]::Escape($anchor)).Count -ne 1) {
+                        throw 'Unexpected LibRaw AHD source'
+                    }
+                    $hook = $anchor + @'
+
+    extern bool ultrapxl_ahd(libraw_data_t&, const libraw_callbacks_t&);
+    if (ultrapxl_ahd(imgdata, callbacks)) return;
+'@
+                    [IO.File]::WriteAllText($ahd, $sourceText.Replace($anchor, $hook))
+                    & fxc.exe /nologo /O3 /Gis /T cs_5_0 /E main /Fh shader.h /Vn shader "$gpuSource\ahd.hlsl"
+                    if ($LASTEXITCODE) { throw 'RAW compute shader compilation failed' }
+                    & cl.exe /nologo /EHsc /MD /O2 /openmp /std:c++17 /I. /DLIBRAW_BUILDLIB /c "$gpuSource\gpu.cpp" /Foobject\gpu.obj
+                    if ($LASTEXITCODE) { throw 'RAW GPU extension compilation failed' }
+                    $extra = @('LDFLAGS_DNG=object\gpu.obj d3d11.lib')
+                }
+                & nmake.exe /nologo /f Makefile.msvc COPT_OPT=/openmp @extra 'DLL=bin\parallel.dll' 'LIBDLL=lib\parallel.lib' 'bin\parallel.dll'
                 if ($LASTEXITCODE) { throw "LibRaw build failed with exit code $LASTEXITCODE" }
                 $built = (Resolve-Path -LiteralPath 'bin\parallel.dll').ProviderPath
             } finally {
@@ -68,6 +93,7 @@ try {
             $notice = "LibRaw $version, stock Win64 binary. Source, binary and license texts available at $source (SHA-256 $hash)."
             if (Test-Path -LiteralPath $accelerated) {
                 $notice += " libraw-parallel.dll built from the same source with Makefile.msvc COPT_OPT=/openmp."
+                if ($Gpu) { $notice += " Includes the UltraPXL optional AHD hook and Direct3D 11 shader. See tools/Install-LibRaw.ps1 -Gpu." }
             }
             $notice |
                 Set-Content -LiteralPath (Join-Path $folder 'SOURCE.txt') -Encoding ASCII

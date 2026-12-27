@@ -179,6 +179,7 @@ pub(super) fn dialog() -> Vec<u32> {
     t.check(RAW_CACHE, [282, 95, 151, 16], "RAW disk cache (2 GiB)");
     t.label(PHOTOS, [134, 123, 100, 12], "Wheel zoom step");
     t.list(ZOOM, 239, 120, 82);
+    t.check(RAW_GPU, [327, 120, 106, 16], "GPU RAW (beta)");
     t.label(PHOTOS, [134, 146, 100, 12], "S&ort by");
     t.list(SORT, 239, 143, 82);
     t.check(DESC, [327, 143, 105, 16], "D&escending");

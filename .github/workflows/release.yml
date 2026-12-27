@@ -70,7 +70,7 @@ jobs:
       - name: Prepare complete media runtimes
         shell: pwsh
         run: |
-          ./tools/Install-LibRaw.ps1 -Parallel
+          ./tools/Install-LibRaw.ps1 -Gpu
           ./tools/Prepare-Media.ps1
       - run: cargo test --workspace --release --locked
       - name: Check media and editing

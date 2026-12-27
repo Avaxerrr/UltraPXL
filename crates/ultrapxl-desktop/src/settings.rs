@@ -35,6 +35,7 @@ const NOTE: i32 = 114;
 const RESET: i32 = 115;
 const RAW_PREVIEW: i32 = 116;
 const RAW_CACHE: i32 = 124;
+const RAW_GPU: i32 = 125;
 const RAW_MODE: i32 = 123;
 const RAW_MODES: [RawMode; 3] = [RawMode::Efficient, RawMode::Balanced, RawMode::Performance];
 const KEEP: i32 = 117;
@@ -119,7 +120,7 @@ fn section(id: i32) -> Option<i32> {
     Some(match id {
         DARK | TOP | SYSTEM | STARTUP | MIXED | MEMORY | STORAGE => GENERAL,
         GRID | STRIP | WHEEL | SORT | DESC | SPEED | INTERVAL | RAW_PREVIEW | RAW_CACHE
-        | RAW_MODE | KEEP | LOOP | ZOOM => PHOTOS,
+        | RAW_GPU | RAW_MODE | KEEP | LOOP | ZOOM => PHOTOS,
         V_RATE..=AUTOPLAY => VIDEO,
         A_RATE..=LAST_BAND => AUDIO,
         SCOPE | KEY | ACTION | CTRL | SHIFT => SHORTCUTS,
@@ -321,6 +322,7 @@ fn photos(hwnd: HWND, s: Settings) {
     check(hwnd, WHEEL, s.wheel);
     check(hwnd, RAW_PREVIEW, s.raw_preview);
     check(hwnd, RAW_CACHE, s.raw_cache);
+    check(hwnd, RAW_GPU, s.raw_gpu);
     for (i, label) in [
         "Efficient (on demand)",
         "Balanced (1 ahead)",
@@ -512,6 +514,7 @@ fn collect(hwnd: HWND, mut s: Settings) -> Result<Settings, (i32, String)> {
         wheel: checked(hwnd, WHEEL),
         raw_preview: checked(hwnd, RAW_PREVIEW),
         raw_cache: checked(hwnd, RAW_CACHE),
+        raw_gpu: checked(hwnd, RAW_GPU),
         raw_mode: *RAW_MODES
             .get(index(hwnd, RAW_MODE))
             .ok_or_else(|| (RAW_MODE, "Choose a RAW browsing mode.".into()))?,
@@ -906,6 +909,8 @@ mod tests {
             assert!(checked(hwnd, RAW_PREVIEW));
             assert!(!checked(hwnd, RAW_CACHE));
             check(hwnd, RAW_CACHE, true);
+            assert!(!checked(hwnd, RAW_GPU));
+            check(hwnd, RAW_GPU, true);
             check(hwnd, RAW_PREVIEW, false);
             assert_eq!(index(hwnd, RAW_MODE), 2);
             choose(hwnd, RAW_MODE, 1);
@@ -943,7 +948,7 @@ mod tests {
             assert!(s.keep_zoom && s.loop_slides);
             assert_eq!(s.speed, BrowseSpeed::Slow);
             assert_eq!(s.raw_mode, RawMode::Balanced);
-            assert!(s.raw_cache);
+            assert!(s.raw_cache && s.raw_gpu);
             assert_eq!(s.sort, SortBy::Type);
             assert!(s.show_memory);
             assert!(s.descending && s.thumbnails && s.checkerboard && !s.raw_preview);

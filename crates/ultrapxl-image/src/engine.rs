@@ -89,6 +89,7 @@ impl<A: FnOnce(usize) -> bool> Request<'_, A> {
 #[derive(Default)]
 pub struct Decoder {
     prediction: bool,
+    raw_gpu: bool,
     wic: Option<wic::Context>,
     backend: &'static str,
     animation_candidate: bool,
@@ -101,6 +102,11 @@ impl Decoder {
             prediction: true,
             ..Self::default()
         }
+    }
+
+    /// Allow the optional parallel LibRaw extension to run Bayer AHD on D3D11.
+    pub fn set_raw_gpu(&mut self, enabled: bool) {
+        self.raw_gpu = enabled;
     }
 
     /// Decode an in-memory PNG from the video capture pipe using the same
@@ -280,9 +286,10 @@ impl Decoder {
             && !is_png
             && !is_webp
             && super::camera_raw(path)
-            && let Some(image) = super::raw::try_decode(path, &mut request, self.prediction)?
+            && let Some((image, backend)) =
+                super::raw::try_decode(path, &mut request, self.prediction, self.raw_gpu)?
         {
-            (Frame::from(image), "libraw")
+            (Frame::from(image), backend)
         } else if let Some(format) = format {
             let (image, name) = super::still::decode(reader, format, &mut request)?;
             (Frame::from(image), name)

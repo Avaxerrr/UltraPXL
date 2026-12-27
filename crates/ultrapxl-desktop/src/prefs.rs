@@ -147,6 +147,7 @@ pub struct Settings {
     pub wheel: bool,
     pub raw_preview: bool,
     pub raw_cache: bool,
+    pub raw_gpu: bool,
     pub raw_mode: RawMode,
     pub speed: BrowseSpeed,
     pub checkerboard: bool,
@@ -217,6 +218,7 @@ impl Settings {
             wheel: false,
             raw_preview: true,
             raw_cache: false,
+            raw_gpu: false,
             raw_mode: RawMode::Performance,
             speed: BrowseSpeed::default(),
             checkerboard: false,
@@ -296,6 +298,7 @@ impl Settings {
                     }
                 }
                 Some(("raw_cache", v)) => settings.raw_cache = v == "true",
+                Some(("raw_gpu", v)) => settings.raw_gpu = v == "true",
                 Some(("raw_preview", v)) => settings.raw_preview = v != "false",
                 Some(("wheel", v)) => settings.wheel = v == "true",
                 Some(("keep_zoom", v)) => settings.keep_zoom = v == "true",
@@ -373,11 +376,12 @@ impl Settings {
     }
     fn serialize(&self, r: RECT) -> String {
         let mut text = format!(
-            "dark={}\nwheel={}\nraw_preview={}\nraw_cache={}\nraw_mode={}\nbrowse_ms={}\nmaximized={}\nbounds={},{},{},{}\n",
+            "dark={}\nwheel={}\nraw_preview={}\nraw_cache={}\nraw_gpu={}\nraw_mode={}\nbrowse_ms={}\nmaximized={}\nbounds={},{},{},{}\n",
             self.dark,
             self.wheel,
             self.raw_preview,
             self.raw_cache,
+            self.raw_gpu,
             match self.raw_mode {
                 RawMode::Efficient => "efficient",
                 RawMode::Balanced => "balanced",
@@ -537,6 +541,10 @@ mod tests {
 
     #[test]
     fn raw_mode_round_trips_independently_of_camera_previews() {
+        assert!(!Settings::parse("", false).raw_gpu);
+        let gpu = Settings::parse("raw_gpu=true", false);
+        let read = Settings::parse(&gpu.serialize(RECT::default()), false);
+        assert!(read.raw_gpu && !read.raw_cache);
         assert!(!Settings::parse("", false).raw_cache);
         let enabled = Settings::parse("raw_cache=true", false);
         assert!(Settings::parse(&enabled.serialize(RECT::default()), false).raw_cache);

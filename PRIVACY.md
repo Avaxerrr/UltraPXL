@@ -7,6 +7,7 @@ UltraPXL works with local files without an account, cloud library, advertising, 
 - To reuse a window, UltraPXL passes selected paths locally to the matching viewer. Window behavior preferences are stored in opening.json alongside the other settings.
 - Opening media reads its folder. UltraPXL may preload nearby local files and create previews. A file you open from a network share or cloud folder can trigger a download by Windows or your storage provider.
 - The installed app saves settings in `%LOCALAPPDATA%\UltraPXL`. Portable builds with the `UltraPXL.portable` marker use `Data` next to the program. Optional resume history stores file identifiers and positions. Turning off the relevant history setting clears its entries.
+- The optional RAW disk cache can keep up to 2 GiB of unencrypted, full-resolution display pixels in the settings folder, including photos whose originals you have deleted. Turning off caching leaves those files in place. Close UltraPXL and remove the RawCache subfolder to clear it before sharing a portable copy.
 - Quick Edit projects, presets, saved playlists and exports can contain paths, tags or other private information. A project can reveal the location of a redaction. Share an exported copy after checking its metadata.
 - The app can show track details in Windows media controls. Copying, printing, opening another app and setting wallpaper share the requested content with Windows or your chosen program.
 - Uninstalling preserves personal data. Close the app before moving or deleting its settings folder. Back up projects first.

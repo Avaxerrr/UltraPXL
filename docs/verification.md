@@ -412,7 +412,25 @@ An isolated build ran the shader through the viewer workers with disk caching di
 
 Reusing buffers alone gave no consistent improvement. Explicitly releasing them and asking the graphics driver to trim unused allocations recovered most of the extra working set at a cost of about 0.2 seconds over the ten forward switches.
 
-The shader reproduced every RGB byte for the 11 files and four additional Bayer samples on the test machine. Two other samples used LibRaw's CPU path. The GPU prototype remains separate from the release. Shipping it would require testing more drivers, cancellation, device loss and fallback to the CPU without partial output.
+The shader reproduced every RGB byte for the 11 files and four additional Bayer samples on the test machine. Two other samples used LibRaw's CPU path. The first prototype used a standalone implementation. The [GPU RAW beta](formats.md#camera-raw) now runs inside the optional parallel LibRaw runtime and retains the normal interpolation choice.
+
+#### Integrated GPU RAW beta
+
+The same route ran again with about 26 GiB of available memory and 12 GiB of commit headroom. Each launch used a fresh process and a warm Windows file cache. The first row shows ranges over two runs of the saved disk-cache release with its cache off. The GPU row shows medians over three runs. The remaining rows are individual runs. As above, waits measure delivery to the viewer, excluding rendering.
+
+| Build and setting | First full image | Ten forward | Ten backward | Peak working set | Private after 5 s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Saved CPU | 427–439 ms | 3.61–3.74 s | 5.43–6.01 ms | 676 MiB | 394–395 MiB |
+| New build, GPU and cache off | 442 ms | 3.75 s | 5.54 ms | 676 MiB | 395 MiB |
+| GPU, cache off | 313 ms | 2.13 s | 4.94 ms | 748 MiB | 432 MiB |
+| GPU, empty cache | 315 ms | 2.22 s | 6.24 ms | 743 MiB | 431 MiB |
+| GPU enabled, populated cache | 8.97 ms | 11.53 ms | 5.55 ms | 403 MiB | 393 MiB |
+
+The GPU forward total varied from 2.03 to 2.21 seconds. The first two GPU completions of the initial ARW took 309 and 313 ms. On the other launch the CPU handled that file while the device initialized, taking 464 ms. The camera JPEG arrived in about 3 ms on all three launches. In a separate run with a 600 ms pause after each full image, all ten forward results were ready and their waits totaled 5.38 ms. Preview-driven navigation can still cancel unfinished work. Held arrows and immediate reversal kept all 21 positions in order both with and without a populated cache.
+
+The final [corpus test](../CONTRIBUTING.md#optional-camera-corpus) compared all 17 full-resolution outputs to stock LibRaw. All bytes matched. The 11-file route and four other Bayer samples used Direct3D 11. The X-Trans and monochrome samples used CPU processing. These results cover one machine and graphics driver.
+
+A separate fault-injection build threw a simulated device error after the first 512 rows of the fifth file. Four earlier files completed on the GPU. The interrupted Nikon NEF was reopened on the CPU and subsequent requests stayed on the CPU. All eleven results matched stock LibRaw. A run using the earlier CPU-only DLL also completed all 21 positions. This checks recovery from a reported graphics error. Physical device removal and other vendors' drivers remain untested.
 
 ### Adaptive RAW development and lookahead
 

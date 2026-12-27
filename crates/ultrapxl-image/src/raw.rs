@@ -96,32 +96,44 @@ pub(super) fn try_decode(
     path: &Path,
     request: &mut Request<'_, impl FnOnce(usize) -> bool>,
     prediction: bool,
-) -> Result<Option<Image>, String> {
-    if prediction && !super::can_open_large(prediction_budget(0)) {
-        return Err("Insufficient memory for background RAW development.".into());
-    }
-    let Some(ctx) = open(path, request.cancel, true)? else {
+    mut gpu: bool,
+) -> Result<Option<(Image, &'static str)>, String> {
+    let (output, backend) = loop {
+        if prediction && !super::can_open_large(prediction_budget(0)) {
+            return Err("Insufficient memory for background RAW development.".into());
+        }
+        let Some(ctx) = open(path, request.cancel, true)? else {
+            request.check()?;
+            return Ok(None); // Allow the Windows RAW decoder to try.
+        };
+        if prediction && !super::can_open_large(prediction_budget(ctx.pixels())) {
+            return Err("Insufficient memory for background RAW development.".into());
+        }
+        let (w, h, flip) = ctx.dimensions();
+        let (w, h) = if flip & 4 == 0 { (w, h) } else { (h, w) };
+        request.reserve(w, h)?;
+        let result = ctx.develop(gpu);
         request.check()?;
-        return Ok(None); // Allow the Windows RAW decoder to try.
+        match result {
+            Ok(pair) => break pair,
+            // The damaged context has already been dropped. Re-run all size,
+            // admission and cancellation checks before a single fresh CPU decode.
+            Err(native::Failure::RetryCpu) if gpu => gpu = false,
+            Err(_) => return Err("LibRaw could not develop this camera file.".into()),
+        }
     };
-    if prediction && !super::can_open_large(prediction_budget(ctx.pixels())) {
-        return Err("Insufficient memory for background RAW development.".into());
-    }
-    let (w, h, flip) = ctx.dimensions();
-    let (w, h) = if flip & 4 == 0 { (w, h) } else { (h, w) };
-    request.reserve(w, h)?;
-    let output = ctx.develop();
-    request.check()?;
-    let output = output.ok_or("LibRaw could not develop this camera file.")?;
     let (width, height, channels) = output.bitmap().ok_or("Unsupported RAW output layout.")?;
     request.reserve(width, height)?;
     let count = width as usize * height as usize;
     let pixels = bgra(output.bytes(), channels, count, request.cancel)?;
-    Ok(Some(Image {
-        width,
-        height,
-        pixels,
-    }))
+    Ok(Some((
+        Image {
+            width,
+            height,
+            pixels,
+        },
+        backend,
+    )))
 }
 
 // Reserve the complete frame once, then initialize it as we convert. A blank

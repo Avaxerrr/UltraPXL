@@ -935,13 +935,18 @@ impl Viewer {
         self.checkerboard = visible;
     }
     pub fn configure(&mut self, prefs: &crate::prefs::Settings) -> Option<PathBuf> {
-        self.workers.set_raw_cache(if prefs.raw_cache {
-            crate::prefs::data_dir().map(|dir| dir.join("RawCache"))
-        } else {
-            None
-        });
+        let raw_changed = self.workers.set_raw_options(
+            if prefs.raw_cache {
+                crate::prefs::data_dir().map(|dir| dir.join("RawCache"))
+            } else {
+                None
+            },
+            prefs.raw_gpu,
+        );
         let previews_changed = self.workers.set_raw_previews(prefs.raw_preview);
-        if (self.workers.set_raw_mode(prefs.raw_mode) || previews_changed) && self.can_interact() {
+        if (self.workers.set_raw_mode(prefs.raw_mode) || previews_changed || raw_changed)
+            && self.can_interact()
+        {
             self.prepare();
         }
         self.inspection.keep_zoom = prefs.keep_zoom;

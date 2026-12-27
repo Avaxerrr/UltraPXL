@@ -136,6 +136,7 @@ struct Flight {
 #[derive(Default)]
 struct Queue {
     cache: Option<disk::Cache>,
+    raw_gpu: bool,
     save: Option<(PathBuf, std::sync::Weak<Photo>)>,
     raw_mode: RawMode,
     raw_active: bool,
@@ -613,7 +614,7 @@ enum Job {
 }
 
 impl Shared {
-    fn next(&self, foreground: bool) -> Option<Job> {
+    fn next(&self, foreground: bool) -> Option<(Job, bool)> {
         let mut q = self.queue.lock().unwrap();
         if foreground && q.developing {
             q.developing = false;
@@ -637,8 +638,8 @@ impl Shared {
                         Some(Job::Save(q.cache.clone()?, path, photo))
                     })
             };
-            if job.is_some() {
-                return job;
+            if let Some(job) = job {
+                return Some((job, q.raw_gpu));
             }
             q = match q.thin_at.or(q.expiry) {
                 Some(t) => {
@@ -740,7 +741,8 @@ impl Photos {
                     } else {
                         Decoder::for_prediction()
                     };
-                    while let Some(job) = pool.next(foreground) {
+                    while let Some((job, gpu)) = pool.next(foreground) {
+                        decoder.set_raw_gpu(gpu);
                         match job {
                             Job::Preview(mut s) => {
                                 if s.cancel.current()
@@ -798,12 +800,12 @@ impl Photos {
                                 let save = result
                                     .as_ref()
                                     .ok()
-                                    .filter(|p| p.codec == "libraw")
+                                    .filter(|p| matches!(p.codec, "libraw" | "libraw-gpu"))
                                     .map(Arc::downgrade);
                                 notify(Event::Loaded(s.id, result));
                                 if let Some(photo) = save {
                                     let mut q = pool.queue.lock().unwrap();
-                                    if q.cache.is_some() && s.cancel.current() {
+                                    if q.cache.is_some() && q.raw_gpu == gpu && s.cancel.current() {
                                         q.save = Some((s.path, photo));
                                         pool.wake.notify_all();
                                     }
@@ -828,16 +830,21 @@ impl Photos {
         Self(shared)
     }
 
-    pub(super) fn set_raw_cache(&self, dir: Option<PathBuf>) {
+    pub(super) fn set_raw_options(&self, dir: Option<PathBuf>, gpu: bool) -> bool {
         let mut q = self.0.queue.lock().unwrap();
-        if q.cache.is_some() == dir.is_some() {
-            return;
+        if q.cache.is_some() == dir.is_some() && q.raw_gpu == gpu {
+            return false;
+        }
+        if q.raw_gpu != gpu {
+            q.raw_gpu = gpu;
+            q.discard();
         }
         if let Some(cache) = q.cache.take() {
             cache.stop();
         }
         q.save = None;
-        q.cache = dir.map(disk::Cache::new);
+        q.cache = dir.map(|path| disk::Cache::new(path, gpu));
+        true
     }
 
     pub(super) fn raw_mode(&self) -> RawMode {

@@ -19,13 +19,15 @@ const BLOCK: usize = 1 << 20;
 #[derive(Clone)]
 pub(super) struct Cache {
     dir: Arc<Path>,
+    gpu: bool,
     live: Cancellation,
 }
 
 impl Cache {
-    pub(super) fn new(dir: PathBuf) -> Self {
+    pub(super) fn new(dir: PathBuf, gpu: bool) -> Self {
         Self {
             dir: dir.into(),
+            gpu,
             live: Cancellation::default(),
         }
     }
@@ -53,7 +55,7 @@ impl Cache {
             return None;
         }
         let start = Instant::now();
-        let key = rev.raw_key()?;
+        let key = rev.raw_key(self.gpu)?;
         let name = self.entry(&key);
         if !self.local_directory() || !local_revision(&name)?.identifiable() {
             return None;
@@ -130,7 +132,7 @@ impl Cache {
         {
             return Ok(());
         }
-        let Some(key) = photo.revision.raw_key() else {
+        let Some(key) = photo.revision.raw_key(self.gpu) else {
             return Ok(());
         };
         let Some(pixels) = photo.image.as_bgra() else {
@@ -275,10 +277,15 @@ mod tests {
             candidate: false,
             codec: "libraw",
         });
-        let disk = Cache::new(dir.clone());
+        let disk = Cache::new(dir.clone(), false);
         let token = Cancellation::default();
         disk.save(&path, Arc::downgrade(&photo)).unwrap();
-        let entry = disk.entry(&rev.raw_key().unwrap());
+        let entry = disk.entry(&rev.raw_key(false).unwrap());
+        assert!(
+            Cache::new(dir.clone(), true)
+                .read(&path, rev, &token, |_| true)
+                .is_none()
+        );
         let read = || disk.read(&path, rev, &token, |bytes| bytes == 1228800);
         assert_eq!(read().unwrap().image.as_bgra(), photo.image.as_bgra());
         assert!(disk.read(&path, rev, &token, |_| false).is_none());
@@ -294,7 +301,10 @@ mod tests {
         assert!(read().is_none());
         fs::write(&entry, &bytes).unwrap();
         fs::write(&path, b"revision two").unwrap();
-        assert_ne!(local_revision(&path).unwrap().raw_key(), rev.raw_key());
+        assert_ne!(
+            local_revision(&path).unwrap().raw_key(false),
+            rev.raw_key(false)
+        );
         assert!(read().is_none());
         trim(&dir, 0).unwrap();
         assert!(!entry.exists());

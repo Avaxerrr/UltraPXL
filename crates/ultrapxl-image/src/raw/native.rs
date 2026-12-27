@@ -45,10 +45,39 @@ type Step = unsafe extern "C" fn(Raw) -> i32;
 type Export = unsafe extern "C" fn(Raw, *mut i32) -> *mut Header;
 type Progress = unsafe extern "C" fn(*const Cancellation, i32, i32, i32) -> i32;
 
+// Optional versioned exports in the GPU-enabled OpenMP DLL only. The
+// regular LibRaw API must work without either of these symbols.
+struct Gpu {
+    warm: unsafe extern "C" fn(),
+    process: Step,
+}
+
+impl Gpu {
+    fn start(&self) {
+        static START: std::sync::Once = std::sync::Once::new();
+        START.call_once(|| {
+            let warm = self.warm;
+            // The DLL stays loaded. This thread owns no image or viewer data.
+            // If spawning fails the first AHD call can initialize synchronously.
+            let _ = std::thread::Builder::new()
+                .name("RAW GPU".into())
+                .spawn(move || {
+                    // SAFETY: versioned, argument-free export from the pinned DLL.
+                    unsafe { warm() };
+                });
+        });
+    }
+}
+
+pub(super) enum Failure {
+    Decode,
+    RetryCpu,
+}
+
 macro_rules! bindings {
     ($($field:ident : $signature:ty),+ $(,)?) => {
         #[allow(non_snake_case)]
-        struct Api { $($field: $signature),+ }
+        struct Api { gpu: Option<Gpu>, $($field: $signature),+ }
         impl Api {
             fn load(name: &str) -> Option<Self> {
                 let path = library_path(name)?;
@@ -58,7 +87,14 @@ macro_rules! bindings {
                 // Keep each module loaded for the lifetime of the process.
                 unsafe {
                     let dll = LoadLibraryExW(PCWSTR(wide.as_ptr()), None, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+                    let gpu = GetProcAddress(dll, s!("ultrapxl_gpu_warm_v1"))
+                        .zip(GetProcAddress(dll, s!("ultrapxl_gpu_process_v1")))
+                        .map(|(warm, process)| Gpu {
+                            warm: std::mem::transmute::<unsafe extern "system" fn() -> isize, unsafe extern "C" fn()>(warm),
+                            process: std::mem::transmute::<unsafe extern "system" fn() -> isize, Step>(process),
+                        });
                     let api = Api {
+                        gpu,
                         $($field: std::mem::transmute::<unsafe extern "system" fn() -> isize, $signature>(
                             GetProcAddress(dll, PCSTR(concat!("libraw_", stringify!($field), "\0").as_ptr()))?
                         )),+
@@ -251,14 +287,24 @@ impl<'a> Context<'a> {
         self.export(self.api.dcraw_make_mem_thumb)
     }
 
-    pub fn develop(self) -> Option<Buffer> {
+    pub fn develop(self, allow_gpu: bool) -> Result<(Buffer, &'static str), Failure> {
         let api = self.api;
+        // Leave 256 MiB additional headroom for the driver and band buffers.
+        let gpu = api.gpu.as_ref().filter(|_| {
+            allow_gpu
+                && self._team.is_some()
+                && crate::can_open_large((192 << 20) + self.pixels() * 4)
+        });
+        if let Some(gpu) = gpu {
+            gpu.start();
+        }
+        let mut backend = "libraw";
         let p = self.data.as_ptr();
         // SAFETY: successful open; process only after unpack and use only
         // documented indices. Match the viewer's sRGB transfer curve.
         unsafe {
             if (api.unpack)(p) != 0 || !self.cancel.current() {
-                return None;
+                return Err(Failure::Decode);
             }
             (api.set_gamma)(p, 0, 1.0 / 2.4);
             (api.set_gamma)(p, 1, 12.92);
@@ -272,11 +318,20 @@ impl<'a> Context<'a> {
                     (api.set_user_mul)(p, i as i32, v);
                 }
             }
-            if (api.dcraw_process)(p) != 0 {
-                return None;
+            if let Some(gpu) = gpu {
+                match (gpu.process)(p) {
+                    0 => (),
+                    1 => backend = "libraw-gpu",
+                    2 => return Err(Failure::RetryCpu),
+                    _ => return Err(Failure::Decode),
+                }
+            } else if (api.dcraw_process)(p) != 0 {
+                return Err(Failure::Decode);
             }
         }
         self.export(api.dcraw_make_mem_image)
+            .map(|b| (b, backend))
+            .ok_or(Failure::Decode)
     }
 
     fn export(&self, make: Export) -> Option<Buffer> {

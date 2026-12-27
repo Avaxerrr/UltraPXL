@@ -80,7 +80,9 @@ fn camera_corpus() {
     let dir = PathBuf::from(std::env::var_os("ULTRAPXL_RAW_CORPUS").unwrap());
     let compare_stock = std::env::var("ULTRAPXL_RAW_PARITY").as_deref() == Ok("1");
     let mut decoder = Decoder::default();
-    let (mut count, mut previews) = (0, 0);
+    let gpu = std::env::var_os("ULTRAPXL_RAW_GPU").is_some();
+    decoder.set_raw_gpu(gpu);
+    let (mut count, mut previews, mut accelerated) = (0, 0, 0);
     for entry in std::fs::read_dir(dir).unwrap() {
         let file = entry.unwrap().path();
         if !file.is_file() || !camera_raw(&file) {
@@ -103,7 +105,11 @@ fn camera_corpus() {
             image.height,
             t.elapsed(),
         );
-        assert_eq!(decoder.last_backend(), "libraw");
+        if gpu && decoder.last_backend() == "libraw-gpu" {
+            accelerated += 1;
+        } else {
+            assert_eq!(decoder.last_backend(), "libraw");
+        }
         assert_eq!(reservation, Some(image.pixels.len()));
         let pixels = image.pixels.as_chunks::<4>().0;
         assert!(pixels.iter().all(|pixel| pixel[3] == 255));
@@ -121,6 +127,13 @@ fn camera_corpus() {
         count += 1;
     }
     assert!(count > 0);
+    if gpu {
+        println!("Accelerated {accelerated} files with Direct3D 11");
+        assert!(
+            accelerated > 0,
+            "expected at least one supported GPU development"
+        );
+    }
     println!("Developed {count} RAW files with {previews} embedded JPEG previews");
     if compare_stock {
         println!("Verified every pixel against stock LibRaw on {count} files");
@@ -132,7 +145,7 @@ fn camera_corpus() {
 fn check_stock_pixels(path: &Path, image: &Image, cancel: &Cancellation) {
     let original = open(path, cancel, false)
         .unwrap()
-        .and_then(native::Context::develop)
+        .and_then(|ctx| ctx.develop(false).ok().map(|(buffer, _)| buffer))
         .unwrap_or_else(|| panic!("Stock LibRaw could not develop {}", path.display()));
     let (width, height, channels) = original.bitmap().unwrap();
     assert_eq!((image.width, image.height), (width, height), "{path:?}");
