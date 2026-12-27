@@ -228,7 +228,7 @@ fn silent_playback() {
                 while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
                     DispatchMessageW(&msg);
                 }
-                while let Some(event) = s.next() {
+                'events: while let Some(event) = s.next() {
                     match event {
                         Event::Message(v) if v["event"] == "playback-restart" => {
                             if !ready {
@@ -291,10 +291,12 @@ fn silent_playback() {
                                                 .as_f64()
                                                 .filter(|n| *n > 0.)
                                                 .or_else(|| state[key].as_f64());
-                                            assert!(
-                                                rate.is_some_and(|n| n > 0.),
-                                                "{file} {key}: {state}"
-                                            );
+                                            // mpv can report the new codec and A/V sync before
+                                            // the first live bitrate sample after a track switch.
+                                            // Keep the same deadline and require both rates to pass.
+                                            if !rate.is_some_and(|n| n > 0.) {
+                                                continue 'events;
+                                            }
                                         }
                                         println!("Audio output {}", state["current-ao"]);
                                     }
