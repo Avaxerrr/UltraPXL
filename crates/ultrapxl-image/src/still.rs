@@ -84,9 +84,10 @@ pub(super) fn decode(
     reader: BufReader<File>,
     format: Format,
     request: &mut Request<'_, impl FnOnce(usize) -> bool>,
+    heif_limit: usize,
 ) -> Result<(Image, &'static str), String> {
     match format {
-        Format::Heif => heif(reader, request),
+        Format::Heif => heif(reader, request, heif_limit),
         Format::Jxl => jpeg_xl(reader, request).map(|i| (i, "jxl")),
         Format::Svg => svg::decode(reader, request).map(|i| (i, "svg")),
         Format::Psd => psd::decode(reader, request).map(|i| (i, "psd")),
@@ -94,9 +95,38 @@ pub(super) fn decode(
     }
 }
 
+// Leave CPU time for drawing and the other photo workers. can_open_large
+// requires eight times the estimate in both RAM and commit headroom.
+fn heif_threads(limit: usize, cpus: usize, pixels: u64, fits: impl Fn(u64) -> bool) -> usize {
+    if limit == 1 {
+        1
+    } else if limit >= 8 && cpus >= 12 && fits((256 << 20) + pixels * 4) {
+        8
+    } else if limit >= 4 && cpus >= 6 && fits((128 << 20) + pixels * 4) {
+        4
+    } else {
+        2
+    }
+}
+
+#[test]
+fn heif_tiles_respect_browsing_mode_cpu_and_memory_pressure() {
+    let threads = |limit, cpus, mib| heif_threads(limit, cpus, 8 << 20, |n| n <= mib << 20);
+    assert_eq!(threads(0, 16, 512_u64), 2);
+    assert_eq!(threads(1, 16, 512), 1);
+    assert_eq!(threads(2, 16, 512), 2);
+    assert_eq!(threads(4, 16, 512), 4);
+    assert_eq!(threads(8, 16, 288), 8);
+    assert_eq!(threads(8, 16, 287), 4);
+    assert_eq!(threads(8, 16, 159), 2);
+    assert_eq!(threads(8, 8, 512), 4);
+    assert_eq!(threads(8, 4, 512), 2);
+}
+
 fn heif(
     mut reader: BufReader<File>,
     request: &mut Request<'_, impl FnOnce(usize) -> bool>,
+    limit: usize,
 ) -> Result<(Image, &'static str), String> {
     // Reader mode only gathers the primary item's extents. Container rotation,
     // mirroring and cropping are included in both reported size and output.
@@ -124,7 +154,12 @@ fn heif(
     request.check()?;
     let options = heifer::Options::new()
         .with_fallback_to_coded_color(true)
-        .with_max_threads(2)
+        .with_max_threads(heif_threads(
+            limit,
+            std::thread::available_parallelism().map_or(1, usize::from),
+            u64::from(info.width) * u64::from(info.height),
+            super::can_open_large,
+        ))
         .with_max_pixels(MAX_BYTES / 4);
     let cancel = request.cancel.clone();
     let control = heifer::DecodeControl::new();

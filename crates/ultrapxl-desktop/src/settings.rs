@@ -323,13 +323,9 @@ fn photos(hwnd: HWND, s: Settings) {
     check(hwnd, RAW_PREVIEW, s.raw_preview);
     check(hwnd, RAW_CACHE, s.raw_cache);
     check(hwnd, RAW_GPU, s.raw_gpu);
-    for (i, label) in [
-        "Efficient (on demand)",
-        "Balanced (1 ahead)",
-        "Performance (up to 4 ahead)",
-    ]
-    .into_iter()
-    .enumerate()
+    for (i, label) in ["Efficient", "Balanced", "Performance"]
+        .into_iter()
+        .enumerate()
     {
         add(hwnd, RAW_MODE, label);
         if s.raw_mode == RAW_MODES[i] {
@@ -517,7 +513,7 @@ fn collect(hwnd: HWND, mut s: Settings) -> Result<Settings, (i32, String)> {
         raw_gpu: checked(hwnd, RAW_GPU),
         raw_mode: *RAW_MODES
             .get(index(hwnd, RAW_MODE))
-            .ok_or_else(|| (RAW_MODE, "Choose a RAW browsing mode.".into()))?,
+            .ok_or_else(|| (RAW_MODE, "Choose an image browsing mode.".into()))?,
         descending: checked(hwnd, DESC),
         sort: *SortBy::ALL
             .get(index(hwnd, SORT))

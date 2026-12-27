@@ -614,7 +614,7 @@ enum Job {
 }
 
 impl Shared {
-    fn next(&self, foreground: bool) -> Option<(Job, bool)> {
+    fn next(&self, foreground: bool) -> Option<(Job, bool, RawMode)> {
         let mut q = self.queue.lock().unwrap();
         if foreground && q.developing {
             q.developing = false;
@@ -639,7 +639,7 @@ impl Shared {
                     })
             };
             if let Some(job) = job {
-                return Some((job, q.raw_gpu));
+                return Some((job, q.raw_gpu, q.raw_mode));
             }
             q = match q.thin_at.or(q.expiry) {
                 Some(t) => {
@@ -741,7 +741,12 @@ impl Photos {
                     } else {
                         Decoder::for_prediction()
                     };
-                    while let Some((job, gpu)) = pool.next(foreground) {
+                    while let Some((job, gpu, mode)) = pool.next(foreground) {
+                        decoder.set_heif_thread_limit(match mode {
+                            RawMode::Efficient => 2,
+                            RawMode::Balanced => 4,
+                            RawMode::Performance => 8,
+                        });
                         decoder.set_raw_gpu(gpu);
                         match job {
                             Job::Preview(mut s) => {

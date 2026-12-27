@@ -47,7 +47,9 @@ This is a local file player. Streaming services, DRM, disc menus, audio-only pla
 
 The [camera extension list](../crates/ultrapxl-image/src/still.rs) includes CR2, CR3, NEF, NRW, ARW, ORF, RW2, RAF, PEF, SRW and DNG. Keep the entire `raw` folder beside `UltraPXL.exe` when extracting a portable release. It includes both LibRaw decoders and their Visual C++ and OpenMP dependencies. For a source build, follow the [LibRaw setup instructions](../CONTRIBUTING.md#camera-raw-setup).
 
-Choose **Settings → Photos → RAW browsing** to control how much full-resolution work happens before you select a photo.
+**Settings → Photos → Image browsing performance** controls RAW lookahead and the thread limit for still HEIC, HEIF and AVIF photos. Your previous RAW browsing choice carries over. Efficient allows two threads per image, Balanced up to four and Performance up to eight. The viewer lowers these limits when processor or memory headroom is limited. Tiled images benefit most. The setting leaves animation playback and high-precision inspection unchanged.
+
+The following budgets apply to camera RAW files.
 
 | Mode | Local RAW development | Speculative pixel budget |
 | --- | --- | --- |

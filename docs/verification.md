@@ -383,6 +383,20 @@ This is one local comparison. File dimensions, decoder scratch space, and graphi
 
 The [viewer tests](../crates/ultrapxl-desktop/src/viewer/tests.rs) exercise actual workers and simulated draw completions. They inject repeats during decode, between completion and presentation, and after presentation in both directions. Separate cases preserve a sequence of early right and left taps, clear queued taps on a new open, and advance after a failed frame. For a manual check, hold Right in a folder of numbered images, watch the image content and position, and release. The selected image can finish loading. No backlog of auto-repeats should keep moving the selection.
 
+## Image browsing performance
+
+### HEIC and AVIF stills
+
+Release decoder probes opened ten local HEIC, HEIF and AVIF photos including two 4K HDR images in the same order on a 16-logical-processor machine. Two passes alternated build order against the release at `254c4c4`. The totals below exclude pixel checks and rendering. Full-resolution pixel and dimension hashes matched. Native viewer runs held the right arrow through the folder and reversed to the start. All 19 positions appeared in order on the saved build and in each new mode.
+
+| Setting | Ten decodes, mean | Native peak working set | After 5 s |
+| --- | ---: | ---: | ---: |
+| Saved, two threads | 1,326 ms | 248 MiB | 144 MiB |
+| Balanced, up to four | 892 ms | 265 MiB | 146 MiB |
+| Performance, up to eight | 744 ms | 265 MiB | 133 MiB |
+
+Efficient retains the two-thread ceiling. The memory columns are single native runs. In an earlier comparison on the same folder, two 65 ms round trips per configuration averaged 4.88, 5.74 and 6.73 seconds of total process CPU time respectively. The extra parallelism can cost CPU time even as waits shrink. Tiled files benefited most. A separate HEIC took 218, 214 and 214 ms. The [limits](architecture.md#decoding-engine) apply per image and leave other formats and animation thread limits unchanged.
+
 ## RAW browsing modes
 
 ### RAW disk cache and GPU experiments

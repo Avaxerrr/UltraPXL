@@ -9,7 +9,7 @@ These are development previews. The version numbers identify builds used in test
 - Speed up full-resolution RAW processing on the CPU and give GPU setup a brief chance to finish on the first large photo.
 - Add optional GPU RAW development for supported Bayer cameras. The beta uses Direct3D 11, releases temporary buffers after each photo and falls back to the CPU when needed.
 - Add an optional 2 GiB disk cache for faster repeat opens of full-resolution camera RAWs. It is off by default.
-- Choose Efficient, Balanced or Performance RAW browsing in Settings → Photos. Performance prepares up to four full-resolution RAWs ahead and keeps recent photos available for reversals. Parallel development adapts to sensor size and available memory.
+- Rename RAW browsing to Image browsing performance in Settings → Photos. Efficient, Balanced and Performance also control parallel decoding for HEIC, HEIF and AVIF photos. Existing settings carry over. Performance prepares up to four full-resolution RAWs ahead and keeps recent photos available for reversals. Parallel development adapts to sensor size and available memory.
 - Reduce RAW preview delays when reversing direction, stream non-interlaced APNG frames one row at a time and speed up opaque RGB conversion for PNG and WebP.
 - Show track details sooner after opening music or switching songs, and reduce the work needed to draw animated GIFs.
 - Reuse compiled video shaders across launches to reduce playback startup time on supported GPUs.

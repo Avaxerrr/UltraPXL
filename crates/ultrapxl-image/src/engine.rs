@@ -90,6 +90,7 @@ impl<A: FnOnce(usize) -> bool> Request<'_, A> {
 pub struct Decoder {
     prediction: bool,
     raw_gpu: bool,
+    heif_limit: usize,
     wic: Option<wic::Context>,
     backend: &'static str,
     animation_candidate: bool,
@@ -102,6 +103,12 @@ impl Decoder {
             prediction: true,
             ..Self::default()
         }
+    }
+
+    /// Limit parallel tile decoding of HEIC, HEIF and AVIF stills.
+    /// Unconfigured decoders keep the original two-thread limit.
+    pub fn set_heif_thread_limit(&mut self, limit: usize) {
+        self.heif_limit = limit;
     }
 
     /// Allow the optional parallel LibRaw extension to run Bayer AHD on D3D11.
@@ -291,7 +298,8 @@ impl Decoder {
         {
             (Frame::from(image), backend)
         } else if let Some(format) = format {
-            let (image, name) = super::still::decode(reader, format, &mut request)?;
+            let (image, name) =
+                super::still::decode(reader, format, &mut request, self.heif_limit)?;
             (Frame::from(image), name)
         } else if is_webp {
             let (image, tag) = webp::decode(reader, &mut request)?;
