@@ -383,6 +383,33 @@ This is one local comparison. File dimensions, decoder scratch space, and graphi
 
 The [viewer tests](../crates/ultrapxl-desktop/src/viewer/tests.rs) exercise actual workers and simulated draw completions. They inject repeats during decode, between completion and presentation, and after presentation in both directions. Separate cases preserve a sequence of early right and left taps, clear queued taps on a new open, and advance after a failed frame. For a manual check, hold Right in a folder of numbered images, watch the image content and position, and release. The selected image can finish loading. No backlog of auto-repeats should keep moving the selection.
 
+## RAW preview handoff and animation decoding
+
+Compared with the release saved at `15e6769`. The [RAW route test](../CONTRIBUTING.md#raw-browsing-and-reversals) advanced 65 ms after each preview on a six-camera round trip. Three paired runs covered 30 transitions per build in order. The first direction change returned from the Sony ARW to the Panasonic RW2. The saved build spent 7.2, 79.3 and 107.2 ms waiting for first pixels there. A free worker starting the requested preview during cancellation reduced those waits to 6.6–7.0 ms. The median sum of waits across ten transitions fell from 307 to 167 ms. These are worker delivery times and exclude display latency. Other transitions varied, particularly when a large preview was still decoding.
+
+Peak working set on the rapid route was 421–422 MiB and idle private memory was 117–118 MiB across both builds. Temporary JPEG work can overlap an unfinished RAW cancellation. The helper requires the existing camera preview budget and does not add a prediction, cache entry or thread. A cold initial open still has to extract and decode the embedded JPEG. Files without one still need full development.
+
+A separate half-resolution decode experiment with the Canon and Nikon camera JPEGs produced identical BGRA bytes using the project's other JPEG decoder. Its scaled decode did not expose the cancellation check used by the viewer. The production path retains cancellable decoding and the existing preview resolution.
+
+Both normal and rapid RAW checks kept all 11 positions in the final build. Full development matched stock LibRaw pixel for pixel on all six files.
+
+For animation, two sets of six paired runs alternated the saved and updated release decoders. Each run checked one cycle, then timed five cycles including opening the file. The second set added a 720p RGB WebP. Ordered hashes of pixels, dimensions, delays and play counts matched for 187 frames across eight files.
+
+| Median decode time per frame | Saved | Updated |
+| --- | ---: | ---: |
+| Non-interlaced RGBA APNG, 640 × 360 | 0.641 ms | 0.588 ms |
+| Non-interlaced RGB APNG, 1280 × 720 | 3.835 ms | 3.484 ms |
+| Interlaced APNG, 47 × 39 | 0.048 ms | 0.048 ms |
+| Opaque lossless WebP, 640 × 360 | 0.348 ms | 0.302 ms |
+| Opaque lossy WebP, 1280 × 720 | 8.982 ms | 8.601 ms |
+| Lossy WebP with the alpha flag, 1280 × 720 | 10.688 ms | 10.673 ms |
+| GIF, 640 × 360 | 0.657 ms | 0.631 ms |
+| GIF, 1280 × 720 | 2.953 ms | 2.900 ms |
+
+These figures exclude drawing and encoded delays. Small differences varied between runs. Interlaced APNG and WebP with alpha showed no consistent gain. The 720p non-interlaced APNG scratch buffer shrank from 3,686,400 to 5,120 bytes. Median sampled peak working set for the decoder process was 18.4 MiB before and 18.0 MiB after. The native viewer paused near 82–83 MiB on that APNG and 88–89 MiB on the alpha-flagged WebP on repeat launches. One first run of the updated APNG viewer reached 105 MiB and paused at 98 MiB.
+
+Four 65 ms round trips per build through the 11-file mixed still gallery preserved all 80 transitions. Median waits including Fit drawing were 2.03 ms before and 1.98 ms after. Median peak working set in benchmark mode rose from 171.1 to 176.5 MiB. Both builds topped out at 63.3 MiB of cached plus reserved pixels and ended with 3.5 MiB. Two native window round trips per build at 130 ms per step visited all files in order. The saved viewer peaked at 182.6–187.7 MiB and settled at 113.5–118.6 MiB after five seconds. The updated viewer peaked at 182.3–182.5 MiB and settled at 113.2–113.3 MiB. The benchmark peak increase did not repeat in those native runs.
+
 ## Animation and photo checks against `7c6bbba`
 
 Three paired release runs decoded five cycles per animation after one verification cycle. Each sample measures the time to open and decode one cycle divided by its frame count. The comparison excludes playback delays and drawing.

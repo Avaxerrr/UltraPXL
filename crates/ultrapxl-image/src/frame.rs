@@ -176,7 +176,7 @@ impl Frame {
 
 // A complete SIMD block contains 16 opaque pixels. Finish partial edges
 // with the same portable conversion used on CPUs without byte shuffles.
-fn expand_triplets<const RGB: bool>(src: &[u8], out: &mut [u8]) {
+pub(super) fn expand_triplets<const RGB: bool>(src: &[u8], out: &mut [u8]) {
     #[cfg(target_arch = "x86_64")]
     let (src, out) = if src.len() >= 48 && std::is_x86_feature_detected!("ssse3") {
         // SAFETY: runtime feature check above. The function handles only

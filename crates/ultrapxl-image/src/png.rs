@@ -43,11 +43,7 @@ pub(super) fn row(output: &mut [u8], data: &[u8], kind: ColorType) -> bool {
     }
     let premul = |c: u8, a: u8| ((u16::from(c) * u16::from(a) + 127) / 255) as u8;
     match kind {
-        ColorType::Rgb => {
-            for (p, &[r, g, b]) in out.iter_mut().zip(data.as_chunks::<3>().0) {
-                *p = [b, g, r, 255];
-            }
-        }
+        ColorType::Rgb => super::frame::expand_triplets::<true>(data, output),
         ColorType::Rgba => {
             for (p, &[r, g, b, a]) in out.iter_mut().zip(data.as_chunks::<4>().0) {
                 *p = [premul(b, a), premul(g, a), premul(r, a), a];

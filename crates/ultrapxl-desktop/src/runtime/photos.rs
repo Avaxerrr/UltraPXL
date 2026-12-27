@@ -57,6 +57,7 @@ fn camera_preview(path: &Path, rev: Revision, cancel: &Cancellation) -> Option<A
 struct Selection {
     page: Option<(u32, Revision)>,
     raw_preview: bool,
+    assist_cold: bool,
     cancel: Cancellation,
     first_neighbor: Option<Arc<OnceLock<PathBuf>>>,
     profile: Option<LoadProfile>,
@@ -125,6 +126,7 @@ struct Flight {
 #[derive(Default)]
 struct Queue {
     skip_raw_preview: bool,
+    developing: bool,
     foreground: Cancellation,
     opening: Option<u64>,
     closed: bool,
@@ -177,6 +179,10 @@ impl Queue {
         self.pending = Some(Selection {
             page: None,
             raw_preview: !self.skip_raw_preview,
+            assist_cold: cold
+                && self.developing
+                && policy.camera_preview()
+                && ultrapxl_image::camera_raw(path),
             cancel: self.foreground.clone(),
             first_neighbor: None,
             profile,
@@ -318,15 +324,17 @@ impl Queue {
         if self.running.iter().any(|job| job.path == pending.path) {
             return None;
         }
+        self.developing = ultrapxl_image::camera_raw(&pending.path);
         self.pending.take()
     }
 
     // A canceled sensor decode can still occupy the foreground worker.
-    // Let a free neighbor worker validate and publish an already prepared
-    // camera JPEG. Move the selection so the final cannot overtake it.
+    // A free worker can deliver a prepared JPEG or start a missing one
+    // during cancellation. Move the selection so the final cannot overtake it.
     fn assist_preview(&mut self) -> Option<Selection> {
-        self.pending
-            .take_if(|s| s.raw_preview && matches!(s.hit, Some(Prepared::Preview(_))))
+        self.pending.take_if(|s| {
+            s.raw_preview && (matches!(s.hit, Some(Prepared::Preview(_))) || s.assist_cold)
+        })
     }
 
     fn resume(&mut self, mut selection: Selection) {
@@ -426,6 +434,9 @@ enum Job {
 impl Shared {
     fn next(&self, foreground: bool) -> Option<Job> {
         let mut q = self.queue.lock().unwrap();
+        if foreground {
+            q.developing = false;
+        }
         while !q.closed {
             q.expire(Instant::now());
             let job = if foreground {

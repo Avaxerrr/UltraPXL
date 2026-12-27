@@ -442,6 +442,34 @@ fn in_flight_camera_preview_never_satisfies_the_full_decode() {
 }
 
 #[test]
+fn cold_camera_preview_overlaps_only_a_busy_raw_with_spare_memory() {
+    let mut q = Queue::default();
+    let path = Path::new("one.cr3");
+    q.select(1, path, None, NONE, AMPLE);
+    assert!(q.assist_preview().is_none());
+    let old = q.selection().unwrap();
+    let low = CachePolicy { bytes: 64 << 20 };
+    q.select(2, Path::new("two.nef"), None, NONE, low);
+    assert!(!old.cancel.current());
+    assert!(q.assist_preview().is_none());
+    q.select(3, Path::new("image.jpg"), None, NONE, AMPLE);
+    assert!(q.assist_preview().is_none());
+    q.predict([Some(path), None], AMPLE);
+    let (job, _) = q.prediction().unwrap();
+    q.select(4, path, None, NONE, AMPLE);
+    assert!(q.assist_preview().is_none());
+    q.finish(job, None, AMPLE);
+    q.select(5, path, None, NONE, AMPLE);
+    let preview = q.assist_preview().unwrap();
+    assert!(q.selection().is_none());
+    q.resume(preview);
+    assert!(q.assist_preview().is_none());
+    let full = q.selection().unwrap();
+    assert_eq!(full.id, 5);
+    assert!(!full.raw_preview);
+}
+
+#[test]
 fn assisted_preview_cannot_race_the_final_or_displace_a_new_selection() {
     let path = Path::new("one.cr3");
     let mut q = Queue::default();

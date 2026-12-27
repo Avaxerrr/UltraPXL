@@ -6,6 +6,7 @@ These are development previews. The version numbers identify builds used in test
 
 ## 0.2.0 — Unreleased preview
 
+- Reduce RAW preview delays when reversing direction, stream non-interlaced APNG frames one row at a time and speed up opaque RGB conversion for PNG and WebP.
 - Show track details sooner after opening music or switching songs, and reduce the work needed to draw animated GIFs.
 - Reuse compiled video shaders across launches to reduce playback startup time on supported GPUs.
 - Started video loading earlier and added silent first-frame previews for nearby local videos in both directions. The first paint can show a preview that arrived during graphics setup. Video switches now respond directly to player replies and avoid flashing an opening message.

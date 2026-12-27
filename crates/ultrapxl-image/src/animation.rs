@@ -232,24 +232,38 @@ fn apng(mut input: Input) -> Result<Option<Animation>, String> {
     } else if control.num_frames == 1 {
         return Ok(None);
     }
-    let mut canvas = Canvas::new(w, h)?;
+    let interlaced = reader.info().interlaced;
+    let mut canvas = Canvas::new(w, h, if interlaced { h } else { 1 })?;
     let mut remaining = control.num_frames;
     let next = move || {
         if remaining == 0 {
             return Ok(None);
         }
-        remaining -= 1;
-        let out = reader.next_frame(&mut canvas.raw).map_err(error)?;
-        let info = reader.info();
-        let fc = info.frame_control.ok_or("Missing APNG frame control.")?;
-        // Adam7 passes expand with the original canvas stride. Noninterlaced
-        // frames have rows packed to the current rectangle.
-        let stride = if info.interlaced {
-            w as usize * out.color_type.samples()
+        let mut frame = if interlaced {
+            // Adam7 passes expand with the original canvas stride.
+            let out = reader.next_frame(&mut canvas.raw).map_err(error)?;
+            let fc = reader
+                .info()
+                .frame_control
+                .ok_or("Missing APNG frame control.")?;
+            canvas.compose(fc, Source::Adam7(out.color_type))?
         } else {
-            out.line_size
+            // The first frame header is already available, including after a poster.
+            if remaining != control.num_frames {
+                reader.next_frame_info().map_err(error)?;
+            }
+            let fc = reader
+                .info()
+                .frame_control
+                .ok_or("Missing APNG frame control.")?;
+            let kind = reader.output_color_type().0;
+            let frame = canvas.compose(fc, Source::Rows(kind, &mut reader))?;
+            if reader.read_row(&mut canvas.raw).map_err(error)?.is_some() {
+                return Err("Unexpected APNG row.".into());
+            }
+            frame
         };
-        let mut frame = canvas.compose(fc, Source::Png(out.color_type), stride)?;
+        remaining -= 1;
         if let Some(transform) = &profile {
             transform.apply(&mut frame.image.pixels, &cancel)?;
         }
@@ -290,7 +304,7 @@ fn animated_gif(mut input: Input) -> Result<Option<Animation>, String> {
     let mut reader = opts.read_info(input).map_err(error)?;
     let (w, h) = (u32::from(reader.width()), u32::from(reader.height()));
     check_size(w, h)?;
-    let mut canvas = Canvas::new(w, h)?;
+    let mut canvas = Canvas::new(w, h, h)?;
     // GIF counts *repetitions* after the first pass. Without a loop
     // extension gif reports Finite(0), which means play the sequence once.
     let plays = match reader.repeat() {
@@ -331,13 +345,13 @@ fn gif_frame(reader: &mut gif::Decoder<Input>, canvas: &mut Canvas) -> Result<Fr
     let len = Image::byte_len(fc.width, fc.height)?;
     let buf = canvas.raw.get_mut(..len).ok_or("Invalid GIF rectangle.")?;
     reader.read_into_buffer(buf).map_err(error)?;
-    canvas.compose(fc, Source::Gif, fc.width as usize * 4)
+    canvas.compose(fc, Source::Gif)
 }
 
-#[derive(Clone, Copy)]
-enum Source {
+enum Source<'a> {
     Gif,
-    Png(ColorType),
+    Adam7(ColorType),
+    Rows(ColorType, &'a mut png::Reader<Input>),
 }
 
 /// Fixed storage across the entire cycle. The background is always the
@@ -348,19 +362,14 @@ struct Canvas {
 }
 
 impl Canvas {
-    fn new(w: u32, h: u32) -> Result<Self, String> {
+    fn new(w: u32, h: u32, scratch_rows: u32) -> Result<Self, String> {
         Ok(Self {
             background: Image::blank(w, h)?,
-            raw: Image::blank(w, h)?.pixels,
+            raw: Image::blank(w, scratch_rows)?.pixels,
         })
     }
 
-    fn compose(
-        &mut self,
-        fc: FrameControl,
-        source: Source,
-        stride: usize,
-    ) -> Result<Frame, String> {
+    fn compose(&mut self, fc: FrameControl, mut source: Source<'_>) -> Result<Frame, String> {
         let bg = &mut self.background;
         if fc.width == 0
             || fc.height == 0
@@ -370,19 +379,31 @@ impl Canvas {
             return Err("Invalid animation rectangle.".into());
         }
         let mut image = Image::blank(bg.width, bg.height)?;
-        if (fc.width, fc.height) != (bg.width, bg.height) {
+        if fc.width != bg.width {
             image.pixels.copy_from_slice(&bg.pixels);
+        } else if fc.height != bg.height {
+            // A full-width update replaces every pixel between these two bands.
+            let pitch = bg.width as usize * 4;
+            let top = fc.y_offset as usize * pitch;
+            let bottom = top + fc.height as usize * pitch;
+            image.pixels[..top].copy_from_slice(&bg.pixels[..top]);
+            image.pixels[bottom..].copy_from_slice(&bg.pixels[bottom..]);
         }
         let width = fc.width as usize;
-        let bytes = width
-            * match source {
-                Source::Gif => 4,
-                Source::Png(kind) => kind.samples(),
-            };
+        let (bytes, stride) = match source {
+            Source::Gif => (width * 4, width * 4),
+            Source::Adam7(kind) => (width * kind.samples(), bg.width as usize * kind.samples()),
+            Source::Rows(kind, _) => (width * kind.samples(), 0),
+        };
         for y in 0..fc.height as usize {
             let start = ((fc.y_offset as usize + y) * bg.width as usize + fc.x_offset as usize) * 4;
             let prior = &mut bg.pixels[start..start + width * 4];
             let dest = &mut image.pixels[start..start + width * 4];
+            if let Source::Rows(_, reader) = &mut source
+                && reader.read_row(&mut self.raw).map_err(error)?.is_none()
+            {
+                return Err("Incomplete APNG frame.".into());
+            }
             let data = &self.raw[y * stride..y * stride + bytes];
             match source {
                 Source::Gif => {
@@ -397,7 +418,7 @@ impl Canvas {
                         *out = if a == 0 { under } else { [b, g, r, 255] };
                     }
                 }
-                Source::Png(kind) => {
+                Source::Adam7(kind) | Source::Rows(kind, _) => {
                     if !super::png::row(dest, data, kind) {
                         return Err("Invalid animation color layout.".into());
                     }

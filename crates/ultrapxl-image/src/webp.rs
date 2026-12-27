@@ -51,6 +51,15 @@ pub(super) fn convert(bytes: &mut [u8], len: usize, alpha: bool) -> Result<(), S
 // is written. Work backwards so expansion cannot overwrite the next group.
 fn expand_rgb(bytes: &mut [u8]) {
     let mut i = bytes.len() / 4;
+    // The output tail starts beyond the remaining RGB input. Convert
+    // disjoint blocks there, working backwards until only a small prefix remains.
+    while i >= 64 {
+        let count = i / 64 * 16;
+        let start = i - count;
+        let (src, dst) = bytes.split_at_mut(start * 4);
+        super::frame::expand_triplets::<true>(&src[start * 3..i * 3], &mut dst[..count * 4]);
+        i = start;
+    }
     while i >= 4 {
         i -= 4;
         let mut bgra = [[0u8; 4]; 4];
@@ -67,7 +76,7 @@ fn expand_rgb(bytes: &mut [u8]) {
 
 #[test]
 fn rgb_expansion_preserves_odd_tails() {
-    for count in 0..100 {
+    for count in (0..260).chain([1023, 1024, 1025, 4097]) {
         let mut bytes: Vec<_> = (0..count * 4).map(|i| (i % 251) as u8).collect();
         let expected: Vec<_> = bytes[..count * 3]
             .as_chunks::<3>()

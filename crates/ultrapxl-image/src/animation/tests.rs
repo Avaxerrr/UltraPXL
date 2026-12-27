@@ -79,7 +79,7 @@ fn gif_without_netscape_extension_plays_once() {
 
 #[test]
 fn gif_transparency_preserves_prior_pixels_across_an_odd_width_row() {
-    let mut canvas = Canvas::new(37, 1).unwrap();
+    let mut canvas = Canvas::new(37, 1, 1).unwrap();
     let mut expected = Vec::new();
     for i in 0..37u8 {
         let prior = [i, 20, 30, 255];
@@ -96,7 +96,7 @@ fn gif_transparency_preserves_prior_pixels_across_an_odd_width_row() {
         dispose_op: DisposeOp::None,
         ..Default::default()
     };
-    let frame = canvas.compose(fc, Source::Gif, 37 * 4).unwrap();
+    let frame = canvas.compose(fc, Source::Gif).unwrap();
     assert_eq!(frame.image.pixels, expected);
     assert_eq!(canvas.background.pixels, expected);
 }
@@ -210,6 +210,41 @@ fn rejects_oversized_canvas_and_propagates_late_codec_errors() {
         let mut anim = anim.unwrap().unwrap();
         assert!(anim.next_frame().unwrap().is_some());
         assert!(anim.next_frame().is_err());
+    });
+}
+
+#[test]
+fn apng_rgb_rows_replace_only_the_middle_band() {
+    let mut bytes = vec![];
+    {
+        let mut encoder = png::Encoder::new(&mut bytes, 37, 4);
+        encoder.set_color(ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_animated(2, 1).unwrap();
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[1, 2, 3].repeat(37 * 4)).unwrap();
+        writer.set_frame_dimension(37, 2).unwrap();
+        writer.set_frame_position(0, 1).unwrap();
+        let rows = [[4, 5, 6].repeat(37), [7, 8, 9].repeat(37)].concat();
+        writer.write_image_data(&rows).unwrap();
+        writer.finish().unwrap();
+    }
+    with_stream(&bytes, |anim| {
+        let mut anim = anim.unwrap().unwrap();
+        let first = anim.next_frame().unwrap().unwrap();
+        let next = anim.next_frame().unwrap().unwrap();
+        assert_eq!(first.image.pixels, [3, 2, 1, 255].repeat(37 * 4));
+        let expected = [
+            [3, 2, 1, 255],
+            [6, 5, 4, 255],
+            [9, 8, 7, 255],
+            [3, 2, 1, 255],
+        ];
+        assert_eq!(
+            next.image.pixels,
+            expected.map(|row| row.repeat(37)).concat()
+        );
+        assert!(anim.next_frame().unwrap().is_none());
     });
 }
 
