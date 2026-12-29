@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     commands::audio::PRESETS,
-    prefs::{AfterVideo, CaptionStyle, Listening, Playback},
+    prefs::{AfterVideo, CaptionStyle, Listening, Playback, VideoHdr},
     ui::adjustment::Kind,
 };
 const ENDINGS: [AfterVideo; 3] = [AfterVideo::Stop, AfterVideo::Next, AfterVideo::RepeatFolder];
@@ -36,6 +36,7 @@ pub(super) fn init(hwnd: HWND, s: &Settings) {
             DECODER,
             &["Automatic (hardware preferred)", "Software only"][..],
         ),
+        (VIDEO_HDR, &["Automatic", "Off", "HDR passthrough"]),
         (AFTER, &["Stop", "Play next video", "Repeat folder"]),
         (REPEAT, &["Off", "One track", "Queue"]),
         (GAIN, &["Off", "Track", "Album"]),
@@ -77,6 +78,7 @@ pub(super) fn video(h: HWND, p: Playback) {
     check(h, MILLI, p.precise);
     check(h, RESUME, p.remember);
     choose(h, DECODER, p.software as usize);
+    choose(h, VIDEO_HDR, p.hdr as usize);
     choose(h, AFTER, p.after as usize);
     choose(h, CAPTION, p.captions.style as usize);
 }
@@ -163,6 +165,10 @@ pub(super) fn collect(h: HWND, s: &mut Settings) -> Result<(), Error> {
     v.precise = checked(h, MILLI);
     v.remember = checked(h, RESUME);
     v.software = index(h, DECODER) == 1;
+    v.hdr = VideoHdr::ALL
+        .get(index(h, VIDEO_HDR))
+        .copied()
+        .unwrap_or_default();
     v.after = ENDINGS.get(index(h, AFTER)).copied().unwrap_or_default();
     v.captions.style = CaptionStyle::ALL
         .get(index(h, CAPTION))

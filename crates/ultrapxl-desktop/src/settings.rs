@@ -97,6 +97,7 @@ const AFTER: i32 = 307;
 const MILLI: i32 = 308;
 const RESUME: i32 = 309;
 const AUTOPLAY: i32 = 310;
+const VIDEO_HDR: i32 = 311;
 const A_RATE: i32 = 400;
 const A_SKIP: i32 = 401;
 const A_VOLUME: i32 = 402;
@@ -112,8 +113,8 @@ const REMEMBER: i32 = 411;
 const BAND: i32 = 420;
 const LAST_BAND: i32 = 429;
 const LISTS: &[i32] = &[
-    SORT, SPEED, RAW_MODE, ZOOM, ACTION, KEY, SCOPE, STARTUP, DECODER, CAPTION, AFTER, FADE,
-    REPEAT, GAIN, EQ, SCRUB, FORMAT, STORAGE, OPEN_PHOTO, OPEN_VIDEO, OPEN_AUDIO,
+    SORT, SPEED, RAW_MODE, ZOOM, ACTION, KEY, SCOPE, STARTUP, DECODER, VIDEO_HDR, CAPTION, AFTER,
+    FADE, REPEAT, GAIN, EQ, SCRUB, FORMAT, STORAGE, OPEN_PHOTO, OPEN_VIDEO, OPEN_AUDIO,
 ];
 fn is_edit(id: i32) -> bool {
     matches!(
@@ -127,7 +128,7 @@ fn section(id: i32) -> Option<i32> {
         DARK | TOP | SYSTEM | STARTUP | MIXED | MEMORY | STORAGE => GENERAL,
         GRID | STRIP | WHEEL | SORT | DESC | SPEED | INTERVAL | KEEP | LOOP | ZOOM => PHOTOS,
         RAW_PREVIEW | RAW_CACHE | RAW_GPU | RAW_MODE => PERFORMANCE,
-        V_RATE..=AUTOPLAY => VIDEO,
+        V_RATE..=VIDEO_HDR => VIDEO,
         A_RATE..=LAST_BAND => AUDIO,
         SCOPE | KEY | ACTION | CTRL | SHIFT => SHORTCUTS,
         DEFAULTS | FORMAT | TYPES => FILES,
@@ -186,6 +187,9 @@ fn guidance(page: i32) -> &'static str {
             "Fix playback problems\n",
             "Automatic uses hardware decoding when possible. Try Software only if you see glitches. ",
             "Software decoding can use more CPU.\n\n",
+            "HDR processing\n",
+            "Automatic fits highlights to your screen. Off shows the original HDR levels as SDR, which can look flat. ",
+            "HDR passthrough sends HDR to Windows when HDR is active on this display. Otherwise it uses Automatic.\n\n",
             "Adjust subtitles\n",
             "A size of 125% makes text a quarter larger. Subtitles stored as pictures may ignore size and style changes.",
         ),
@@ -956,6 +960,8 @@ mod tests {
             assert_eq!(policy.audio, Reuse::Recent);
             assert!(!policy.focus);
             check(h, MIXED, true);
+            assert_eq!(index(h, VIDEO_HDR), 0);
+            choose(h, VIDEO_HDR, 2);
             check(h, AUTOPLAY, false);
             SetDlgItemTextW(h, V_RATE, wide("1,25").as_ptr());
             SetDlgItemInt(h, V_SKIP, 1000, 0);
@@ -982,6 +988,13 @@ mod tests {
             SendMessageW(h, WM_COMMAND, RESET as usize, 0);
             let reset = collect(h, edit.settings).unwrap();
             assert_eq!(s.playback, reset.playback);
+            assert_eq!(s.playback.hdr, crate::prefs::VideoHdr::Passthrough);
+            page(h, VIDEO);
+            SendMessageW(h, WM_COMMAND, RESET as usize, 0);
+            assert_eq!(
+                collect(h, edit.settings).unwrap().playback.hdr,
+                crate::prefs::VideoHdr::Automatic
+            );
             assert_eq!(reset.listening.scrub_ms, 90);
             assert_eq!(reset.listening.bands, [0; 10]);
             assert!(reset.listening.mixed);

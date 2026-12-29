@@ -3,8 +3,11 @@ use super::*;
 use crate::runtime::video::capture::{Capture, Output};
 use crate::{
     commands::Transport,
-    prefs::{AfterVideo, Playback, Positions},
-    runtime::video::{Event, Session, preview::Openings},
+    prefs::{AfterVideo, Playback, Positions, VideoHdr},
+    runtime::video::{
+        Event, HDR_OFF, PROFILE_5_OFF, Session, TRANSFER, dolby_profile, hdr_format,
+        preview::Openings,
+    },
 };
 use serde_json::{Value, json};
 mod options;
@@ -72,6 +75,14 @@ struct Scrub {
     coarse: bool,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum HdrOutput {
+    #[default]
+    Automatic,
+    Off(&'static str),
+    Passthrough,
+}
+
 #[derive(Default)]
 pub(super) struct Movie {
     picture: picture::Picture,
@@ -89,6 +100,9 @@ pub(super) struct Movie {
     advance_on_end: bool,
     pending_next: bool,
     decoder_pending: bool,
+    requested_hdr: VideoHdr,
+    applied_hdr: HdrOutput,
+    sdr_output: bool,
     sparse_keyframes: bool,
 }
 impl Movie {
@@ -240,6 +254,46 @@ impl Movie {
             self.request_preview(false);
         }
     }
+    fn dolby_profile(&self) -> Option<u64> {
+        selected_track(&self.properties["track-list"], "video").and_then(dolby_profile)
+    }
+
+    // The player resets both options at each file boundary. A fresh Movie
+    // therefore always starts with automatic output, even in a warm session.
+    fn apply_hdr(&mut self) -> bool {
+        let mode = match self.requested_hdr {
+            _ if hdr_format(&self.properties[TRANSFER]).is_none() => HdrOutput::Automatic,
+            VideoHdr::Automatic => HdrOutput::Automatic,
+            VideoHdr::Passthrough => HdrOutput::Passthrough,
+            VideoHdr::Off if self.dolby_profile() == Some(5) => HdrOutput::Off(PROFILE_5_OFF),
+            VideoHdr::Off => HdrOutput::Off(HDR_OFF),
+        };
+        let old = self.applied_hdr;
+        if old == mode {
+            return false;
+        }
+        self.applied_hdr = mode;
+        if old == HdrOutput::Passthrough || mode == HdrOutput::Passthrough {
+            self.set(
+                "target-colorspace-hint-mode",
+                if mode == HdrOutput::Passthrough {
+                    "source"
+                } else {
+                    "target"
+                },
+            );
+        }
+        // Retag the decoded HDR levels for display only. Clipping highlights
+        // still performs a transfer conversion and does not preserve levels.
+        let filter = match (old, mode) {
+            (_, HdrOutput::Off(filter)) => filter,
+            (HdrOutput::Off(_), _) => "",
+            _ => return false,
+        };
+        self.send(json!(["vf", "set", filter]));
+        true
+    }
+
     fn message(&mut self, v: Value) -> Result<(), &'static str> {
         if v["request_id"] == 543 {
             if v["error"] != "success"
@@ -268,6 +322,11 @@ impl Movie {
                 if selected_track(&self.properties["track-list"], "video").is_none() {
                     return Err("No playable video track.");
                 }
+                // Changing the format filter re-renders the paused first frame.
+                // Keep the child hidden until mpv confirms that restart.
+                if self.apply_hdr() {
+                    return Ok(());
+                }
                 self.status.ready = true;
                 self.status.opening = None;
                 if self.decoder_pending {
@@ -280,7 +339,7 @@ impl Movie {
                 if self.status.looping {
                     self.set("loop-file", "inf");
                 }
-                self.restore_position();
+                self.opening_feedback(true);
                 self.pause(self.status.paused);
             }
             return Ok(());
@@ -322,12 +381,20 @@ impl Movie {
                     }
                 }
                 self.properties[name] = data.clone();
+                if self.status.ready
+                    && ((name == TRANSFER && data.is_string())
+                        || (name == "track-list"
+                            && selected_track(data, "video").is_some()
+                            && self.properties[TRANSFER].is_string()))
+                {
+                    self.apply_hdr();
+                }
                 if name == "audio-params" && self.status.ready && !data.is_null() {
                     self.gain();
                 }
                 if name == "duration" {
                     self.status.duration = data.as_f64().unwrap_or_default().max(0.);
-                    self.restore_position();
+                    self.opening_feedback(false);
                 }
                 if name == "track-list" {
                     self.status.tracks = data
@@ -368,14 +435,34 @@ impl Movie {
         }
         Ok(())
     }
-    fn restore_position(&mut self) {
-        if self.status.ready
+    // A seek, a loop or an HDR filter change can all restart playback.
+    // Announce the source only at the first visible frame of each movie.
+    fn opening_feedback(&mut self, first_frame: bool) {
+        let resumed = if self.status.ready
             && self.status.duration > 0.
             && let Some(time) = self.resume_at.take()
             && time < self.status.duration - 3.
         {
             self.seek(time);
-            self.feedback("Resumed   ·   0 to restart");
+            true
+        } else {
+            false
+        };
+        const RESUMED: &str = "Resumed   ·   0 to restart";
+        if first_frame && hdr_format(&self.properties[TRANSFER]).is_some() {
+            let mut text = match self.applied_hdr {
+                HdrOutput::Off(_) => "HDR video · Tone mapping off",
+                HdrOutput::Automatic => "HDR video · Adjusted for your display",
+                HdrOutput::Passthrough => "HDR video · Passthrough requested",
+            }
+            .to_owned();
+            if resumed {
+                text.push('\n');
+                text.push_str(RESUMED);
+            }
+            self.send(json!(["show-text", text, 1500]));
+        } else if resumed {
+            self.feedback(RESUMED);
         }
     }
     fn metadata(&mut self) {
@@ -386,6 +473,13 @@ impl Movie {
         }
         if let Some((w, h)) = self.display_dimensions() {
             rows.push(("Dimensions", format!("{w} × {h}")));
+        }
+        if let Some(format) = hdr_format(&p[TRANSFER]) {
+            let source = self.dolby_profile().map_or_else(
+                || format.to_owned(),
+                |profile| format!("Dolby Vision (profile {profile})"),
+            );
+            rows.push(("HDR source", source));
         }
         if let Some(fps) = p["container-fps"].as_f64() {
             rows.push(("Frame rate", format!("{fps:.2} fps")));
@@ -578,6 +672,7 @@ impl Viewer {
         self.video_rate = playback.rate;
         self.caption_prefs = playback.captions;
         self.software_video = playback.software;
+        self.allow_hdr_preview = playback.hdr == VideoHdr::Off;
         self.configure_time(playback.skip, playback.precise);
         self.positions = playback.remember.then(Positions::load);
     }
@@ -595,6 +690,21 @@ impl Viewer {
         self.autoplay = new.autoplay;
         self.video_rate = new.rate;
         self.software_video = new.software;
+        let allow_hdr = new.hdr == VideoHdr::Off;
+        if self.allow_hdr_preview != allow_hdr {
+            // Cancel in-flight decodes too. A frame prepared for Off must
+            // never be shown before mapped or passthrough playback.
+            self.allow_hdr_preview = allow_hdr;
+            self.video_openings = None;
+            if let Some(movie) = &mut self.movie {
+                movie.status.opening = None;
+            }
+            if self.video().is_some_and(|s| !s.ready) {
+                self.prepare_video_opening();
+            } else {
+                self.prepare_video_neighbors();
+            }
+        }
         self.caption_prefs = new.captions;
         if let Some(m) = &mut self.movie {
             if old.volume != new.volume || old.muted != new.muted {
@@ -737,10 +847,16 @@ impl Viewer {
             return;
         }
         if self.video_openings.is_none() {
-            self.video_openings = Openings::start(self.window);
+            self.video_openings = Openings::start(self.window, self.allow_hdr_preview);
         }
         if let Some(openings) = &mut self.video_openings {
-            openings.prepare(paths);
+            // Cold startup overlaps swap-chain creation. Presentation still
+            // requires a confirmed SDR output. Skip work on known HDR outputs.
+            let map_hdr = self
+                .movie
+                .as_ref()
+                .is_none_or(|m| !m.status.ready || m.sdr_output);
+            openings.prepare(paths, map_hdr);
         }
     }
     pub(super) fn prepare_video_opening(&mut self) {
@@ -782,6 +898,32 @@ impl Viewer {
             .collect();
         self.prepare_openings(paths);
     }
+    pub(crate) fn video_preview_output(&mut self, sdr: bool) {
+        if let Some(m) = &mut self.movie {
+            if m.sdr_output && !sdr && !self.allow_hdr_preview && m.status.opening.is_some() {
+                // Revalidate on a monitor change. Only ordinary SDR pictures
+                // are usable when the new output has no confirmed SDR target.
+                m.status.opening = self
+                    .video_openings
+                    .as_ref()
+                    .and_then(|cache| cache.visible(self.gallery.current()?, m.revision?, false));
+            }
+            m.sdr_output = sdr;
+        }
+    }
+
+    pub(crate) fn video_hdr(&mut self, preference: VideoHdr, hdr_output: bool) {
+        if let Some(movie) = &mut self.movie {
+            movie.requested_hdr = match preference {
+                VideoHdr::Passthrough if !hdr_output => VideoHdr::Automatic,
+                mode => mode,
+            };
+            if movie.status.ready {
+                movie.apply_hdr();
+            }
+        }
+    }
+
     pub fn video_progress(&mut self) -> bool {
         if let Some(m) = &mut self.movie
             && !m.status.ready
@@ -797,7 +939,12 @@ impl Viewer {
             && let Some(path) = self.gallery.current()
         {
             if let Some(mut session) = m.parked.take()
-                && session.replace(path)
+                && session.replace(
+                    path,
+                    self.video_openings
+                        .as_ref()
+                        .and_then(|c| c.hdr_revision(path)),
+                )
             {
                 m.session = Some(session);
                 return;
@@ -828,10 +975,15 @@ impl Viewer {
         let ready = m.status.ready;
         let mut changed = false;
         while let Some(event) = m.session.as_ref().and_then(Session::next) {
-            changed = true;
+            // Opening produces a burst of metadata before the first frame.
+            // Repainting the empty canvas can block that frame on a present.
+            changed = ready;
             let result = match event {
-                Event::Opened(rev) => {
+                Event::Opened { rev, hdr_off } => {
                     m.revision = Some(rev);
+                    if hdr_off {
+                        m.applied_hdr = HdrOutput::Off(HDR_OFF);
+                    }
                     if !self.playing
                         && let Some(positions) = &self.positions
                     {
@@ -848,13 +1000,14 @@ impl Viewer {
             }
         }
         if !ready && m.status.ready {
+            changed = true;
             self.prepare_video_neighbors();
         } else if !m.status.ready
             && m.status.opening.is_none()
             && m.resume_at.is_none()
             && let (Some(cache), Some(rev), Some(path)) =
                 (&self.video_openings, m.revision, self.gallery.current())
-            && let Some(frame) = cache.get(path, rev)
+            && let Some(frame) = cache.visible(path, rev, m.sdr_output)
         {
             m.status.opening = Some(frame);
             changed = true;
@@ -978,6 +1131,202 @@ mod tests {
         v.fail_video("Broken movie");
         assert!(v.video().unwrap().opening.is_none());
     }
+    #[test]
+    fn hdr_opening_waits_for_the_filtered_frame_and_live_modes_follow_the_display() {
+        for transfer in ["pq", "hlg", "bt.1886", "srgb"] {
+            let mut viewer = movie_gallery();
+            viewer.video_hdr(VideoHdr::Off, false);
+            let (session, commands) = Session::record_commands();
+            let m = viewer.movie.as_mut().unwrap();
+            m.session = Some(session);
+            m.message(json!({"name":"track-list","data":[{"type":"video","selected":true}]}))
+                .unwrap();
+            m.message(json!({"name":TRANSFER,"data":transfer})).unwrap();
+            let restart = json!({"event":"playback-restart"});
+            m.message(restart.clone()).unwrap();
+            let hdr = matches!(transfer, "pq" | "hlg");
+            if hdr {
+                assert!(!m.status.ready);
+                let filter = commands.try_recv().unwrap();
+                assert_eq!(
+                    filter,
+                    json!([
+                        "vf",
+                        "set",
+                        "format=dolbyvision=no:hdr10plus=no,format=gamma=bt.1886:primaries=bt.709"
+                    ])
+                );
+                m.message(restart).unwrap();
+            }
+            assert!(m.status.ready);
+            let opened: Vec<_> = commands.try_iter().collect();
+            assert!(!opened.iter().any(|c| c[0] == "vf"));
+            let messages: Vec<_> = opened.into_iter().filter(|c| c[0] == "show-text").collect();
+            if hdr {
+                let format = transfer.to_uppercase();
+                assert_eq!(
+                    messages,
+                    [json!(["show-text", "HDR video · Tone mapping off", 1500])]
+                );
+                assert!(m.rows.contains(&("HDR source", format)));
+            } else {
+                assert!(messages.is_empty());
+            }
+            m.message(json!({"event":"playback-restart"})).unwrap();
+            assert!(commands.try_recv().is_err());
+            viewer.video_hdr(VideoHdr::Passthrough, false);
+            if hdr {
+                assert_eq!(commands.try_recv().unwrap(), json!(["vf", "set", ""]));
+            }
+            assert!(commands.try_recv().is_err());
+            for (active, hint) in [(true, "source"), (false, "target")] {
+                viewer.video_hdr(VideoHdr::Passthrough, active);
+                viewer.video_hdr(VideoHdr::Passthrough, active);
+                if hdr {
+                    assert_eq!(
+                        commands.try_recv().unwrap(),
+                        json!(["set_property", "target-colorspace-hint-mode", hint])
+                    );
+                }
+                assert!(commands.try_recv().is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn opening_metadata_waits_for_a_visible_change_before_repainting() {
+        let mut viewer = movie_gallery();
+        let (session, events) = Session::with_events();
+        viewer.movie.as_mut().unwrap().session = Some(session);
+        let send = |v| events.send((0, Event::Message(v))).unwrap();
+        send(json!({"name":"track-list","data":[{"type":"video","selected":true}]}));
+        send(json!({"name":TRANSFER,"data":"pq"}));
+        assert!(!viewer.video_events());
+        send(json!({"event":"playback-restart"}));
+        assert!(viewer.video_events());
+        assert!(viewer.video().unwrap().ready);
+        send(json!({"name":"time-pos","data":0.25}));
+        assert!(viewer.video_events());
+        assert!(!viewer.video_events());
+    }
+
+    #[test]
+    fn profile_five_keeps_its_color_matrix_in_off_mode() {
+        let (session, commands) = Session::record_commands();
+        let mut movie = Movie {
+            session: Some(session),
+            requested_hdr: VideoHdr::Off,
+            ..Default::default()
+        };
+        let track = |profile| {
+            json!({"name":"track-list","data":[
+                {"type":"video","selected":false,"dolby-vision-profile":8},
+                {"type":"video","selected":true,"dolby-vision-profile":profile}
+            ]})
+        };
+        let restart = json!({"event":"playback-restart"});
+        movie.message(track(5)).unwrap();
+        movie.message(json!({"name":TRANSFER,"data":"pq"})).unwrap();
+        movie.message(restart.clone()).unwrap();
+        assert!(!movie.status.ready);
+        assert_eq!(
+            commands.try_recv().unwrap(),
+            json!(["vf", "set", "format=gamma=bt.1886:primaries=bt.709"])
+        );
+        movie.message(restart).unwrap();
+        assert!(movie.status.ready);
+        assert!(
+            movie
+                .rows
+                .contains(&("HDR source", "Dolby Vision (profile 5)".into()))
+        );
+        assert!(!commands.try_iter().any(|cmd| cmd[0] == "vf"));
+        movie.message(track(8)).unwrap();
+        assert_eq!(commands.try_recv().unwrap(), json!(["vf", "set", HDR_OFF]));
+        movie.message(track(5)).unwrap();
+        assert_eq!(
+            commands.try_recv().unwrap(),
+            json!(["vf", "set", PROFILE_5_OFF])
+        );
+        movie.requested_hdr = VideoHdr::Automatic;
+        assert!(movie.apply_hdr());
+        assert_eq!(commands.try_recv().unwrap(), json!(["vf", "set", ""]));
+    }
+
+    #[test]
+    fn cached_hdr_off_opens_on_the_first_render_and_rechecks_the_source() {
+        for (transfer, expected) in [("pq", true), ("hlg", true), ("bt.1886", false)] {
+            let (session, commands) = Session::record_commands();
+            let mut movie = Movie {
+                session: Some(session),
+                requested_hdr: VideoHdr::Off,
+                applied_hdr: HdrOutput::Off(HDR_OFF),
+                ..Default::default()
+            };
+            movie
+                .message(json!({"name":"track-list","data":[{"type":"video","selected":true}]}))
+                .unwrap();
+            movie
+                .message(json!({"name":TRANSFER,"data":transfer}))
+                .unwrap();
+            movie.message(json!({"event":"playback-restart"})).unwrap();
+            assert_eq!(movie.status.ready, expected);
+            if expected {
+                assert!(!commands.try_iter().any(|cmd| cmd[0] == "vf"));
+            } else {
+                assert_eq!(commands.try_recv().unwrap(), json!(["vf", "set", ""]));
+                movie.message(json!({"event":"playback-restart"})).unwrap();
+                assert!(movie.status.ready);
+            }
+        }
+    }
+
+    #[test]
+    fn hdr_resume_has_one_message_and_changing_processing_clears_the_opening() {
+        let mut v = movie_gallery();
+        let off = Playback {
+            hdr: VideoHdr::Off,
+            ..Playback::default()
+        };
+        v.load_playback(off);
+        assert!(v.allow_hdr_preview);
+        v.movie.as_mut().unwrap().status.opening = Some(Arc::new(
+            ultrapxl_image::Frame::from_rgb(1, 1, vec![0, 1, 2]).unwrap(),
+        ));
+        v.apply_playback(off, Playback::default());
+        assert!(!v.allow_hdr_preview);
+        let m = v.movie.as_mut().unwrap();
+        assert!(m.status.opening.is_none());
+        let (session, commands) = Session::record_commands();
+        m.session = Some(session);
+        m.resume_at = Some(4.);
+        m.message(json!({"name":"duration","data":30})).unwrap();
+        m.message(json!({"name":"track-list","data":[{
+            "type":"video","selected":true,"dolby-vision-profile":8
+        }]}))
+        .unwrap();
+        m.message(json!({"name":TRANSFER,"data":"pq"})).unwrap();
+        assert!(
+            m.rows
+                .contains(&("HDR source", "Dolby Vision (profile 8)".into()))
+        );
+        m.message(json!({"event":"playback-restart"})).unwrap();
+        m.message(json!({"name":"duration","data":30})).unwrap();
+        m.message(json!({"event":"playback-restart"})).unwrap();
+        let feedback: Vec<_> = commands
+            .try_iter()
+            .filter(|c| c[0] == "show-text")
+            .collect();
+        assert_eq!(
+            feedback,
+            [json!([
+                "show-text",
+                "HDR video · Adjusted for your display\nResumed   ·   0 to restart",
+                1500
+            ])]
+        );
+    }
+
     #[test]
     fn skip_and_time_settings_follow_selection_and_boost_is_session_only() {
         let mut v = movie_gallery();

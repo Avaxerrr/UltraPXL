@@ -36,6 +36,10 @@ foreach ($codec in @('libx264', 'libx265')) {
         New-SilentFixture -display_rotation $rotation -i $source -c copy (Join-Path $previews "$codec-$rotation.mp4")
     }
 }
+# Tagged HDR fixtures exercise mapped previews, output gating and warm HDR/SDR changes.
+foreach ($transfer in 'smpte2084','arib-std-b67') {
+    New-SilentFixture -f lavfi -i 'testsrc2=size=480x270:rate=10' -t 3 -threads 4 '-c:v' libx265 -preset ultrafast -pix_fmt yuv420p10le -color_primaries bt2020 -colorspace bt2020nc -color_trc $transfer (Join-Path $previews "$transfer.mp4")
+}
 $warm = (New-Item -ItemType Directory -Path (Join-Path $dir 'switch')).FullName
 foreach ($spec in @(
     'vp8.webm libvpx libvorbis', 'archive.mkv ffv1 flac', 'avc.mp4 libx264 ac3',

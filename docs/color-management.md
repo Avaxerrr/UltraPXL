@@ -36,6 +36,24 @@ Windows normally [exposes sRGB or no custom profile with Advanced Color active](
 
 This path clips colors outside the SDR working space. General wide-gamut ICC output, soft proofing and printer profile selection remain outside this preview.
 
+## HDR video playback
+
+[Video settings](interface.md#video-playback) apply to videos that mpv identifies as PQ or HLG. Ordinary opening pictures use a separate decoder that scales frames to 8-bit BGRA. Off can use these pictures for compatible HDR base layers because playback also bypasses HDR tone mapping. Dolby Vision Profile 5 waits for playback in Off mode. Switching into or out of Off discards cached opening pictures and cancels pending preview work. The small strip and seek thumbnails remain approximate.
+
+**Automatic** uses mpv’s display-aware defaults. On confirmed SDR outputs, Automatic and the SDR fallback for HDR passthrough can use a separate tone-mapped opening picture. A silent mpv instance renders through D3D11 software rendering with an 80-nit, gamma 2.2 SDR target. Its window capture is limited to 640 pixels on the long edge. Scaling and scene analysis can cause small differences from playback. Unmapped HDR previews are never substituted. Active HDR displays and unknown outputs wait for playback.
+
+This extra work is limited to local clips with at most 1920 × 1080 source pixels, at least eight available logical processors and a cache budget of at least 128 MiB. The cache still holds at most three pictures. The temporary renderer closes after extraction. See [HDR video checks](verification.md#hdr-video-checks) for timings and memory costs.
+
+**Off** normally removes Dolby Vision and HDR10+ metadata from the display pipeline. Removing Dolby Vision can restore the base layer’s HLG tags, so a second filter then sets BT.709 primaries and BT.1886 transfer for display. This lets you inspect the decoded levels and can look flat. A Dolby Vision track can report PQ during playback even when its base layer uses HLG.
+
+**Dolby Vision Profile 5** needs Dolby Vision processing to reconstruct colors. Off retains that conversion and applies the SDR display tags without HDR tone mapping. The scaled opening decoder cannot reproduce those colors, so the player skips its preview.
+
+When a nearby video has an HDR opening picture cached in Off mode, the playback worker checks the file revision before applying both filters at load time. On a miss it checks the decoded source and waits for the corrected frame before revealing playback. The filters are local to the file.
+
+**HDR passthrough** requests [source color metadata](https://mpv.io/manual/master/#options-target-colorspace-hint-mode) when the active Windows output reports HDR. The driver, Windows compositor and display still determine the final appearance.
+
+These choices leave SDR video playback, original files, photo processing and Quick Edit export settings unchanged.
+
 ## High precision inspection
 
 On an active HDR output, choose **Inspect → High precision on HDR display** from the right-click menu. The command opens an experimental fullscreen view. Escape exits fullscreen. Switching photos, starting comparison or changing display mode restores SDR. The viewer does not change Windows HDR settings. If the command reports an unavailable output, the ordinary color-managed frame stays usable.

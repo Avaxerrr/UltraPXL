@@ -115,6 +115,9 @@ impl Renderer {
             legacy: false,
         })
     }
+    pub fn sdr_output(&self) -> bool {
+        matches!(self.target.as_ref().map(|t|&t.backend),Some(Backend::Flip(c)) if c.sdr_output())
+    }
     pub fn hdr_output(&self) -> bool {
         matches!(self.target.as_ref().map(|t|&t.backend),Some(Backend::Flip(c)) if c.hdr_output())
     }

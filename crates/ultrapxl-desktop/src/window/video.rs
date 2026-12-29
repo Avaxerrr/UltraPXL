@@ -7,6 +7,17 @@ pub(super) struct Surface {
     hwnd: HWND,
     bounds: Option<[i32; 4]>,
 }
+pub(super) fn update_hdr(a: &mut App) {
+    let preference = a.prefs.playback.hdr;
+    if a.viewer.video().is_some() {
+        let active = preference == crate::prefs::VideoHdr::Passthrough && a.renderer.hdr_output();
+        a.viewer.video_hdr(preference, active);
+        if a.viewer.video().is_some_and(|v| !v.ready) {
+            a.viewer.video_preview_output(a.renderer.sdr_output());
+        }
+    }
+}
+
 pub(super) fn sync(parent: HWND) {
     let retired = with(|a| {
         if a.surface.as_ref().is_some_and(|s| {
@@ -39,6 +50,7 @@ pub(super) fn sync(parent: HWND) {
                 hwnd: reuse,
                 bounds: None,
             });
+            update_hdr(a);
             return Some(a.held.as_ref().is_some_and(hold::HeldKey::repeating));
         }
         None

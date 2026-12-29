@@ -110,6 +110,74 @@ A generated 31-minute stereo 96 kHz, 24-bit silent FLAC produced five waveform u
 
 Four alternating release trials per build compared `836613d` and the updated build on six JPEGs from 600 × 900 to 4096 × 3072 at 65 ms dwell. All eleven positions and dimensions matched in each round trip. Median subsequent wait plus Fit submission was 1.58 ms before and 1.53 ms after. Median peak total working set was 157.4 and 156.3 MiB. Individual idle captures measured 131.4 and 115.4 MiB. Fit and actual-pixel canvas captures of the 4096 × 3072 JPEG matched byte for byte, with no media children. Short local runs cannot establish a universal performance difference.
 
+## HDR video checks
+
+Compare the same silent 10-bit HEVC grayscale ramp tagged in turn as SDR BT.709, BT.2020 PQ and BT.2020 HLG. On a Windows SDR output with mpv af4a2cd749, the old scaled opening preview gave a green sample of 114/255 for the same patch on all three clips. Player window captures gave 116 for SDR, 72 for PQ and 106 for HLG under Automatic. The Off filter gave 116 for both HDR clips. These are digital samples from the player. They do not measure panel luminance.
+
+Test-Video checks the preview cache and changes between SDR, PQ and HLG in both directions. For an interactive check, disable **Play on open**, switch **HDR processing** while paused, and reopen the files. Automatic and HDR passthrough should never show an unprocessed HDR preview. On an SDR output, compare the tone-mapped opening with the first playback frame. On an HDR or unidentified output, wait for the player. Off allows a scaled HDR preview when the base layer has usable colors. Confirm that changing back to Automatic removes that preview and that the brief HDR label only appears once per opening, including when resuming a saved position. Check HDR passthrough on a physical HDR display with Windows HDR enabled, then move the window to an SDR output to check the automatic fallback. Physical HDR output remains unverified.
+
+### HDR opening preview comparison
+
+Two passes per local release build used the same four silent 960 × 540 10-bit HEVC ramps in SDR, PQ, HLG and SDR order. With HDR processing Off and playback paused, each pass moved forward and backward twice, allowing 700 ms between switches. The timer started at navigation input. The first-picture estimate used a sampled center patch of the preview or the appearance of the native playback surface, whichever came first. The playback column uses surface visibility. Neither includes physical display refresh. These are warm switches, excluding a cold launch.
+
+| Off mode | HDR switches | Median first picture | Median playback surface | Highest sampled working set per run | After 5 s idle |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| HDR previews withheld | 16 | 54.4 ms | 54.4 ms | 232 / 225 MiB | 205 / 201 MiB |
+| Previews enabled, before adding the label | 8 | 19.7 ms | 44.0 ms | 296 MiB | 260 MiB |
+| Previews and HDR label | 16 | 25.1 ms | 40.8 ms | 279 / 238 MiB | 249 / 211 MiB |
+
+The final preview arrived before playback on 14 of 16 HDR switches. The slowest playback surface took 124 ms versus 79 ms previously. The working set includes the viewer and its child processes, sampled after switches. The preview cache still holds at most three pictures. Seven patches of a PQ color-bar clip differed by at most 3 of 255 per channel between the scaled preview and Off playback. These earlier builds withheld HDR previews in Automatic and passthrough. Test the upper-left processing message on open and reversal, with and without a saved position, and check that seeking does not repeat it.
+
+### Dolby Vision and cached HDR playback
+
+Eleven portrait HEVC Dolby Vision profile 8 clips had an HLG-compatible base layer. mpv reported PQ for all eleven. With the original single filter, disabling Dolby Vision restored HLG on output, so the renderer still tone-mapped the picture. After separating metadata removal from retagging, all eleven reported BT.1886 with processing Off, both paused and playing. Returning to Automatic restored PQ. A plain HLG clip also switched correctly. On an SDR display, downsampling the opening picture and player capture to 27 × 48 pixels gave mean absolute RGB differences of 5.0–6.4 levels out of 255 per Dolby Vision clip before the fix and 1.1–1.7 after it. The plain HLG clip measured 1.1 in both cases.
+
+Two runs per release build used the same four Dolby Vision videos with processing Off. Each run moved forward and back twice, pausing 480 ms between inputs. The builds differed in whether playback used the cached transfer at load time. All 12 switches per run followed the selected order. Timings use the first-picture and surface checks above. Memory samples include child processes.
+
+| Off mode | Median first picture per run | Median playback surface per run | Highest sampled working set | After 5 s idle |
+| --- | ---: | ---: | ---: | ---: |
+| Apply the fix after decoding | 19.2 / 21.7 ms | 42.1 / 44.8 ms | 315 / 326 MiB | 254 / 251 MiB |
+| Apply the fix when loading a verified HDR neighbor | 21.4 / 19.8 ms | 30.5 / 30.2 ms | 384 / 325 MiB | 295 / 254 MiB |
+
+Playback became ready sooner. The first-picture times overlapped. The first run of the cached build used more memory, and its slowest switch took 73 ms. Three separate launches with a warm shader cache showed the first picture in 234–236 ms and the player surface in 310–328 ms. The optimization requires a matching cached file revision, so it does not accelerate a fresh launch. The real-player tests also check that a mismatched revision leaves HLG alone and a matching PQ entry reaches BT.1886 before the first restart.
+
+A final forward and reverse pass through all twelve files preserved order in Off and Automatic. With Off, median first picture and playback surface times were 22 and 41 ms. Automatic waited for playback, with a median of 36 ms. In a separate launch after clearing only the test profile’s shader cache, the preview appeared at 235 ms and the playback surface at 604 ms. The next two launches showed previews at 245 and 225 ms and playback at 319 and 306 ms. First launches can vary substantially with system load and runtime setup.
+
+### Profile 5 and first-frame checks
+
+Compare Dolby’s [Profile 5](https://ott.dolby.com/OnDelKits/DolbyVision_OSS_Media_Kit/clear/color_pattern_24_dvhe_05_1920x1080.mp4) and [Profile 8.1](https://ott.dolby.com/OnDelKits/DolbyVision_OSS_Media_Kit/clear/color_pattern_24_dvhe_081_1920x1080.mp4) patterns paused, switching back and forth with processing Off. Profile 5 formerly showed pink in place of red and a yellow cast in the neutral background, including in the preview. Keeping the Dolby Vision matrix with BT.1886 output restored the color groups. A background patch changed from RGB (24, 18, 0) to (40, 40, 41). The incompatible preview no longer appeared on three reversals each with hardware and software decoding. Profile 8.1 retained its original colors. Changing modes while paused preserved the playback surface. Check the selected profile in Info and toggle Automatic while paused.
+
+A separate libplacebo filter in the silent preview decoder took 522–771 ms to reach playback restart on the two patterns and two synthetic ramps. Its mapped pattern images differed from the main renderer by up to 20 levels out of 255 per channel after area scaling to 96 × 54. That experiment was excluded. Those builds still waited for the playback renderer in Automatic and passthrough.
+
+Two alternating passes per release build used the same 12 HDR files in both directions, with 240 ms between switches. Each pass measured input to a visible player surface over 22 ordered transitions, without polling image pixels. The second build deferred metadata-only redraws during opening. The display was SDR, so selecting passthrough exercised the Automatic fallback.
+
+| Mode | Median before, ms | Median after, ms | Highest sampled working set before / after | Idle after 850 ms before / after |
+| --- | ---: | ---: | ---: | ---: |
+| Automatic | 31.5, 34.4 | 30.9, 30.3 | 296 / 296 MiB | 256 / 256 MiB |
+| Passthrough fallback | 33.6, 32.9 | 30.3, 30.2 | 265 / 268 MiB | 230 / 233 MiB |
+| Off | 29.1, 32.5 | 25.3, 29.8 | 382 / 380 MiB | 265 / 264 MiB |
+
+In a separate comparison, retaining the last three deliberately withheld file revisions reduced distinct child processes observed during navigation from 43 to 29 on both passes in Automatic and passthrough fallback. No frames are stored for these entries. Median playback times overlapped at 30–33 ms. Sampled working sets peaked at 265 MiB before and 296 MiB after, with idle samples of 230 and 257 MiB at most. These short runs measure work avoided and do not establish a consistent memory or latency gain from remembering exclusions.
+
+The combined build followed the same 12 files in both directions with 290 ms between inputs. Median first picture and playback surface times were 23 and 35 ms with Off. Automatic showed playback at a median of 37 ms. Its slowest switch took 134 ms. This check ran during a release test build and includes background load. Neither timing represents a guarantee.
+
+### Tone-mapped opening pictures on SDR displays
+
+The following comparison used the same Windows SDR output, saved optimized builds, muted and paused playback, and a warm shader cache. Automatic used the same playback settings in both builds. The new build also prepared [a small SDR rendering](color-management.md#hdr-video-playback) of eligible local HDR files. The timer stopped at the first sampled picture or a visible playback surface, whichever came first. The surface time is recorded separately. These estimates exclude physical display latency.
+
+| Automatic, median per run | Earlier first picture and playback | New first picture | New playback surface |
+| --- | ---: | ---: | ---: |
+| Launch, H.264 HLG | 275 ms | 259 ms | 308 ms |
+| Launch, rotated HEVC Dolby Vision 8.4 | 294 ms | 260 ms | 304 ms |
+| Next and Previous, run 1 | 39.3 ms | 19.3 ms | 31.8 ms |
+| Next and Previous, run 2 | 38.0 ms | 18.7 ms | 34.0 ms |
+
+Each launch row used six fresh processes per build in alternating pairs. The preview competed with playback during startup. Even though the picture appeared earlier, the player surface appeared 10–33 ms later. The first launch with an empty shader cache can take much longer. Two passes per build navigated the same 12 portrait clips forward and back, pausing 250 ms between switches after the first step. All 44 selections per build stayed in order. The mapped preview appeared before playback on 43 of 44 switches. A separate memory pass sampled the viewer and its children during navigation at roughly 12 ms intervals. The highest observed working set rose from 333 to 379 MiB. After five seconds idle the samples were 219 and 220 MiB. Peaks can vary with sampling and concurrent work.
+
+A separate pass with 550 ms dwell compared 589 positions per preview with the paused player on all 12 clips. Mean absolute RGB differences ranged from 1.6 to 3.0 levels out of 255 per clip. The mean signed difference stayed within 1.2 levels. PQ and HLG ramps and Dolby Vision Profile 5 and 8.1 patterns also showed mapped previews on the SDR output. Reduced detail can be visible before playback. This does not establish a pixel match or validate an active HDR monitor.
+
+With muted autoplay enabled, 22 rapid selections per mode followed the same forward and reverse order in Automatic, Off and passthrough fallback. This check verified the selected title after each input and a visible player at the turnaround and end. It did not require every intermediate video to finish loading. Run the playback test with the viewer’s per-monitor DPI awareness so a scaled desktop does not enlarge the hidden preview window.
+
 ## Local video playback
 
 The Windows x64 development build passed 254 standard tests in each profile, formatting and Clippy. The release viewer and the earlier extracted portable build passed the native 48-step held-key check at 65, 100 and 150 ms, photo input and feature checks. Isolated installation and removal passed with and without the video folder. The ZIP includes the setup script, with the third-party executable downloaded separately.

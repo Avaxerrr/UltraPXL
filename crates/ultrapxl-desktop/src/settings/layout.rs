@@ -215,21 +215,23 @@ pub(super) fn dialog() -> Vec<u32> {
     );
 
     transport(&mut t, VIDEO, [V_RATE, V_SKIP, V_VOLUME, V_MUTE]);
-    t.label(VIDEO, [134, 105, 99, 12], "Video decoding");
-    t.list(DECODER, 239, 102, 188);
-    t.label(VIDEO, [134, 128, 99, 12], "When a video ends");
-    t.list(AFTER, 239, 125, 188);
-    t.check(AUTOPLAY, [130, 148, 98, 16], "Play on open");
-    t.check(MILLI, [230, 148, 101, 16], "Milliseconds");
-    t.check(RESUME, [333, 148, 96, 16], "Resume");
-    t.label(VIDEO, [134, 179, 99, 12], "Subtitle style");
-    t.list(CAPTION, 239, 176, 188);
-    t.label(VIDEO, [134, 202, 99, 12], "Subtitle size (%)");
-    t.edit(SIZE, 239, 200, 82);
-    t.label(VIDEO, [332, 202, 92, 12], "50 to 200%");
+    t.label(VIDEO, [134, 101, 99, 12], "Video decoding");
+    t.list(DECODER, 239, 98, 188);
+    t.label(VIDEO, [134, 123, 99, 12], "HDR processing");
+    t.list(VIDEO_HDR, 239, 120, 188);
+    t.label(VIDEO, [134, 145, 99, 12], "When a video ends");
+    t.list(AFTER, 239, 142, 188);
+    t.check(AUTOPLAY, [130, 163, 98, 16], "Play on open");
+    t.check(MILLI, [230, 163, 101, 16], "Milliseconds");
+    t.check(RESUME, [333, 163, 96, 16], "Resume");
+    t.label(VIDEO, [134, 187, 99, 12], "Subtitle style");
+    t.list(CAPTION, 239, 184, 188);
+    t.label(VIDEO, [134, 209, 99, 12], "Subtitle size (%)");
+    t.edit(SIZE, 239, 207, 82);
+    t.label(VIDEO, [332, 209, 92, 12], "50 to 200%");
     t.label(
         VIDEO,
-        [134, 226, 292, 18],
+        [134, 228, 292, 18],
         "Turning off Resume and saving clears all saved video positions.",
     );
 

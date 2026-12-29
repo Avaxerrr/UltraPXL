@@ -138,15 +138,24 @@ impl Chain {
         }
     }
 
-    pub(super) fn hdr_output(&self) -> bool {
+    fn output_color_space(&self) -> Option<DXGI_COLOR_SPACE_TYPE> {
         // SAFETY: the output is tied to this window's live swap chain.
         unsafe {
             self.swap
                 .GetContainingOutput()
                 .and_then(|o| o.cast::<IDXGIOutput6>())
                 .and_then(|o| o.GetDesc1())
-                .is_ok_and(|desc| desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
+                .ok()
+                .map(|desc| desc.ColorSpace)
         }
+    }
+
+    pub(super) fn sdr_output(&self) -> bool {
+        self.output_color_space() == Some(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709)
+    }
+
+    pub(super) fn hdr_output(&self) -> bool {
+        self.output_color_space() == Some(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
     }
 
     pub(super) fn resize(&mut self, size: D2D_SIZE_U, dpi: f32, linear: bool) -> Result<()> {

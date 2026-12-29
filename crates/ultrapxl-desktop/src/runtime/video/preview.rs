@@ -15,8 +15,40 @@ pub(crate) fn artwork(path: &Path, cancel: &Cancellation) -> Option<(Frame, Vec<
     Player::start(512)?.extract(path, Some(0.), cancel)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OpeningColor {
+    Sdr,
+    Hdr,
+    Withhold,
+}
+
+impl OpeningColor {
+    fn from_transfer(transfer: &Value, allow_hdr: bool) -> Option<Self> {
+        transfer.as_str()?;
+        Some(match (hdr_format(transfer), allow_hdr) {
+            (None, _) => Self::Sdr,
+            (Some(_), true) => Self::Hdr,
+            (Some(_), false) => Self::Withhold,
+        })
+    }
+
+    fn check_track(self, track: &Value) -> Option<Self> {
+        track.as_object()?;
+        Some(if dolby_profile(track) == Some(5) {
+            Self::Withhold
+        } else {
+            self
+        })
+    }
+}
+
 struct Player {
     side: usize,
+    // None for thumbnails. Opening pictures also need the source transfer.
+    opening_allows_hdr: Option<bool>,
+    opening_color: OpeningColor,
+    mapped_size: Option<(u32, u32)>,
+    mapped: bool,
     child: TrackedChild,
     ipc: File,
     path: PathBuf,
@@ -30,13 +62,39 @@ impl Drop for Player {
 
 impl Player {
     fn start(side: usize) -> Option<Self> {
+        Self::spawn(side, None)
+    }
+
+    fn spawn(side: usize, surface: Option<usize>) -> Option<Self> {
         let (ipc, client) = pipe().ok()?;
-        let filter = format!(
-            "--vf=lavfi=[scale={side}:{side}:force_original_aspect_ratio=decrease:reset_sar=1,format=bgra]"
-        );
+        let mut command = player_command().ok()?;
+        if let Some(hwnd) = surface {
+            if let Some(option) = crate::prefs::data_dir().as_deref().and_then(shader_cache) {
+                command.arg(option);
+            }
+            // Match mpv's SDR D3D11 window target. A "video" screenshot
+            // bypasses that mapping. WARP avoids starting a second hardware
+            // device, and the private scaled filter never affects playback.
+            command.arg(format!("--wid={hwnd}")).args([
+                "--vo=gpu-next",
+                "--gpu-context=d3d11",
+                "--gpu-sw=yes",
+                "--vf=lavfi=[scale=w='min(960,iw)':h='min(960,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1]",
+                "--d3d11-sync-interval=0",
+                "--d3d11-warp=yes",
+                "--hwdec=no",
+                "--target-peak=80",
+                "--target-trc=gamma2.2",
+                "--screenshot-high-bit-depth=no",
+                "--screenshot-png-compression=0",
+            ]);
+        } else {
+            command.args(["--vo=null", "--screenshot-png-compression=1"]).arg(format!(
+                "--vf=lavfi=[scale={side}:{side}:force_original_aspect_ratio=decrease:reset_sar=1,format=bgra]"
+            ));
+        }
         let child = TrackedChild::spawn(
-            player_command()
-                .ok()?
+            command
                 .stdin(Stdio::from(client))
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -44,7 +102,6 @@ impl Player {
                     "--input-ipc-client=fd://0",
                     "--idle=yes",
                     "--pause",
-                    "--vo=null",
                     "--no-audio",
                     "--no-sub",
                     "--no-autoload-files",
@@ -53,13 +110,15 @@ impl Player {
                     "--demuxer-max-bytes=4MiB",
                     "--demuxer-max-back-bytes=0",
                     "--screenshot-format=png",
-                    "--screenshot-png-compression=1",
-                ])
-                .arg(filter),
+                ]),
         )
         .ok()?;
         Some(Self {
             side,
+            opening_allows_hdr: None,
+            opening_color: OpeningColor::Sdr,
+            mapped_size: None,
+            mapped: surface.is_some(),
             child,
             ipc,
             path: PathBuf::new(),
@@ -88,9 +147,12 @@ impl Player {
         let mut snapshot = None;
         let mut pending = Vec::new();
         while cancel.current() && Instant::now() < deadline {
+            if self.mapped {
+                opening::pump();
+            }
             let n = available(&self.ipc).ok()?;
             if n == 0 {
-                std::thread::sleep(Duration::from_millis(3));
+                std::thread::sleep(Duration::from_millis(if self.mapped { 1 } else { 3 }));
                 continue;
             }
             let offset = pending.len();
@@ -109,11 +171,49 @@ impl Player {
                 match v["event"].as_str() {
                     Some("end-file") if v["reason"] != "stop" => return None,
                     Some("playback-restart") if snapshot.is_none() => {
+                        // A scaled BGRA preview has no HDR display mapping. Check
+                        // the source transfer before accepting it. Queue both IPC
+                        // requests together so an SDR opening needs no extra poll.
+                        if self.opening_allows_hdr.is_some() {
+                            writeln!(
+                                self.ipc,
+                                "{}",
+                                json!({"command":["get_property","video-params"],"request_id":1})
+                            )
+                            .ok()?;
+                        }
+                        if self.opening_allows_hdr == Some(true) {
+                            // The software scaler cannot reconstruct Profile 5
+                            // colors. Never cache it as a normal Off opening.
+                            writeln!(
+                                self.ipc,
+                                "{}",
+                                json!({"command":["get_property","current-tracks/video"],"request_id":2})
+                            )
+                            .ok()?;
+                        }
                         let (name, file) = output_pipe(capacity as u32, "png").ok()?;
-                        send(&mut self.ipc, json!(["screenshot-to-file", name, "video"])).ok()?;
+                        let kind = if self.mapped { "window" } else { "video" };
+                        send(&mut self.ipc, json!(["screenshot-to-file", name, kind])).ok()?;
                         snapshot = Some(file);
                     }
                     None if v["error"] != "success" => return None,
+                    None if v["request_id"] == 1 => {
+                        self.opening_color = OpeningColor::from_transfer(
+                            &v["data"]["gamma"],
+                            self.opening_allows_hdr?,
+                        )?;
+                        if self.opening_color == OpeningColor::Withhold {
+                            self.mapped_size = opening::mapped_size(&v["data"]);
+                            return None;
+                        }
+                    }
+                    None if v["request_id"] == 2 => {
+                        self.opening_color = self.opening_color.check_track(&v["data"])?;
+                        if self.opening_color == OpeningColor::Withhold {
+                            return None;
+                        }
+                    }
                     None if snapshot.is_some() => {
                         let mut file = snapshot.take()?;
                         let n = available(&file).ok()?;
@@ -281,6 +381,31 @@ fn target_ms(fraction: f64, duration: f64) -> u64 {
     let step = (duration * 1000. / 900.).clamp(40., 250.) as u64;
     let target = (fraction.clamp(0., 1.) * duration * 1000.) as u64;
     (target / step * step).min(((duration * 1000.) as u64).saturating_sub(1))
+}
+
+#[test]
+fn opening_colors_require_compatible_display_processing_and_base_layer() {
+    use OpeningColor::*;
+    assert_eq!(
+        OpeningColor::from_transfer(&json!("bt.1886"), false),
+        Some(Sdr)
+    );
+    assert_eq!(
+        OpeningColor::from_transfer(&json!("hlg"), false),
+        Some(Withhold)
+    );
+    assert_eq!(OpeningColor::from_transfer(&Value::Null, true), None);
+    let pq = OpeningColor::from_transfer(&json!("pq"), true).unwrap();
+    assert_eq!(
+        pq.check_track(&json!({"dolby-vision-profile":5})),
+        Some(Withhold)
+    );
+    assert_eq!(
+        pq.check_track(&json!({"dolby-vision-profile":8})),
+        Some(Hdr)
+    );
+    assert_eq!(pq.check_track(&json!({})), Some(Hdr));
+    assert_eq!(pq.check_track(&Value::Null), None);
 }
 
 #[test]

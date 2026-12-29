@@ -33,7 +33,7 @@ Press **Ctrl+,** from the welcome screen or viewer. During playback the dialog o
 | General | Follow Windows or choose a theme, stay on top, display RAM usage, restore the last window or open centered or maximized. Include audio in mixed folders on the next open. Choose manual project saving or automatic saving beside the source or in the local library. |
 | Photos | Set sorting, held-key speed, wheel behavior, zoom, transparency, thumbnails and slideshows. Sorting preserves the active playback queue until you reopen the folder. |
 | Performance | Choose how far to prepare RAW images ahead and how many threads HEIC, HEIF and AVIF can use. Control camera previews, the RAW disk cache and GPU RAW separately. |
-| Video | Set speed, seek step, volume, mute, automatic or software decoding, milliseconds, subtitle size and style. **Play on open** controls manual browsing. Choose separately whether to stop at the end, play the next video or repeat the folder. |
+| Video | Set speed, seek step, volume, mute, automatic or software decoding, HDR processing, milliseconds, subtitle size and style. **Play on open** controls manual browsing. Choose separately whether to stop at the end, play the next video or repeat the folder. |
 | Audio | Set speed, seek step, volume, mute, gapless transitions or crossfade, repeat, ReplayGain, ten EQ bands, spectrum and scrubbing. Choose a saved preset here or name one in the player. |
 | Window behavior | Choose which windows to reuse, whether to bring them forward and when video pauses or resumes music. |
 | Keyboard shortcuts | Select **Photos and viewer**, **Video** or **Audio**. Press **F1** in the viewer to see current bindings. |
@@ -227,7 +227,17 @@ The full packages include the video runtime. For a source build, see [video setu
 
 The video player can reuse compiled graphics shaders on later launches. It stores these files under `%LOCALAPPDATA%\UltraPXL\VideoShaders` or `Data\VideoShaders` in portable mode. To clear the cache, close UltraPXL and delete just that folder. The player can rebuild it when needed.
 
-While playback starts, UltraPXL can show a scaled first frame as soon as the window opens. It prepares nearby local videos in both directions when memory allows, including from a photo in a mixed folder. The picture switches to normal video output as soon as the player is ready. Resuming a saved position skips the opening picture. If no picture is available, a longer wait shows **Opening video…**.
+While playback starts, UltraPXL can show a scaled first frame as soon as the window opens. It prepares nearby local videos in both directions when memory allows, including from a photo in a mixed folder. The picture switches to normal video output as soon as the player is ready. Resuming a saved position skips the opening picture. With **HDR processing → Off**, most HDR videos can use this preview. In Off mode, Dolby Vision Profile 5 waits for the player to decode its colors. On SDR screens, Automatic and the SDR fallback for HDR passthrough can show a tone-mapped preview of local HDR clips up to 1080p. It may look softer for an instant. On HDR screens, or when resources are limited, these modes wait for the player. If no picture is available, a longer wait shows **Opening video…**.
+
+The upper-left message explains how the player is displaying the HDR video. **Tone mapping off** means you are viewing the unadjusted levels. **Adjusted for your display** means Automatic is active, including when passthrough falls back on an SDR screen. **Passthrough requested** means the player has asked Windows for HDR output.
+
+The message appears for 1.5 seconds on the first playback frame, including after Next and Previous. Seeking and looping leave it hidden. Press **I** to check **HDR source** for PQ, HLG or the Dolby Vision profile reported by the video track.
+
+Choose **Settings → Video → HDR processing** for [PQ and HLG playback](color-management.md#hdr-video-playback). Saving applies the choice to the current video and future videos.
+
+- **Automatic** fits the video to your display. Start here for normal viewing.
+- **Off** shows the encoded HDR levels as SDR. Use it to inspect the image without tone mapping. Colors may look washed out.
+- **HDR passthrough** requests HDR output when Windows HDR is active on the current display. On an SDR display it uses Automatic.
 
 | Action | Video controls |
 | --- | --- |

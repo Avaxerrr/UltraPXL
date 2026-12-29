@@ -4,6 +4,15 @@
 
 These are development previews. The version numbers identify builds used in testing. The repository history groups 0.1.2 through 0.1.4 in one commit.
 
+## Unreleased
+
+- Show a tone-mapped opening picture sooner for supported local HDR videos on SDR displays, including when browsing forward and back.
+- Add **Settings → Video → HDR processing**. Choose Automatic, Off or HDR passthrough for PQ and HLG videos. Automatic remains the default.
+- Show how UltraPXL is displaying each HDR video when it opens. Press **I** for the source format, including Dolby Vision profiles when available.
+- Fix tone mapping that remained active with processing Off on Dolby Vision videos with an HLG base layer. Use verified cached HDR information to avoid rendering the opening frame twice on Next and Previous.
+- Preserve Dolby Vision Profile 5 colors when tone mapping is Off and prevent an incorrectly colored opening picture. Skip redundant redraws while the player reads video metadata.
+- Keep fast opening previews for SDR and most HDR videos with processing Off. When a matching HDR preview is unavailable, wait for playback to avoid a flash of different brightness or color.
+
 ## 0.3.0-beta.1 — Pre-release
 
 ### Updates and interface

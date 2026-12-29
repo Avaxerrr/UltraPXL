@@ -17,6 +17,30 @@ use windows_sys::Win32::{
 };
 
 pub const UPDATED: u32 = WM_APP + 21;
+
+// Removing Dolby Vision restores the base layer's original transfer and
+// primaries. Retag in a second filter, after that restoration. This private
+// player has no user filters, so we can replace the pair atomically.
+pub(crate) const HDR_OFF: &str =
+    "format=dolbyvision=no:hdr10plus=no,format=gamma=bt.1886:primaries=bt.709";
+
+// Profile 5 has no standalone YCbCr base layer. Its Dolby Vision reshaping
+// and color matrix are required even when display tone mapping is off.
+pub(crate) const PROFILE_5_OFF: &str = "format=gamma=bt.1886:primaries=bt.709";
+pub(crate) fn dolby_profile(track: &Value) -> Option<u64> {
+    track["dolby-vision-profile"].as_u64().filter(|&p| p > 0)
+}
+
+// The decoder reports the original transfer even when a display filter
+// changes the output tags. Use the same test for playback and opening frames.
+pub(crate) const TRANSFER: &str = "video-params/gamma";
+pub(crate) fn hdr_format(transfer: &Value) -> Option<&'static str> {
+    match transfer.as_str()? {
+        "pq" => Some("PQ"),
+        "hlg" => Some("HLG"),
+        _ => None,
+    }
+}
 pub mod capture;
 pub const EXTENSIONS: &[&str] = &[
     "mp4", "mov", "m4v", "mkv", "webm", "avi", "wmv", "asf", "mpeg", "mpg", "mpe", "ts", "mts",
@@ -39,12 +63,12 @@ pub fn supported(path: &Path) -> bool {
 const FAILED: &str = "Playback failed. Check the file and video runtime.";
 const MISSING: &str = "Install video\\mpv.exe beside UltraPXL.";
 pub enum Event {
-    Opened(Revision),
+    Opened { rev: Revision, hdr_off: bool },
     Message(Value),
     Error(&'static str),
 }
 pub struct Session {
-    tx: mpsc::Sender<Value>,
+    tx: mpsc::Sender<(Value, Option<Revision>)>,
     rx: mpsc::Receiver<(u64, Event)>,
     selection: u64,
     child: Arc<Mutex<Option<TrackedChild>>>,
@@ -107,15 +131,17 @@ impl Session {
                 .is_some_and(|c| c.PrivateWorkingSetSize < 320 << 20 && c.PrivateUsage < 640 << 20)
         })
     }
-    pub fn replace(&mut self, path: &Path) -> bool {
+    pub fn replace(&mut self, path: &Path, hdr_off: Option<Revision>) -> bool {
         let Some(path) = path.to_str() else {
             return false;
         };
         self.selection += 1;
-        self.tx.send(json!(["loadfile", path, "replace"])).is_ok()
+        self.tx
+            .send((json!(["loadfile", path, "replace"]), hdr_off))
+            .is_ok()
     }
     pub fn send(&self, command: Value) {
-        let _ = self.tx.send(command);
+        let _ = self.tx.send((command, None));
     }
     pub fn next(&self) -> Option<Event> {
         loop {
@@ -146,13 +172,16 @@ fn run(
     path: &Path,
     surface: usize,
     software: bool,
-    commands: &mpsc::Receiver<Value>,
+    commands: &mpsc::Receiver<(Value, Option<Revision>)>,
     child: &Arc<Mutex<Option<TrackedChild>>>,
     selection: &std::cell::Cell<u64>,
     notify: &impl Fn(Event),
 ) -> Result<(), &'static str> {
     let rev = revision(path).ok_or("File unavailable.")?;
-    notify(Event::Opened(rev));
+    notify(Event::Opened {
+        rev,
+        hdr_off: false,
+    });
     if Arc::strong_count(child) == 1 {
         return Ok(());
     }
@@ -183,7 +212,7 @@ fn run(
             "--mute=yes",
             "--idle=yes",
             "--screenshot-png-compression=1",
-            "--reset-on-next-file=video-zoom,video-pan-x,video-pan-y,video-rotate,video-aspect-override,loop-file,aid,sid,speed,af,audio-delay,sub-delay,ab-loop-a,ab-loop-b",
+            "--reset-on-next-file=vf,target-colorspace-hint-mode,video-zoom,video-pan-x,video-pan-y,video-rotate,video-aspect-override,loop-file,aid,sid,speed,af,audio-delay,sub-delay,ab-loop-a,ab-loop-b",
             "--osd-font-size=26",
             "--keep-open=yes",
             if software {"--hwdec=no"}else{"--hwdec=auto-safe"},
@@ -238,6 +267,10 @@ fn run(
         "video-out-params/rotate",
         "video-bitrate",
         "audio-bitrate",
+        #[cfg(test)]
+        "video-out-params/gamma",
+        // Keep last so a cold opening can request only this property.
+        TRANSFER,
     ];
     for (id, name) in PROPERTIES.iter().enumerate() {
         send(&mut server, json!(["observe_property", id, name])).map_err(|_| FAILED)?;
@@ -245,6 +278,7 @@ fn run(
     let mut start = Instant::now();
     let mut replacing = false;
     let mut loaded = false;
+    let mut transfer_known = false;
     let mut paused = false;
     let mut gain = GainUpdates::default();
     let mut pending = Vec::new();
@@ -272,11 +306,20 @@ fn run(
             Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
             Ok(command) => {
                 interaction = Instant::now();
-                for cmd in std::iter::once(command).chain(commands.try_iter().take(32)) {
+                for (mut cmd, prediction) in
+                    std::iter::once(command).chain(commands.try_iter().take(32))
+                {
                     if cmd[0] == "loadfile" {
                         selection.set(selection.get() + 1);
                         let path = Path::new(cmd[1].as_str().ok_or(FAILED)?);
-                        notify(Event::Opened(revision(path).ok_or("File unavailable.")?));
+                        let rev = revision(path).ok_or("File unavailable.")?;
+                        // Apply a known HDR opening as a file-local option before
+                        // decoding. A replaced file must go through normal detection.
+                        let hdr_off = prediction == Some(rev);
+                        if hdr_off {
+                            cmd = json!(["loadfile", cmd[1], "replace", -1, {"vf": HDR_OFF}]);
+                        }
+                        notify(Event::Opened { rev, hdr_off });
                         replacing = true;
                         loaded = false;
                         paused = true;
@@ -290,6 +333,16 @@ fn run(
                         keyframe = cmd[2] == "absolute+keyframes";
                     }
                     let id = match cmd[0].as_str() {
+                        Some("vf") => {
+                            // Off re-renders the paused first frame before the
+                            // viewer reveals it. Use the same bounded wait as
+                            // first load, including on a damaged stream.
+                            if paused {
+                                loaded = false;
+                                start = Instant::now();
+                            }
+                            4
+                        }
                         Some("screenshot-to-file") => 543,
                         Some("loadfile") => 2,
                         _ => 0,
@@ -332,6 +385,11 @@ fn run(
                 }
                 match v["event"].as_str() {
                     None if v["request_id"] == 543 => {}
+                    None if v["request_id"] == 4 && v["error"] != "success" => {
+                        return Err(
+                            "Cannot change HDR processing. Try Automatic in Video settings.",
+                        );
+                    }
                     None if v["request_id"] == 3 => {
                         seeking = false;
                         notify(Event::Message(
@@ -382,10 +440,17 @@ fn run(
                             continue;
                         }
                         seeking = false;
-                        if !loaded && selection.get() > 0 {
+                        if !loaded && (selection.get() > 0 || !transfer_known) {
                             // Observers can omit identical values across files.
                             // Refresh all metadata before revealing the new frame.
-                            for (index, name) in PROPERTIES.iter().enumerate() {
+                            // A cold start normally has its transfer already. If the
+                            // observer is late, request just that final property.
+                            let first = if selection.get() == 0 {
+                                PROPERTIES.len() - 1
+                            } else {
+                                0
+                            };
+                            for (index, name) in PROPERTIES.iter().enumerate().skip(first) {
                                 writeln!(
                                     server,
                                     "{}",
@@ -403,6 +468,9 @@ fn run(
                         continue;
                     }
                     Some("property-change") if v["name"] == "pause" => paused = v["data"] == true,
+                    Some("property-change") if v["name"] == TRANSFER => {
+                        transfer_known = v["data"].is_string();
+                    }
                     Some("property-change") => {}
                     _ => continue,
                 }

@@ -415,6 +415,7 @@ fn apply(hwnd: HWND, prefs: Settings) {
     let (repin, resize, reopen) = with(|a| {
         let old = a.prefs;
         a.prefs = prefs;
+        video::update_hdr(a);
         let reopen = a.viewer.configure(&prefs);
         (
             old.topmost != prefs.topmost,

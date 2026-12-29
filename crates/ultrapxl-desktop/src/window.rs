@@ -228,7 +228,8 @@ fn paint(hwnd: HWND) {
             a.renderer.reset();
         }
         if v.video().is_some() {
-            v.video_events()
+            video::update_hdr(a);
+            a.viewer.video_events()
         } else {
             v.drain()
         }
@@ -406,7 +407,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     with(|a| a.viewer.precision.clear());
                     repaint(hwnd);
                 }
-                with(|a| a.renderer.display.refresh(hwnd, msg != WM_MOVE));
+                with(|a| {
+                    a.renderer.display.refresh(hwnd, msg != WM_MOVE);
+                    video::update_hdr(a);
+                });
                 return DefWindowProcW(hwnd, msg, wp, lp);
             }
             crate::render::DISPLAY_UPDATED => {

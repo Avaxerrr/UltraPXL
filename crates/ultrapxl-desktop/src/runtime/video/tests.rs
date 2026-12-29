@@ -1,8 +1,26 @@
 use super::*;
 use windows_sys::{Win32::UI::WindowsAndMessaging::*, core::w};
 
+pub(crate) struct Recorded(mpsc::Receiver<(Value, Option<Revision>)>);
+
+impl Recorded {
+    pub(crate) fn try_recv(&self) -> Result<Value, mpsc::TryRecvError> {
+        self.0.try_recv().map(|(cmd, _)| cmd)
+    }
+    pub(crate) fn try_iter(&self) -> impl Iterator<Item = Value> + '_ {
+        self.0.try_iter().map(|(cmd, _)| cmd)
+    }
+}
+
 impl Session {
-    pub(crate) fn record_commands() -> (Self, mpsc::Receiver<Value>) {
+    pub(crate) fn with_events() -> (Self, mpsc::Sender<(u64, Event)>) {
+        let (mut session, _) = Self::record_commands();
+        let (tx, rx) = mpsc::channel();
+        session.rx = rx;
+        (session, tx)
+    }
+
+    pub(crate) fn record_commands() -> (Self, Recorded) {
         let (tx, commands) = mpsc::channel();
         let (_, rx) = mpsc::channel();
         (
@@ -12,7 +30,7 @@ impl Session {
                 selection: 0,
                 child: Arc::default(),
             },
-            commands,
+            Recorded(commands),
         )
     }
 }
@@ -54,7 +72,7 @@ fn replacing_a_movie_discards_old_frames_and_eof_notifications() {
         events.send((0, Event::Message(message))).unwrap();
     }
     let path = Path::new(r"C:\Video\第二部.mkv");
-    assert!(s.replace(path));
+    assert!(s.replace(path, None));
     assert_eq!(
         commands.try_recv().unwrap(),
         json!(["loadfile", path, "replace"])
@@ -123,20 +141,35 @@ fn check_openings(hwnd: HWND, dir: &Path) {
         println!("Skipping opening pictures under memory pressure");
         return;
     }
-    let mut cache = preview::Openings::start(hwnd as usize).unwrap();
+    let mut cache = preview::Openings::start(hwnd as usize, false).unwrap();
     let paths = [90, 270].map(|a| dir.join(format!("previews/libx264-{a}.mp4")));
-    cache.prepare(paths.to_vec());
+    let hdr = ["smpte2084", "arib-std-b67"].map(|t| dir.join(format!("previews/{t}.mp4")));
+    if preview::Openings::can_map() {
+        cache.prepare(hdr.to_vec(), true);
+        let start = Instant::now();
+        for path in &hdr {
+            let rev = revision(path).unwrap();
+            while cache.visible(path, rev, true).is_none() {
+                assert!(start.elapsed() < Duration::from_secs(10), "{path:?}");
+                std::thread::sleep(Duration::from_millis(4));
+            }
+            assert!(cache.visible(path, rev, false).is_none());
+            assert_eq!(cache.hdr_revision(path), None);
+        }
+    }
+    cache.prepare(hdr.iter().chain(&paths).cloned().collect(), false);
     let start = Instant::now();
     for i in [0, 1, 0] {
         let path = &paths[i];
         let rev = revision(path).unwrap();
         let frame = loop {
-            if let Some(frame) = cache.get(path, rev) {
+            if let Some(frame) = cache.visible(path, rev, false) {
                 break frame;
             }
             assert!(start.elapsed() < Duration::from_secs(6), "{path:?}");
             std::thread::sleep(Duration::from_millis(4));
         };
+        assert_eq!(cache.hdr_revision(path), None);
         assert_eq!((frame.width, frame.height), (540, 960));
         let [r, _, b, _] = frame.rgba(270, 100);
         assert!(if i == 0 {
@@ -144,6 +177,27 @@ fn check_openings(hwnd: HWND, dir: &Path) {
         } else {
             r > 180 && b < 60
         });
+    }
+    // The SDR requests were processed last. Neither HDR file should have
+    // produced an unmanaged opening picture, even after a reversal.
+    for path in &hdr {
+        assert!(
+            cache
+                .visible(path, revision(path).unwrap(), false)
+                .is_none()
+        );
+    }
+    drop(cache);
+    let mut off = preview::Openings::start(hwnd as usize, true).unwrap();
+    off.prepare(hdr.to_vec(), false);
+    let start = Instant::now();
+    for path in hdr.iter().chain(hdr.iter().rev()) {
+        let rev = revision(path).unwrap();
+        while off.visible(path, rev, false).is_none() {
+            assert!(start.elapsed() < Duration::from_secs(6), "{path:?}");
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        assert_eq!(off.hdr_revision(path), Some(rev));
     }
 }
 
@@ -173,6 +227,13 @@ fn check_timeline(path: PathBuf) {
 #[test]
 #[ignore = "run tools/Test-Video.ps1 with the optional playback runtime"]
 fn silent_playback() {
+    // Match window::run before starting any preview workers. Otherwise a
+    // scaled desktop can give mpv a larger host than the requested pixels.
+    // SAFETY: this isolated integration test owns the process and its windows.
+    unsafe {
+        use windows_sys::Win32::UI::HiDpi::*;
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
     let dir = PathBuf::from(std::env::var_os("ULTRAPXL_VIDEO_DIR").unwrap());
     check_rotated_previews(&dir.join("previews"));
     check_timeline(dir.join("02.mp4"));
@@ -389,7 +450,9 @@ fn check_switches(hwnd: HWND, dir: &Path) {
         ("switch/archive.mkv", "ffv1", "flac"),
         ("switch/avc.mp4", "h264", "ac3"),
         ("switch/legacy.avi", "mpeg4", "mp3"),
+        ("previews/smpte2084.mp4", "hevc", ""),
         ("switch/hevc.mkv", "hevc", "eac3"),
+        ("previews/arib-std-b67.mp4", "hevc", ""),
         ("04.mkv", "hevc", ""),
         ("06.mp4", "av1", ""),
         ("tracks.mkv", "h264", "aac"),
@@ -412,7 +475,14 @@ fn check_switches(hwnd: HWND, dir: &Path) {
         let start = Instant::now();
         if i > 0 {
             session.park();
-            assert!(session.replace(&dir.join(name)));
+            let path = dir.join(name);
+            let prediction = match name {
+                "previews/smpte2084.mp4" => revision(&path),
+                // Simulate a cached entry that has since been replaced.
+                "previews/arib-std-b67.mp4" => Some(Revision::default()),
+                _ => None,
+            };
+            assert!(session.replace(&path, prediction));
         }
         let mut props = json!({});
         let mut started = false;
@@ -427,6 +497,9 @@ fn check_switches(hwnd: HWND, dir: &Path) {
             }
             while let Some(event) = session.next() {
                 match event {
+                    Event::Opened { hdr_off, .. } => {
+                        assert_eq!(hdr_off, name == "previews/smpte2084.mp4")
+                    }
                     Event::Error(e) => panic!("{name}: {e}"),
                     Event::Message(v) if v["event"] == "property-change" => {
                         props[v["name"].as_str().unwrap()] = v["data"].clone();
@@ -437,6 +510,17 @@ fn check_switches(hwnd: HWND, dir: &Path) {
                                 timings.push(start.elapsed().as_millis());
                                 assert_eq!(props["pause"], true, "{name} {props}");
                                 assert!(props["duration"].as_f64().unwrap() > 2.);
+                            }
+                            match name {
+                                "previews/smpte2084.mp4" => {
+                                    assert_eq!(props[TRANSFER], "pq");
+                                    assert_eq!(props["video-out-params/gamma"], "bt.1886");
+                                }
+                                "previews/arib-std-b67.mp4" => {
+                                    assert_eq!(props[TRANSFER], "hlg");
+                                    assert_eq!(props["video-out-params/gamma"], "hlg");
+                                }
+                                _ => assert!(hdr_format(&props[TRANSFER]).is_none()),
                             }
                             session.send(json!(["seek", 1.25, "absolute+exact"]));
                             started = true;
@@ -554,7 +638,7 @@ fn check_timing(hwnd: HWND, dir: &Path) {
             .is_some_and(|t| (0.95..1.45).contains(&t))
     });
     player.park();
-    assert!(player.replace(&dir.join("tracks.mkv")));
+    assert!(player.replace(&dir.join("tracks.mkv"), None));
     starts = 0;
     pump(&player, &mut props, &mut starts, &|p, n| {
         n > 0

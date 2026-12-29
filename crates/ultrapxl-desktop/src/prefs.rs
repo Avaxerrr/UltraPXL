@@ -58,6 +58,25 @@ impl SortBy {
 pub const SLIDE_RANGE: std::ops::RangeInclusive<u32> = 250..=600_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VideoHdr {
+    #[default]
+    Automatic,
+    Off,
+    Passthrough,
+}
+impl VideoHdr {
+    pub const ALL: [Self; 3] = [Self::Automatic, Self::Off, Self::Passthrough];
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Automatic => "auto",
+            Self::Off => "off",
+            Self::Passthrough => "passthrough",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AfterVideo {
     #[default]
     Stop,
@@ -100,6 +119,7 @@ impl Default for CaptionPrefs {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Playback {
     pub software: bool,
+    pub hdr: VideoHdr,
     pub captions: CaptionPrefs,
     pub volume: u8,
     pub muted: bool,
@@ -115,6 +135,7 @@ impl Default for Playback {
     fn default() -> Self {
         Self {
             software: false,
+            hdr: VideoHdr::default(),
             captions: CaptionPrefs::default(),
             volume: 80,
             muted: true,
@@ -246,6 +267,12 @@ impl Settings {
                 }
                 Some(("listening", v)) => {
                     settings.listening = Listening::parse(v).unwrap_or_default()
+                }
+                Some(("video_hdr", v)) => {
+                    settings.playback.hdr = VideoHdr::ALL
+                        .into_iter()
+                        .find(|m| m.key() == v)
+                        .unwrap_or_default();
                 }
                 Some(("video_software", v)) => settings.playback.software = v == "true",
                 Some(("video_caption_size", v)) => {
@@ -420,7 +447,8 @@ impl Settings {
         }
         if playback != Playback::default() {
             text.push_str(&format!(
-                "video_software={}\nvideo_caption_size={}\nvideo_caption_style={}\n",
+                "video_hdr={}\nvideo_software={}\nvideo_caption_size={}\nvideo_caption_style={}\n",
+                playback.hdr.key(),
                 playback.software,
                 playback.captions.size,
                 playback.captions.style.name()
@@ -475,15 +503,20 @@ mod tests {
 
     #[test]
     fn playback_preferences_round_trip_and_default_to_muted() {
-        let invalid = "video_volume=101\nvideo_rate=500\nvideo_muted=no\nvideo_remember=1\nvideo_after=bad\nvideo_skip=0\nvideo_skip=1000\nvideo_precise=1";
+        let invalid = "video_volume=101\nvideo_rate=500\nvideo_muted=no\nvideo_remember=1\nvideo_after=bad\nvideo_skip=0\nvideo_skip=1000\nvideo_precise=1\nvideo_hdr=unsupported";
         assert_eq!(
             Settings::parse(invalid, false).playback,
             Playback::default()
         );
-        for after in [AfterVideo::Next, AfterVideo::Stop, AfterVideo::RepeatFolder] {
+        for (hdr, after) in VideoHdr::ALL.into_iter().zip([
+            AfterVideo::Next,
+            AfterVideo::Stop,
+            AfterVideo::RepeatFolder,
+        ]) {
             let mut s = Settings::parse("", true);
             s.playback = Playback {
                 software: true,
+                hdr,
                 captions: CaptionPrefs {
                     size: 125,
                     style: CaptionStyle::Boxed,
