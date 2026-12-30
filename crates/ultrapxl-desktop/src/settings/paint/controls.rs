@@ -108,10 +108,7 @@ fn draw_control(hwnd: HWND, dc: HDC, id: i32, data: usize) {
         } else {
             SendMessageW(hwnd, BM_GETSTATE, 0, 0) & BST_PUSHED as isize != 0
         };
-        let sheet = if matches!(
-            id,
-            CLOSE | REPORT | RESET | IDOK | IDCANCEL | GENERAL..=ABOUT
-        ) {
+        let sheet = if matches!(id, CLOSE | REPORT | IDOK | IDCANCEL | GENERAL..=ABOUT) {
             p.title
         } else {
             p.panel
@@ -162,7 +159,7 @@ fn draw_control(hwnd: HWND, dc: HDC, id: i32, data: usize) {
                 c.mark(rect.right / 2, cy, ink, Mark::Close);
                 return;
             }
-            _ if id == IDOK || (matches!(id, CTRL | SHIFT) && checked(parent, id)) => {
+            IDOK => {
                 if IsWindowEnabled(hwnd) == 0 {
                     c.panel(rect, 6, p.panel, p.edge);
                     c.text(label, rect, p.muted, flags | DT_CENTER);
@@ -198,8 +195,7 @@ fn draw_control(hwnd: HWND, dc: HDC, id: i32, data: usize) {
                     IDCANCEL
                         | REPORT
                         | RESET
-                        | CTRL
-                        | SHIFT
+                        | CLEAR_KEY
                         | DEFAULTS
                         | UPDATES
                         | PROFILE

@@ -1,5 +1,6 @@
 //! Standard Win32 dialog template. Dialog units follow the native font and DPI.
 use super::*;
+use windows_sys::Win32::System::SystemServices::SS_CENTER;
 pub(crate) const BUTTON: u16 = 0x80;
 pub(crate) const EDIT: u16 = 0x81;
 pub(crate) const STATIC: u16 = 0x82;
@@ -37,13 +38,19 @@ impl Template {
     }
 
     pub(crate) fn item(&mut self, id: i32, class: u16, flags: u32, area: [u16; 4], label: &str) {
+        self.control(id, &[0xffff, class], flags, area, label);
+    }
+
+    // A template class is either a predefined ordinal pair or a terminated class name.
+    fn control(&mut self, id: i32, class: &[u16], flags: u32, area: [u16; 4], label: &str) {
         if self.0.len() % 2 == 1 {
             self.0.push(0);
         }
         let style = WS_VISIBLE | WS_CHILD | flags;
         self.0.extend([style as u16, (style >> 16) as u16, 0, 0]);
         self.0.extend(area);
-        self.0.extend([id as u16, 0xffff, class]);
+        self.0.push(id as u16);
+        self.0.extend(class);
         self.0.extend(wide(label));
         self.0.push(0);
         self.0[4] += 1;
@@ -95,17 +102,18 @@ impl Template {
 
 pub(super) const WIDTH: u16 = 452;
 pub(crate) const HEADER: u16 = 26;
+pub(super) const RESET_LEFT: u16 = 281;
 pub(super) const BOTTOM: u16 = 254;
 
-fn transport(t: &mut Template, page: i32, ids: [i32; 4]) {
-    let [rate, skip, volume, mute] = ids;
-    t.label(page, [134, 56, 78, 12], "Speed (×)");
-    t.edit(rate, 214, 54, 59);
-    t.label(page, [286, 56, 82, 12], "Seek step (s)");
-    t.edit(skip, 370, 54, 57);
-    t.label(page, [134, 78, 80, 12], "Volume (%)");
-    t.edit(volume, 214, 76, 59);
-    t.check(mute, [282, 76, 145, 15], "Mute");
+fn transport(t: &mut Template, page: i32, ids: [i32; 3]) {
+    for (i, label) in ["Speed (×)", "Seek step (s)", "Volume (%)"]
+        .iter()
+        .enumerate()
+    {
+        let x = 134 + i as u16 * 101;
+        t.label(page, [x, 53, 91, 11], label);
+        t.edit(ids[i], x, 65, 91);
+    }
 }
 
 pub(super) fn dialog() -> Vec<u32> {
@@ -120,6 +128,7 @@ pub(super) fn dialog() -> Vec<u32> {
             title,
         );
     }
+    t.button(RESET, [RESET_LEFT, 30, 79, 17], "&Reset section");
     t.button(HELP, [367, 30, 60, 17], "?  &Help");
     for (id, y, label) in [
         (OPEN_PHOTO, 55, "Opening photos"),
@@ -214,7 +223,7 @@ pub(super) fn dialog() -> Vec<u32> {
         "Use the graphics card to process compatible RAW files. UltraPXL uses the CPU when needed.",
     );
 
-    transport(&mut t, VIDEO, [V_RATE, V_SKIP, V_VOLUME, V_MUTE]);
+    transport(&mut t, VIDEO, [V_RATE, V_SKIP, V_VOLUME]);
     t.label(VIDEO, [134, 101, 99, 12], "Video decoding");
     t.list(DECODER, 239, 98, 188);
     t.label(VIDEO, [134, 123, 99, 12], "HDR processing");
@@ -235,54 +244,66 @@ pub(super) fn dialog() -> Vec<u32> {
         "Turning off Resume and saving clears all saved video positions.",
     );
 
-    transport(&mut t, AUDIO, [A_RATE, A_SKIP, A_VOLUME, A_MUTE]);
-    for (id, x, y, label, w) in [
-        (FADE, 134, 96, "Track transitions", 139),
-        (REPEAT, 286, 96, "Repeat", 141),
-        (GAIN, 134, 129, "ReplayGain", 139),
-        (EQ, 286, 129, "Equalizer (±12 dB)", 141),
+    transport(&mut t, AUDIO, [A_RATE, A_SKIP, A_VOLUME]);
+    for (id, x, label) in [
+        (FADE, 134, "Track transitions"),
+        (REPEAT, 235, "Repeat"),
+        (GAIN, 336, "ReplayGain"),
     ] {
-        t.label(AUDIO, [x, y, w, 11], label);
-        t.list(id, x, y + 12, w);
+        t.label(AUDIO, [x, 86, 91, 11], label);
+        t.list(id, x, 98, 91);
     }
-    for (i, freq) in [
-        "31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k",
-    ]
-    .iter()
-    .enumerate()
-    {
-        let x = 134 + i as u16 * 30;
-        t.label(AUDIO, [x + 4, 161, 24, 11], freq);
-        t.edit(BAND + i as i32, x, 173, 24);
+    t.label(AUDIO, [134, 123, 100, 11], "Equalizer (±12 dB)");
+    t.list(EQ, 239, 120, 188);
+    let trackbar = equalizer::class();
+    for (i, hz) in crate::commands::audio::FREQ.into_iter().enumerate() {
+        let x = 132 + i as u16 * 30;
+        let label = if hz >= 1000 {
+            format!("{}k", hz / 1000)
+        } else {
+            hz.to_string()
+        };
+        t.item(1000 + AUDIO, STATIC, SS_CENTER, [x, 140, 27, 11], &label);
+        t.control(
+            BAND + i as i32,
+            &trackbar,
+            equalizer::STYLE,
+            [x, 152, 27, 55],
+            &format!("{hz} Hz gain (dB)"),
+        );
     }
-    t.label(AUDIO, [134, 200, 57, 12], "Scrubbing");
-    t.list(SCRUB, 195, 197, 102);
-    t.check(AUDIBLE, [302, 197, 132, 16], "Audible previews");
-    t.check(SPECTRUM, [130, 220, 125, 16], "Show spectrum");
+    t.label(AUDIO, [134, 215, 57, 12], "Scrubbing");
+    t.list(SCRUB, 195, 212, 102);
+    t.check(AUDIBLE, [302, 212, 132, 16], "Audible previews");
+    t.check(SPECTRUM, [130, 232, 125, 16], "Show spectrum");
     t.check(
         REMEMBER,
-        [258, 220, 176, 16],
+        [258, 232, 176, 16],
         "Remember listening positions",
     );
 
     t.label(SHORTCUTS, [134, 56, 74, 12], "Controls for");
     t.list(SCOPE, 215, 53, 212);
-    t.label(SHORTCUTS, [134, 86, 75, 12], "&Action");
-    t.list(ACTION, 215, 83, 212);
-    t.label(SHORTCUTS, [134, 116, 76, 12], "&Key");
-    t.list(KEY, 215, 113, 85);
-    t.check(CTRL, [309, 113, 55, 16], "Ctr&l");
-    t.check(SHIFT, [372, 113, 55, 16], "Shi&ft");
-    t.label(
-        SHORTCUTS,
-        [134, 151, 286, 43],
-        "Choose None to remove a shortcut. You can add Ctrl, Shift or both to a key.",
+    t.label(SHORTCUTS, [134, 76, 166, 11], "&Action");
+    t.label(SHORTCUTS, [380, 76, 46, 11], "Shortcut");
+    t.item(
+        ACTION,
+        0x83, // LISTBOX
+        WS_TABSTOP
+            | WS_VSCROLL
+            | (LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32,
+        [134, 89, 293, 126],
+        "",
     );
-    t.label(
-        SHORTCUTS,
-        [134, 205, 286, 32],
-        "Reset shortcuts restores the defaults for the selected group only.",
+    t.label(SHORTCUTS, [134, 227, 76, 12], "Short&cut");
+    t.item(
+        KEY,
+        EDIT,
+        WS_TABSTOP | ES_READONLY as u32,
+        [219, 226, 136, 11],
+        "",
     );
+    t.button(CLEAR_KEY, [368, 224, 59, 16], "C&lear");
 
     t.label(FILES,[134,54,291,34],"Choose which file types open in UltraPXL by default. Windows lets you set each type separately.");
     t.button(DEFAULTS, [134, 90, 160, 19], "Open Windows Default apps");
@@ -325,7 +346,6 @@ pub(super) fn dialog() -> Vec<u32> {
     t.button(LICENSE, [134, 212, 126, 19], "View licenses…");
 
     t.button(REPORT, [10, 234, 102, 17], "Report a bug  ↗");
-    t.button(RESET, [10, 263, 102, 17], "&Reset section");
     t.item(NOTE, STATIC, 0, [122, 260, 190, 26], "");
     t.item(
         IDOK,

@@ -67,6 +67,7 @@ pub enum Command {
     SaveFrame,
     Video(Transport),
     VideoEnd(AfterVideo),
+    HdrProcessing(crate::prefs::VideoHdr),
     SkipOptions,
     MiniPlayer,
     SetSkip(u16),
@@ -211,8 +212,16 @@ impl Options {
         }
     }
     pub fn popup(&self, hwnd: HWND, x: i32, y: i32, transport: bool) -> Option<Command> {
+        let (menu, cmds) = self.build_menu(transport)?;
+        // SAFETY: track takes ownership of the entire tree.
+        let chosen =
+            unsafe { popup::track(hwnd, menu, x, y, (!self.high_contrast).then_some(self.dark)) };
+        cmds.get((chosen as usize).checked_sub(1)?).copied()
+    }
+
+    fn build_menu(&self, transport: bool) -> Option<(HMENU, Vec<Command>)> {
         use Command::*;
-        // SAFETY: the menu is owned locally until TrackPopupMenu returns.
+        // SAFETY: all submenus are owned by the returned root.
         unsafe {
             let menu = CreatePopupMenu();
             if menu.is_null() {
@@ -248,13 +257,8 @@ impl Options {
             let ok = self.ready;
             let file_ok = ok || self.movie.is_some();
             if let Some(s) = &self.movie {
-                let player = if transport {
-                    menu
-                } else {
-                    group(menu, "&Video")
-                };
                 item(
-                    player,
+                    menu,
                     if s.paused || s.ended {
                         "Play\tSpace"
                     } else {
@@ -264,6 +268,7 @@ impl Options {
                     s.ready,
                     false,
                 );
+                let player = group(menu, "&Playback");
                 item(
                     player,
                     &format!("Back {} s", s.skip),
@@ -292,6 +297,7 @@ impl Options {
                     s.ready,
                     false,
                 );
+                sep(player);
                 item(
                     player,
                     "Loop video",
@@ -370,6 +376,7 @@ impl Options {
                         }
                     }
                 }
+                sep(player);
                 let next = group(player, "After playback");
                 for (mode, name) in [
                     (AfterVideo::Stop, "Stop"),
@@ -410,29 +417,32 @@ impl Options {
                         s.speed == n,
                     );
                 }
-                item(
-                    player,
-                    "Mute",
-                    Video(Transport::Mute),
-                    s.audio(),
-                    s.sound.muted,
-                );
-                item(
-                    player,
-                    "Volume up\tUp",
-                    Video(Transport::Volume(5)),
-                    s.audio(),
-                    false,
-                );
-                item(
-                    player,
-                    "Volume down\tDown",
-                    Video(Transport::Volume(-5)),
-                    s.audio(),
-                    false,
-                );
                 for sub in [false, true] {
-                    let tracks = group(player, if sub { "Subtitles" } else { "Audio track" });
+                    let tracks = group(menu, if sub { "Subtitles" } else { "Audio" });
+                    if !sub {
+                        item(
+                            tracks,
+                            "Mute",
+                            Video(Transport::Mute),
+                            s.audio(),
+                            s.sound.muted,
+                        );
+                        item(
+                            tracks,
+                            "Volume up\tUp",
+                            Video(Transport::Volume(5)),
+                            s.audio(),
+                            false,
+                        );
+                        item(
+                            tracks,
+                            "Volume down\tDown",
+                            Video(Transport::Volume(-5)),
+                            s.audio(),
+                            false,
+                        );
+                        sep(tracks);
+                    }
                     if sub {
                         item(tracks, "Load subtitles…", LoadSub, s.ready, false);
                         let sizes = group(tracks, "Text size");
@@ -494,30 +504,8 @@ impl Options {
                         );
                     }
                 }
-                item(
-                    player,
-                    "Picture in picture",
-                    MiniPlayer,
-                    s.ready || self.mini,
-                    self.mini,
-                );
-                let decoder = group(player, "Video decoder");
-                item(
-                    decoder,
-                    "Automatic (hardware when available)",
-                    Video(Transport::Software(false)),
-                    s.ready,
-                    !s.software,
-                );
-                item(
-                    decoder,
-                    "Software only",
-                    Video(Transport::Software(true)),
-                    s.ready,
-                    s.software,
-                );
-                sep(player);
-                let picture = group(player, "Picture");
+                sep(menu);
+                let picture = group(menu, "Picture");
                 item(
                     picture,
                     "Zoom in\t+",
@@ -553,160 +541,202 @@ impl Options {
                         s.aspect == ratio,
                     );
                 }
-                item(player, "Copy video frame", Copy, s.ready, false);
-                item(player, "Save video frame…", SaveFrame, s.ready, false);
+                let decoder = group(picture, "Video decoder");
+                item(
+                    decoder,
+                    "Automatic (hardware when available)",
+                    Video(Transport::Software(false)),
+                    s.ready,
+                    !s.software,
+                );
+                item(
+                    decoder,
+                    "Software only",
+                    Video(Transport::Software(true)),
+                    s.ready,
+                    s.software,
+                );
+                let hdr = group(menu, "&HDR processing");
+                for mode in crate::prefs::VideoHdr::ALL {
+                    item(
+                        hdr,
+                        mode.label(),
+                        HdrProcessing(mode),
+                        true,
+                        self.prefs.playback.hdr == mode,
+                    );
+                }
+                item(
+                    menu,
+                    "Picture in picture",
+                    MiniPlayer,
+                    s.ready || self.mini,
+                    self.mini,
+                );
+                item(menu, "Fullscreen", Click(Fullscreen), true, self.fullscreen);
+                sep(menu);
+                let frame = group(menu, "Video frame");
+                item(frame, "Copy video frame", Copy, s.ready, false);
+                item(frame, "Save video frame…", SaveFrame, s.ready, false);
+                item(
+                    menu,
+                    "Video &information",
+                    Info,
+                    file_ok || self.info,
+                    self.info,
+                );
                 if transport {
-                    let chosen =
-                        popup::track(hwnd, menu, x, y, (!self.high_contrast).then_some(self.dark));
-                    return cmds.get((chosen as usize).wrapping_sub(1)).copied();
+                    return Some((menu, cmds));
                 }
                 sep(menu);
             }
             item(menu, "&Open file…", Click(Open), true, false);
             item(menu, "&Quick Edit…", Click(Edit), file_ok, false);
-            item(menu, "Reload file", Click(Retry), self.selected, false);
-            item(menu, "Show in &folder", Reveal, file_ok, false);
-            let file = group(menu, "&File actions");
-            item(file, "Open with…", OpenWith, file_ok, false);
-            item(file, "Properties\tAlt+Enter", Properties, file_ok, false);
-            item(file, "Set as desktop wallpaper…", Wallpaper, ok, false);
-            item(file, "Print…", Print, ok, false);
-            sep(file);
-            item(file, "Copy with transparency", CopyAlpha, ok, false);
-            item(file, "Copy file path", CopyPath, file_ok, false);
-            sep(file);
-            item(file, "Move to Recycle Bin…\tDel", Click(Delete), ok, false);
             if self.movie.is_none() {
                 item(menu, "&Copy image", Copy, ok, false);
             }
-            sep(menu);
-            let picture_ok = ok || self.movie.as_ref().is_some_and(|s| s.ready);
-            item(menu, "Fit to window", Fit, picture_ok, false);
-            item(menu, "Actual pixels", Actual, picture_ok, false);
-            if let Some(page) = self.page {
-                let kind = if page.icon { "icon" } else { "page" };
-                item(
-                    menu,
-                    &format!("Previous {kind}\tCtrl+Page Up"),
-                    Page(-1),
-                    page.index > 0,
-                    false,
-                );
-                item(
-                    menu,
-                    &format!("Next {kind}\tCtrl+Page Down"),
-                    Page(1),
-                    page.index + 1 < page.count,
-                    false,
-                );
+            let file = group(menu, "&File actions");
+            item(file, "Show in folder", Reveal, file_ok, false);
+            item(file, "Copy file path", CopyPath, file_ok, false);
+            item(file, "Reload file", Click(Retry), self.selected, false);
+            item(file, "Open with…", OpenWith, file_ok, false);
+            item(file, "Properties\tAlt+Enter", Properties, file_ok, false);
+            if self.movie.is_none() {
+                sep(file);
+                item(file, "Set as desktop wallpaper…", Wallpaper, ok, false);
+                item(file, "Print…", Print, ok, false);
+                item(file, "Copy with transparency", CopyAlpha, ok, false);
+                sep(file);
+                item(file, "Move to Recycle Bin…\tDel", Click(Delete), ok, false);
             }
-            item(
-                menu,
-                if self.movie.is_some() {
-                    "Video &information"
-                } else {
-                    "Image &information"
-                },
-                Info,
-                file_ok || self.info,
-                self.info,
-            );
-            let inspect = group(menu, "I&nspect");
-            if self.precision_available || self.precision_active {
+            sep(menu);
+            if self.movie.is_none() {
+                item(menu, "Fit to window", Fit, ok, false);
+                item(menu, "Actual pixels", Actual, ok, false);
+                if let Some(page) = self.page {
+                    let kind = if page.icon { "icon" } else { "page" };
+                    item(
+                        menu,
+                        &format!("Previous {kind}\tCtrl+Page Up"),
+                        Page(-1),
+                        page.index > 0,
+                        false,
+                    );
+                    item(
+                        menu,
+                        &format!("Next {kind}\tCtrl+Page Down"),
+                        Page(1),
+                        page.index + 1 < page.count,
+                        false,
+                    );
+                }
+                item(
+                    menu,
+                    "Image &information",
+                    Info,
+                    file_ok || self.info,
+                    self.info,
+                );
+                let inspect = group(menu, "I&nspect");
+                if self.precision_available || self.precision_active {
+                    item(
+                        inspect,
+                        "High precision on HDR display",
+                        HighPrecision,
+                        true,
+                        self.precision_active,
+                    );
+                }
                 item(
                     inspect,
-                    "High precision on HDR display",
-                    HighPrecision,
-                    true,
-                    self.precision_active,
+                    if self.compare {
+                        "Close comparison"
+                    } else {
+                        "Pin on left for comparison"
+                    },
+                    Compare,
+                    ok || self.compare,
+                    self.compare,
                 );
+                item(
+                    inspect,
+                    "Pixel readout",
+                    Pixel,
+                    ok || self.pixel,
+                    self.pixel,
+                );
+                item(
+                    inspect,
+                    "RGB and luma histogram",
+                    Histogram,
+                    ok || self.histogram,
+                    self.histogram,
+                );
+                sep(inspect);
+                item(inspect, "Rotate left", Click(Left), ok, false);
+                item(inspect, "Rotate right", Click(Right), ok, false);
+                let play = group(menu, "&Playback");
+                item(
+                    play,
+                    if self.playing {
+                        "Stop slideshow"
+                    } else {
+                        "Slideshow"
+                    },
+                    Click(Play),
+                    self.can_play || self.playing,
+                    false,
+                );
+                item(
+                    play,
+                    "Loop slideshow",
+                    LoopSlides,
+                    true,
+                    self.prefs.loop_slides,
+                );
+                if self.animated {
+                    sep(play);
+                    item(
+                        play,
+                        if self.paused {
+                            "Resume or replay animation"
+                        } else {
+                            "Pause animation"
+                        },
+                        Animation,
+                        ok,
+                        false,
+                    );
+                    item(play, "Next animation frame\t.", FrameStep, ok, false);
+                }
+                item(menu, "Fullscreen", Click(Fullscreen), true, self.fullscreen);
+                sep(menu);
             }
+            let view = group(menu, "&View and browsing");
             item(
-                inspect,
-                if self.compare {
-                    "Close comparison"
-                } else {
-                    "Pin on left for comparison"
-                },
-                Compare,
-                ok || self.compare,
-                self.compare,
-            );
-            item(
-                inspect,
-                "Pixel readout",
-                Pixel,
-                ok || self.pixel,
-                self.pixel,
-            );
-            item(
-                inspect,
-                "RGB and luma histogram",
-                Histogram,
-                ok || self.histogram,
-                self.histogram,
-            );
-            item(
-                inspect,
-                "Keep zoom and pan while browsing",
-                KeepZoom,
-                true,
-                self.prefs.keep_zoom,
-            );
-            item(
-                inspect,
-                "Transparency grid",
-                Checkerboard,
-                true,
-                self.prefs.checkerboard,
-            );
-            sep(inspect);
-            item(inspect, "Rotate left", Click(Left), picture_ok, false);
-            item(inspect, "Rotate right", Click(Right), picture_ok, false);
-            item(
-                menu,
+                view,
                 "Thumbnail strip",
                 Thumbnails,
                 true,
                 self.prefs.thumbnails,
             );
-            item(menu, "Fullscreen", Click(Fullscreen), true, self.fullscreen);
-            sep(menu);
-            let play = group(menu, "&Playback");
-            item(
-                play,
-                if self.playing {
-                    "Stop slideshow"
-                } else {
-                    "Slideshow"
-                },
-                Click(Play),
-                self.can_play || self.playing,
-                false,
-            );
-            item(
-                play,
-                "Loop slideshow",
-                LoopSlides,
-                true,
-                self.prefs.loop_slides,
-            );
-            if self.animated {
-                sep(play);
+            if self.movie.is_none() {
                 item(
-                    play,
-                    if self.paused {
-                        "Resume or replay animation"
-                    } else {
-                        "Pause animation"
-                    },
-                    Animation,
-                    ok,
-                    false,
+                    view,
+                    "Keep zoom and pan while browsing",
+                    KeepZoom,
+                    true,
+                    self.prefs.keep_zoom,
                 );
-                item(play, "Next animation frame\t.", FrameStep, ok, false);
+                item(
+                    view,
+                    "Transparency grid",
+                    Checkerboard,
+                    true,
+                    self.prefs.checkerboard,
+                );
             }
-            let view = group(menu, "&Window and input");
+            sep(view);
             item(view, "Show RAM usage", Memory, true, self.prefs.show_memory);
             item(view, "Always on top", Topmost, true, self.prefs.topmost);
             item(
@@ -729,16 +759,58 @@ impl Options {
                 DestroyMenu(speeds);
             }
             item(menu, "&Settings…", Preferences, true, false);
-            item(menu, "Keyboard shortcuts\tF1", Help, true, false);
+            let help = group(menu, "Help");
+            item(help, "Keyboard shortcuts\tF1", Help, true, false);
             item(
-                menu,
+                help,
                 concat!("&About UltraPXL\t", env!("CARGO_PKG_VERSION")),
                 About,
                 true,
                 false,
             );
-            let chosen = popup::track(hwnd, menu, x, y, (!self.high_contrast).then_some(self.dark));
-            cmds.get((chosen as usize).wrapping_sub(1)).copied()
+            Some((menu, cmds))
+        }
+    }
+}
+
+#[test]
+fn hdr_menu_is_direct_and_follows_the_preference_on_both_video_menus() {
+    use crate::prefs::VideoHdr;
+    let viewer = Viewer::new(std::ptr::null_mut(), true);
+    let mut options = Options::from(&viewer, &Settings::parse("", true));
+    // SAFETY: inspect only our unshown menu tree and release it after use.
+    unsafe {
+        let (photo, commands) = options.build_menu(false).unwrap();
+        assert!(
+            !commands
+                .iter()
+                .any(|cmd| matches!(cmd, Command::HdrProcessing(_)))
+        );
+        DestroyMenu(photo);
+        options.movie = Some(Default::default());
+        for selected in VideoHdr::ALL {
+            options.prefs.playback.hdr = selected;
+            for transport in [false, true] {
+                let (menu, commands) = options.build_menu(transport).unwrap();
+                let hdr = (0..GetMenuItemCount(menu))
+                    .map(|i| GetSubMenu(menu, i))
+                    .find(|&sub| {
+                        !sub.is_null()
+                            && GetMenuItemCount(sub) == 3
+                            && commands.get(GetMenuItemID(sub, 0).wrapping_sub(1) as usize)
+                                == Some(&Command::HdrProcessing(VideoHdr::Automatic))
+                    })
+                    .unwrap();
+                for (i, mode) in VideoHdr::ALL.into_iter().enumerate() {
+                    let id = GetMenuItemID(hdr, i as i32);
+                    assert_eq!(commands[id as usize - 1], Command::HdrProcessing(mode));
+                    assert_eq!(
+                        GetMenuState(hdr, id, MF_BYCOMMAND) & MF_CHECKED != 0,
+                        mode == selected
+                    );
+                }
+                DestroyMenu(menu);
+            }
         }
     }
 }

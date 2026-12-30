@@ -33,14 +33,16 @@ Press **Ctrl+,** from the welcome screen or viewer. During playback the dialog o
 | General | Follow Windows or choose a theme, stay on top, display RAM usage, restore the last window or open centered or maximized. Include audio in mixed folders on the next open. Choose manual project saving or automatic saving beside the source or in the local library. |
 | Photos | Set sorting, held-key speed, wheel behavior, zoom, transparency, thumbnails and slideshows. Sorting preserves the active playback queue until you reopen the folder. |
 | Performance | Choose how far to prepare RAW images ahead and how many threads HEIC, HEIF and AVIF can use. Control camera previews, the RAW disk cache and GPU RAW separately. |
-| Video | Set speed, seek step, volume, mute, automatic or software decoding, HDR processing, milliseconds, subtitle size and style. **Play on open** controls manual browsing. Choose separately whether to stop at the end, play the next video or repeat the folder. |
-| Audio | Set speed, seek step, volume, mute, gapless transitions or crossfade, repeat, ReplayGain, ten EQ bands, spectrum and scrubbing. Choose a saved preset here or name one in the player. |
+| Video | Set speed, seek step, volume, automatic or software decoding, HDR processing, milliseconds, subtitle size and style. **Play on open** controls manual browsing. Choose separately whether to stop at the end, play the next video or repeat the folder. |
+| Audio | Set speed, seek step, volume, track transitions, repeat, ReplayGain, spectrum and scrubbing. Drag the ten equalizer sliders or use the arrow keys for 1 dB steps. Choose **Flat** to return all bands to 0 dB. You can also select presets saved in the player. |
 | Window behavior | Choose which windows to reuse, whether to bring them forward and when video pauses or resumes music. |
-| Keyboard shortcuts | Select **Photos and viewer**, **Video** or **Audio**. Press **F1** in the viewer to see current bindings. |
+| Keyboard shortcuts | Choose **Photos and viewer**, **Video** or **Audio**. Select an action, click **Shortcut** and press the key combination. Press **Esc** to cancel recording or use **Clear** to remove the binding. **Reset shortcuts** affects only the selected group. Press **F1** in the viewer for the saved shortcuts. |
 | File associations | Inspect recognized extensions and open Windows Default apps. Windows manages the actual associations. |
 | About | See the version, check for the optional playback engine, view licenses, visit the developer’s GitHub profile or open the update dialog. |
 
-Audio and video have separate playback preferences. Saved volume tops out at 100%. Higher gain is temporary. Turning off resume and saving clears positions for that media type. **Reset section** restores only the displayed section. Audio reset keeps named EQ presets. **Reset shortcuts** restores just the selected group.
+Audio and video remember their mute states separately. Use the speaker button in each player to mute or unmute. Saved volume tops out at 100%. Higher gain is temporary. Turning off resume and saving clears positions for that media type.
+
+To restore defaults, use **Reset section** beside **Help** at the top of the current section. Audio keeps your named EQ presets. In **Keyboard shortcuts**, **Reset shortcuts** restores only the selected group. Choose **Save** to apply the changes or **Cancel** to discard them.
 
 ## Quick Edit
 
@@ -108,7 +110,7 @@ The title bar uses 40 device-independent pixels (DIPs) and the footer uses 42. A
 - **Canvas** — Hover halfway up either edge of the photo area to reveal that side’s arrow. It disappears when the pointer leaves. Tab also reveals the focused arrow. Arrows appear only for available directions and follow the photo area when the information panel or thumbnails open.
 - **Filmstrip** — The first footer button toggles three to nine slots according to available width. The selected photo has an accent outline and a short mark below it. Thumbnails preserve the source aspect ratio. Click a preview or scroll over the strip to navigate.
 - **Footer** — The left group controls the filmstrip, information and slideshow. The right group controls zoom and fullscreen. The position, oriented dimensions, format and file size appear as space permits. Click the zoom label to switch between Fit and actual pixels. Small windows keep the full command set in the menu and keyboard shortcuts.
-- **Memory** — Open Settings with **Ctrl+,**, check **Show RAM usage** and select **Save**. Alternatively, right-click and choose **Window and input → Show RAM usage**. The footer shows the combined private working set of UltraPXL and its active video and preview processes, rounded up to MiB. Dedicated GPU memory is separate. A **WS** fallback sums total working sets and can count shared pages more than once. An unavailable reading shows a dash. The label hides when space is tight or a video control hint takes priority. Sampling runs every two seconds while enabled in a window and pauses when minimized or fullscreen.
+- **Memory** — Open Settings with **Ctrl+,**, check **Show RAM usage** and select **Save**. Alternatively, right-click and choose **View and browsing → Show RAM usage**. The footer shows the combined private working set of UltraPXL and its active video and preview processes, rounded up to MiB. Dedicated GPU memory is separate. A **WS** fallback sums total working sets and can count shared pages more than once. An unavailable reading shows a dash. The label hides when space is tight or a video control hint takes priority. Sampling runs every two seconds while enabled in a window and pauses when minimized or fullscreen.
 
 ### Custom frame contract
 
@@ -118,7 +120,7 @@ Scale controls and hit areas per monitor. At 100% zoom, one source pixel maps to
 
 ### About and updates
 
-Right-click or open **More options (⋯) → About UltraPXL**. The menu and dialog show the running version. You can also open **Settings → About → Version and updates**. By default, **Check for updates** compares your version with the latest stable GitHub release.
+Right-click or open **More options (⋯) → Help → About UltraPXL**. The menu and dialog show the running version. You can also open **Settings → About → Version and updates**. By default, **Check for updates** compares your version with the latest stable GitHub release.
 
 Turn on **Include beta and release candidate updates** to try upcoming features. Test builds may have bugs. The same choice applies to manual and automatic checks. A stable release takes priority over its own previews. Turning the option off cancels pending preview installations and keeps your current build until a newer stable version is available. To try the first beta from 0.2.0, download it from [GitHub releases](https://github.com/Avaxerrr/UltraPXL/releases) yourself.
 
@@ -144,7 +146,7 @@ The frame supports light, dark and system themes. The side arrows use a transluc
 
 Menus use the Windows menu font and its smoothing preference. Settings and F1 use the dialog font, and the viewer uses the default Direct2D text rendering mode. Text smoothing is independent of image scaling and control shapes.
 
-Settings uses antialiased corners and round switch knobs. Dropdowns use the menu selection marker, a matching scrollbar and a chevron that points up when open. Windows handles scrolling and keyboard input and draws the scrollbar in high contrast. A single right chevron marks each submenu. The window manager handles the outer corners where supported. File and print dialogs follow Windows.
+Settings uses antialiased corners and round switch knobs. Dropdowns use the menu selection marker and a chevron that points up when open. Windows draws the scrollbars in Settings, Quick Edit and the F1 guide and handles scrolling and keyboard input. A single right chevron marks each submenu. The window manager handles the outer corners where supported. File and print dialogs follow Windows.
 
 | Role | Dark | Light |
 | --- | --- | --- |
@@ -203,19 +205,19 @@ Use a full package or [prepare a source build](../CONTRIBUTING.md#video-setup), 
 | --- | --- |
 | Play, pause or replay | **Space**, **K** or the center button. **Home** or **0** seeks to the beginning. |
 | Previous or next | **P / N**, **Page Up / Page Down**, **Ctrl+Left / Right**, mouse side buttons or media keys. Manual steps wrap. Automatic playback stops at the end unless repeat is on. |
-| Seek | Click the waveform or drag to scrub. During playback you hear previews by default. In **Settings → Audio**, choose 50, 90 (default) or 160 ms between previews, turn off **Audible previews**, or choose **On release** to defer seeking. Paused tracks stay silent. The time, lyrics and available spectrum follow the pointer. Release to settle on the selected time. Use **Left / Right** or wheel over the timeline. In **⋯ → Seek interval**, pick a step or enter 1–999 seconds. Seeking works before the waveform is ready. |
+| Seek | Click the waveform or drag to scrub. During playback you hear previews by default. In **Settings → Audio**, choose 50, 90 (default) or 160 ms between previews, turn off **Audible previews**, or choose **On release** to defer seeking. Paused tracks stay silent. The time, lyrics and available spectrum follow the pointer. Release to settle on the selected time. Use **Left / Right** or wheel over the timeline. In **⋯ → Playback → Seek interval**, pick a step or enter 1–999 seconds. Seeking works before the waveform is ready. |
 | Volume | **M** mutes. Use **Up / Down**, the mouse wheel or the volume slider. The center mark is 100%. Above 100%, the player adds linear digital gain up to 2×. A peak limiter reduces overload, which can change dynamics on loud recordings. A new profile starts audio at 60%. Saved levels are capped at 100%. Movie sound preferences are independent. |
-| Rate | Click the speed or choose **⋯ → Playback speed** for 0.25× through 4×. **[ / ]** adjust by 0.05×. Press **Ctrl+R** to enter a value such as 1.37×. |
+| Rate | Click the speed or choose **⋯ → Playback → Playback speed** for 0.25× through 4×. **[ / ]** adjust by 0.05×. Press **Ctrl+R** to enter a value such as 1.37×. |
 | Queue | **Q** opens the queue. Click a track to play it, Shift+click to play it next, drag it onto another row or use the arrows to reorder, or remove another entry with ×. Hold a dragged item over an edge row to scroll. Wheel to scroll. **⋯ → Manage queue** adds one song, inserts it next or keeps only the current item. Edits stay in the session until saved. |
 | Find and save | **Ctrl+F** searches filenames, playlist labels and titles or artists learned during playback. Press **Enter** to play the first result or **Esc** to clear the search. **Ctrl+S** saves the full playback order, including duplicates, to an M3U8 or M3U file. Only local audio on fixed drives is included. |
 | Repeat a section | Press **B** at the start, **B** at the end and **B** again to turn off A–B repeat. Leave at least 0.1 seconds between the points. Seeking outside a completed loop clears it. |
-| Resume | Enable **⋯ → Remember listening positions** for recordings of at least ten minutes, M4B files and tracks tagged as podcasts, audiobooks or spoken word. UltraPXL saves up to 64 local positions without filenames in `listening.ini`. The first and last three seconds and CUE excerpts are excluded. Turning the option off clears audio history. |
+| Resume | Enable **⋯ → Playback → Remember listening positions** for recordings of at least ten minutes, M4B files and tracks tagged as podcasts, audiobooks or spoken word. UltraPXL saves up to 64 local positions without filenames in `listening.ini`. The first and last three seconds and CUE excerpts are excluded. Turning the option off clears audio history. |
 | Shuffle and repeat | **S** shuffles the queue with the current track first. Previous retraces that order. **R** cycles off, repeat one and repeat queue. |
 | Lyrics | **L** shows embedded lyric text or a matching local file such as `Song.lrc`. Timed lines highlight as they play. Click a timed line to seek. Scrolling pauses automatic following until you click a timed line or reopen the panel. |
 | Equalizer | **E** opens ten bands from 31 Hz to 16 kHz. Click, drag or wheel a band within ±12 dB. Use **Presets → Save current bands as** for up to four named settings. You can recall, replace or delete each one. Boosted presets reduce the input level to leave headroom. |
 | Output and transitions | Use **⋯ → Audio output** to select a device for this session. If Windows reports that the selected device disappeared, playback pauses and output returns to automatic. Check the destination before resuming. **ReplayGain** uses track or album tags when present. **Track transitions** defaults to gapless queueing. Choose 2–12 seconds for overlapping fades. The overlap is shortened for short tracks. |
 | Display | **V** toggles a spectrum computed from the source before effects. Allow room below the track details. **F8** toggles a floating mini player. **F11** toggles fullscreen. **Esc** restores the window or dismisses a panel. Tab and Enter reach audio controls. |
-| Sleep | **⋯ → Sleep timer** pauses playback after 5–120 minutes. Choose **Off** to cancel. |
+| Sleep | **⋯ → Playback → Sleep timer** pauses playback after 5–120 minutes. Choose **Off** to cancel. |
 
 Photo and video browsing skips music by default. To include songs in later folder opens, use **⋯ → Manage queue → Browse all media types on next open**. Manual previous and next can then switch between songs, images and movies. Automatic music transitions still seek the next song. The current queue stays intact when you change the setting.
 
@@ -233,7 +235,7 @@ The upper-left message explains how the player is displaying the HDR video. **To
 
 The message appears for 1.5 seconds on the first playback frame, including after Next and Previous. Seeking and looping leave it hidden. Press **I** to check **HDR source** for PQ, HLG or the Dolby Vision profile reported by the video track.
 
-Choose **Settings → Video → HDR processing** for [PQ and HLG playback](color-management.md#hdr-video-playback). Saving applies the choice to the current video and future videos.
+Right-click the video or open its **⋯** menu and choose **HDR processing**. The checked option applies to this video and future videos. The same setting appears under **Settings → Video → HDR processing**. See [PQ and HLG playback](color-management.md#hdr-video-playback).
 
 - **Automatic** fits the video to your display. Start here for normal viewing.
 - **Off** shows the encoded HDR levels as SDR. Use it to inspect the image without tone mapping. Colors may look washed out.
@@ -242,22 +244,22 @@ Choose **Settings → Video → HDR processing** for [PQ and HLG playback](color
 | Action | Video controls |
 | --- | --- |
 | Play, pause or replay | Click the picture or blue button, **Space** or **K**. Playback normally stops on the last frame. |
-| Time | Click elapsed time or choose **⋯ → Show milliseconds** to switch between seconds and milliseconds. Dragging and single-frame stepping show extra precision automatically. The time reflects the latest reported playback position or the current seek target. |
+| Time | Click elapsed time or choose **⋯ → Playback → Show milliseconds** to switch between seconds and milliseconds. Dragging and single-frame stepping show extra precision automatically. The time reflects the latest reported playback position or the current seek target. |
 | Seek | Hover over the timeline for a time and frame preview without interrupting playback. Click to jump. Drag to pause audio and see the main picture follow the pointer in either direction. A slow decoder can show an approximate frame on large jumps and refine it when you hold still or release. Playback resumes only if it was playing before the drag. |
 | Inspect | Use **Ctrl+wheel** over the picture or **+ / −** to zoom. Drag to pan, **Ctrl+0** to fit and center, **Ctrl+1** for actual pixels. |
 | Rotate or stretch | **Ctrl+R** rotates right and **Ctrl+Shift+R** rotates left. Choose **⋯ → Picture → Aspect ratio** for Original, 16:9, 4:3, 1:1 or 2.39:1. These display adjustments reset on file change. |
 | Capture a frame | **Ctrl+C** copies the frame and **Ctrl+S** opens a PNG save dialog. Pause and step to pick an exact frame. Capture preserves rotation and aspect adjustments and excludes subtitles, controls, zoom and pan. |
-| Skip | The circular arrows and **J / L** use the same interval, initially ten seconds. Right-click either arrow or choose **⋯ → Skip interval** to pick a preset or type 1–999 whole seconds and press Enter. **Ctrl+Left / Right** still move by five seconds. **0–9** jump to 0–90% when duration is known. |
+| Skip | The circular arrows and **J / L** use the same interval, initially ten seconds. Right-click either arrow or choose **⋯ → Playback → Skip interval** to pick a preset or type 1–999 whole seconds and press Enter. **Ctrl+Left / Right** still move by five seconds. **0–9** jump to 0–90% when duration is known. |
 | Volume and mute | Click the speaker or press **M** to mute. Hover over the speaker to reveal the slider. Use **Up / Down** or the wheel for 5% steps. Double-click the slider or click its percentage to reset to 100%. Above 100%, amber indicates extra gain up to 200% with peak limiting. Amplification resets to 100% on restart. The Windows system volume stays unchanged. |
-| Speed and repeat | Click the speed label or choose **⋯ → Playback speed → Adjust speed**. Pick a preset, drag the slider, or type a speed from 0.25× to 4× with up to two decimal places and press Enter. Wheel over the label or use the panel arrows for 0.05× steps. Double-click the label to restore 1×. **[ / ]** change speed by 0.25×. **R** repeats this video. |
+| Speed and repeat | Click the speed label or choose **⋯ → Playback → Playback speed → Adjust speed**. Pick a preset, drag the slider, or type a speed from 0.25× to 4× with up to two decimal places and press Enter. Wheel over the label or use the panel arrows for 0.05× steps. Double-click the label to restore 1×. **[ / ]** change speed by 0.25×. **R** repeats this video. |
 | Step while paused | **, / .** step backward or forward and leave playback paused. Reverse stepping may require decoding from an earlier keyframe. |
-| Audio and subtitles | **D** cycles audio and **S** or **CC** cycles subtitles. Use **⋯ → Audio track** or **⋯ → Subtitles** for track selection, Off and timing adjustments. The Subtitles menu also loads external files. A matching sidecar such as `clip.srt` can load beside `clip.mp4`. Drop a subtitle file onto a playing video to select it. |
+| Audio and subtitles | **D** cycles audio and **S** or **CC** cycles subtitles. Use **⋯ → Audio** or **⋯ → Subtitles** for track selection, Off and timing adjustments. The Subtitles menu also loads external files. A matching sidecar such as `clip.srt` can load beside `clip.mp4`. Drop a subtitle file onto a playing video to select it. |
 | Subtitle appearance | In **⋯ → Subtitles**, choose **Text size** (50–200%) or **Text appearance** for original styling, outlined white or yellow text, or white text on a dark box. These settings persist. Image-based subtitles and some authored styles can ignore text changes. |
 | Timing | **Z / X** move subtitles earlier or later. **F3 / F4** move audio earlier or later. Each press changes 50 ms. The respective **Timing** submenu offers larger steps and reset. Offsets are limited to ±30 seconds and clear when leaving the file. |
-| Chapters | **F6 / F7** select the previous or next chapter. **⋯ → Chapters** lists the available chapters with start times, up to 2,048 entries. Small divisions on the timeline indicate chapter boundaries. |
-| A–B repeat | Press **Q** at the start, again at the end and once more to clear. The selected interval appears in amber. The end must be at least 0.1 seconds after the start. Seeking outside a complete interval cancels it. Use **⋯ → A–B repeat** to clear a single marker. |
+| Chapters | **F6 / F7** select the previous or next chapter. **⋯ → Playback → Chapters** lists the available chapters with start times, up to 2,048 entries. Small divisions on the timeline indicate chapter boundaries. |
+| A–B repeat | Press **Q** at the start, again at the end and once more to clear. The selected interval appears in amber. The end must be at least 0.1 seconds after the start. Seeking outside a complete interval cancels it. Use **⋯ → Playback → A–B repeat** to clear a single marker. |
 | Picture in picture | Press **F8** to float the current viewer above other windows. Drag its top edge area to move it and resize from the borders. **F8** or **Esc** restores the window. Browsing to a photo restores it automatically. |
-| Decoder | Press **F9** to switch between automatic hardware decoding with fallback and software only, or use **⋯ → Video decoder**. The preference persists. Press **I** in a normal window to check the active decoder. |
+| Decoder | Press **F9** to switch between automatic hardware decoding with fallback and software only, or use **⋯ → Picture → Video decoder**. The preference persists. Press **I** in a normal window to check the active decoder. |
 | Fullscreen | Double-click the picture or press **F11**, **F** or **Enter**. The footer hides after inactivity. Move the mouse or press **Tab** to restore controls. |
 | Details and thumbnails | **I** and **T** in windowed mode. A corner play badge identifies video previews. If Windows has no thumbnail, the player can generate one for eligible local files. Dots indicate a pending preview. A centered play badge means no preview is available. |
 
@@ -294,6 +296,10 @@ By default, UltraPXL browses the current folder in natural filename order (`2.jp
 4. Press **C** again to release the pinned frame. Pinning can keep a second full image in memory.
 
 ## Files and settings
+
+Right-click a photo or video for **File actions**, including **Show in folder**, **Copy file path** and **Reload file**. Open **View and browsing** for the thumbnail strip, theme, window and mouse options. For videos, **Playback** groups timing and repeat options, **Picture** groups zoom, rotation and decoding, and **Video frame** contains copy and save. For music, use **Playback** for shuffle, repeat, transitions, speed and the sleep timer.
+
+When you choose UltraPXL for a file type in Windows, Explorer can show a format-specific name such as **AVIF image**, **DNG RAW image**, **MP4 video** or **M3U playlist**. Earlier Windows defaults can still reference a shared type such as **UltraPXL image** after an upgrade. Running the portable viewer leaves Explorer registrations alone.
 
 - **Copy image** puts the full image on the Windows clipboard, including rotation, with transparency flattened over white. **File actions → Copy with transparency** supplies a 32-bit DIBV5 for compatible editors. **Copy file path** copies text. Neither command saves an edited file.
 - **Delete** asks for confirmation and rechecks the local file identity, size and timestamps before requesting recycling through Windows. Cancel if the path is unexpected or Windows warns about permanent deletion. While a new selection loads, file actions are unavailable.

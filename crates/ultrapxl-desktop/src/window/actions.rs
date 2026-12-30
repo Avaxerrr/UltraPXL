@@ -66,6 +66,14 @@ pub(super) fn dispatch(hwnd: HWND, cmd: Command) {
             with(|a| a.viewer.transport(action));
             adjust::redraw();
         }
+        HdrProcessing(mode) => with(|a| {
+            let old = a.prefs.playback;
+            if old.hdr != mode {
+                a.prefs.playback.hdr = mode;
+                a.viewer.apply_playback(old, a.prefs.playback);
+                video::update_hdr(a);
+            }
+        }),
         VideoEnd(mode) => with(|a| {
             if a.viewer.video().is_some_and(|s| s.looping) {
                 a.viewer.transport(commands::Transport::Loop);

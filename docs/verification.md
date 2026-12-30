@@ -14,6 +14,17 @@ The update tests compare numbered betas in reverse publication order, exclude dr
 
 ## Information panels and settings
 
+- In **Keyboard shortcuts**, scroll to the last row, focus **Shortcut** and press a key combination. Check that the selection and scroll position stay put. Test Esc, Tab, a conflicting key, Clear and a single-group reset. Check the saved combination in F1 and in the viewer.
+- In **Audio**, drag a band up and down, use the arrow keys to adjust it by 1 dB and choose **Flat**. Check that all ten values return to zero. Save and reopen a custom setting. Test with audio muted and video unmuted, then reverse the two. Check that changing another setting leaves both mute states alone.
+- In the shortcut list, F1 guide and long Settings and Quick Edit dropdowns, hover over the scrollbar, drag the thumb, use the wheel and press Page Down. Check the track and focus outline in both themes and high contrast.
+- Skip forward and backward in a video, then jump with the number keys. Check that the timeline moves without a second progress bar. With fullscreen controls hidden, confirm that seeking leaves the picture size unchanged.
+- Right-click a video and open **HDR processing**. Check each choice against Settings and the next video. Confirm that photo menus exclude video commands. Sweep the timeline in both directions over portrait and landscape videos, then leave the timeline and move the window. Look for a single complete preview with no leftover borders. The native bitmap test alternates aspect ratios and checks both the picture and the cleared margins.
+- The distribution test checks media labels in disposable per-user and machine registry hives. Use `-PreviousSetup` to check that upgrades preserve the selected extensions and keep older class labels usable.
+
+In Windows 11 Sandbox at 125% scaling, a dark shortcut list showed four bright samples in 668 readings with the old scrollbar overlay and zero in 668 with the Windows theme. The check sampled the red channel three pixels from the right edge and 30 pixels below the top during rapid hover and drag, counting values above 160. It compared an earlier release preview with a debug build and measures only this visual artifact. The themed scrollbar follows Windows styling. Other Windows builds, high contrast, screen readers and live DPI changes need separate checks.
+
+The same guest exercised shortcut recording, clearing, cancellation, slider dragging and preset selection in light and dark themes. On a flat band, Up followed by one upward wheel step produced +1 and +2 dB respectively. A one-minute silent video jumped to 30 seconds and skipped back to 20 seconds without an extra progress bar.
+
 When testing the [information panel](interface.md#files-and-settings), use a long folder path and check the last row after scrolling. Switch audio tracks in a multi-track movie, open a video without audio and try a music queue with different codecs. A video without a declared stream bitrate can show **Unavailable** until playback yields a sample. Short or paused clips may never supply one. The viewer keeps audio and video rates separate and does not scan the file to estimate them.
 
 In Settings, check that **? Help** follows the selected section and resetting Performance leaves Photos unchanged. Verify an existing audio shortcut on **I** still works after upgrading.

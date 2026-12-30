@@ -1,11 +1,12 @@
 //! Modal settings editor. All changes stay in a temporary copy until Save.
+mod equalizer;
 pub(crate) mod layout;
 mod media;
 pub(crate) mod paint;
 use crate::{
     commands::audio::keys::BINDINGS,
     commands::shortcuts::VIDEO as VIDEO_KEYS,
-    commands::shortcuts::{ACTIONS, Chord, Shortcuts, key_label, keys},
+    commands::shortcuts::{ACTIONS, Chord, Shortcuts, keys},
     prefs::{BrowseSpeed, Opening, RawMode, Reuse, SLIDE_RANGE, Settings, SortBy},
     shell::{warn, wide},
 };
@@ -14,7 +15,10 @@ use windows_sys::Win32::{
     Foundation::HWND,
     System::LibraryLoader::GetModuleHandleW,
     UI::{
-        Controls::EM_SETLIMITTEXT, Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*,
+        Controls::EM_SETLIMITTEXT,
+        Input::KeyboardAndMouse::EnableWindow,
+        Shell::{DefSubclassProc, SetWindowSubclass},
+        WindowsAndMessaging::*,
     },
 };
 
@@ -29,8 +33,7 @@ const SPEED: i32 = 108;
 const INTERVAL: i32 = 109;
 const ACTION: i32 = 110;
 const KEY: i32 = 111;
-const CTRL: i32 = 112;
-const SHIFT: i32 = 113;
+const CLEAR_KEY: i32 = 112;
 const NOTE: i32 = 114;
 const RESET: i32 = 115;
 const RAW_PREVIEW: i32 = 116;
@@ -89,7 +92,6 @@ const TYPES: i32 = 137;
 const V_RATE: i32 = 300;
 const V_SKIP: i32 = 301;
 const V_VOLUME: i32 = 302;
-const V_MUTE: i32 = 303;
 const DECODER: i32 = 304;
 const CAPTION: i32 = 305;
 const SIZE: i32 = 306;
@@ -101,7 +103,6 @@ const VIDEO_HDR: i32 = 311;
 const A_RATE: i32 = 400;
 const A_SKIP: i32 = 401;
 const A_VOLUME: i32 = 402;
-const A_MUTE: i32 = 403;
 const FADE: i32 = 404;
 const REPEAT: i32 = 405;
 const GAIN: i32 = 406;
@@ -113,14 +114,13 @@ const REMEMBER: i32 = 411;
 const BAND: i32 = 420;
 const LAST_BAND: i32 = 429;
 const LISTS: &[i32] = &[
-    SORT, SPEED, RAW_MODE, ZOOM, ACTION, KEY, SCOPE, STARTUP, DECODER, VIDEO_HDR, CAPTION, AFTER,
-    FADE, REPEAT, GAIN, EQ, SCRUB, FORMAT, STORAGE, OPEN_PHOTO, OPEN_VIDEO, OPEN_AUDIO,
+    SORT, SPEED, RAW_MODE, ZOOM, SCOPE, STARTUP, DECODER, VIDEO_HDR, CAPTION, AFTER, FADE, REPEAT,
+    GAIN, EQ, SCRUB, FORMAT, STORAGE, OPEN_PHOTO, OPEN_VIDEO, OPEN_AUDIO,
 ];
 fn is_edit(id: i32) -> bool {
     matches!(
         id,
-        INTERVAL | V_RATE | V_SKIP | V_VOLUME | A_RATE | A_SKIP | A_VOLUME | SIZE | BAND
-            ..=LAST_BAND
+        KEY | INTERVAL | V_RATE | V_SKIP | V_VOLUME | A_RATE | A_SKIP | A_VOLUME | SIZE
     )
 }
 fn section(id: i32) -> Option<i32> {
@@ -130,7 +130,7 @@ fn section(id: i32) -> Option<i32> {
         RAW_PREVIEW | RAW_CACHE | RAW_GPU | RAW_MODE => PERFORMANCE,
         V_RATE..=VIDEO_HDR => VIDEO,
         A_RATE..=LAST_BAND => AUDIO,
-        SCOPE | KEY | ACTION | CTRL | SHIFT => SHORTCUTS,
+        SCOPE | KEY | ACTION | CLEAR_KEY => SHORTCUTS,
         DEFAULTS | FORMAT | TYPES => FILES,
         UPDATES | PROFILE | LICENSE => ABOUT,
         OPEN_PHOTO..=FRONT => WINDOWS,
@@ -180,7 +180,7 @@ fn guidance(page: i32) -> &'static str {
         VIDEO => concat!(
             "Review a clip\n",
             "Use 0.5× speed for slow motion. Set Seek step to 5 for five-second jumps. ",
-            "Turn on Milliseconds to see fractions of a second on the clock.\n\n",
+            "Turn on Milliseconds to see fractions of a second on the clock. Use the player’s speaker button to mute or unmute video.\n\n",
             "Choose when playback starts\n",
             "Turn off Play on open to browse videos without starting each one. ",
             "Resume picks up where you stopped. Press 0 to restart a video.\n\n",
@@ -198,7 +198,9 @@ fn guidance(page: i32) -> &'static str {
             "Choose Gapless for a live album or Crossfade to blend the end of one song into the next. ",
             "If your files have ReplayGain tags, use Track for a mixed playlist or Album to preserve differences between songs.\n\n",
             "Adjust the sound\n",
-            "The equalizer runs from bass on the left to treble on the right. Start at 0 and make small changes. ",
+            "Drag a slider up to boost a frequency or down to reduce it. Bass is on the left and treble on the right. ",
+            "Use the arrow keys for 1 dB steps. Choose Flat to reset all ten sliders to 0 dB. ",
+            "Use the player’s speaker button to mute or unmute music. ",
             "Show spectrum displays those frequencies as the music plays.\n\n",
             "Find a passage\n",
             "Scrubbing controls how often playback jumps as you drag. Choose On release to wait until you let go. ",
@@ -218,13 +220,14 @@ fn guidance(page: i32) -> &'static str {
         ),
         SHORTCUTS => concat!(
             "Assign a shortcut\n",
-            "Choose a group under Controls for, then choose an action. For example, to use Shift+J for the audio queue, ",
-            "select Audio, choose the queue action, pick J and turn on Shift.\n\n",
+            "Select a group and an action. Click the Shortcut field or press Tab from the list, then press the keys together. ",
+            "Use a letter, number, F2–F9, F11, F12, comma or square bracket, with optional Ctrl and Shift. ",
+            "Press Esc to stop recording. Clear removes the selected shortcut.\n\n",
             "If a key is already in use\n",
             "Choose a different key or first remove the shortcut from the other action. ",
             "Audio can use the same key as the photo viewer.\n\n",
             "Check your changes\n",
-            "After saving, press F1 in the viewer to see your current shortcuts.",
+            "Reset shortcuts restores only the selected group. After saving, press F1 in the viewer to see your current shortcuts.",
         ),
         FILES => concat!(
             "What is a file extension?\n",
@@ -406,9 +409,6 @@ fn load(hwnd: HWND, s: Settings) {
         add(hwnd, SCOPE, label)
     }
     choose(hwnd, SCOPE, 0);
-    for code in keys() {
-        add(hwnd, KEY, &key_label(code))
-    }
     actions(hwnd, &s);
     photos(hwnd, s);
     performance(hwnd, s);
@@ -493,62 +493,142 @@ fn photos(hwnd: HWND, s: Settings) {
     }
 }
 
+fn shortcut_row(scope: usize, i: usize, chord: Chord) -> Vec<u16> {
+    let name = match scope {
+        1 => VIDEO_KEYS[i].1,
+        2 => BINDINGS[i].name.trim_start_matches("Audio "),
+        _ => ACTIONS[i].name,
+    };
+    wide(format!("{name}\t{}", chord.label()))
+}
+
 fn actions(h: HWND, s: &Settings) {
-    // SAFETY: no owner data is retained by the dropdown.
+    let scope = index(h, SCOPE);
+    let chords: &[Chord] = match scope {
+        1 => &s.video_keys.0,
+        2 => &s.listening.keys.0,
+        _ => &s.shortcuts.0,
+    };
+    // SAFETY: the native list copies each row including the current binding.
     unsafe {
-        SendDlgItemMessageW(h, ACTION, CB_RESETCONTENT, 0, 0);
+        let list = GetDlgItem(h, ACTION);
+        SendMessageW(list, LB_RESETCONTENT, 0, 0);
+        for (i, &chord) in chords.iter().enumerate() {
+            let row = shortcut_row(scope, i, chord);
+            SendMessageW(list, LB_ADDSTRING, 0, row.as_ptr() as isize);
+        }
+        SendMessageW(list, LB_SETCURSEL, 0, 0);
     }
-    match index(h, SCOPE) {
-        1 => {
-            for (_, name, _) in VIDEO_KEYS {
-                add(h, ACTION, name)
-            }
-        }
-        2 => {
-            for a in BINDINGS {
-                add(h, ACTION, a.name.trim_start_matches("Audio "))
-            }
-        }
-        _ => {
-            for a in ACTIONS {
-                add(h, ACTION, a.name)
-            }
-        }
-    }
-    choose(h, ACTION, 0);
     show_chord(h, s);
 }
+
+fn selected_action(h: HWND) -> usize {
+    // SAFETY: a missing selection becomes an out-of-range index.
+    unsafe { SendDlgItemMessageW(h, ACTION, LB_GETCURSEL, 0, 0) as usize }
+}
+
 fn binding(h: HWND, s: &mut Settings) -> Option<&mut Chord> {
     let set: &mut [Chord] = match index(h, SCOPE) {
         1 => &mut s.video_keys.0,
         2 => &mut s.listening.keys.0,
         _ => &mut s.shortcuts.0,
     };
-    set.get_mut(index(h, ACTION))
+    set.get_mut(selected_action(h))
 }
 fn show_chord(hwnd: HWND, s: &Settings) {
     let mut copy = *s;
     if let Some(c) = binding(hwnd, &mut copy) {
-        choose(hwnd, KEY, keys().position(|k| k == c.key).unwrap_or(0));
-        check(hwnd, CTRL, c.ctrl);
-        check(hwnd, SHIFT, c.shift);
+        // SAFETY: the read-only field copies the text synchronously.
+        unsafe { SetDlgItemTextW(hwnd, KEY, wide(c.label()).as_ptr()) };
     }
 }
 
-fn update_chord(hwnd: HWND, s: &mut Settings) {
-    let Some(slot) = binding(hwnd, s) else {
+unsafe extern "system" fn recorder(
+    field: HWND,
+    msg: u32,
+    wp: usize,
+    lp: isize,
+    _: usize,
+    _: usize,
+) -> isize {
+    use crate::commands::down;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+    // SAFETY: this read-only field belongs to the Settings dialog. Let the
+    // dialog manager handle Tab and system shortcuts, including Alt+F4.
+    unsafe {
+        let key = wp as u16;
+        match msg {
+            WM_GETDLGCODE => {
+                let flags = DefSubclassProc(field, msg, wp, lp) & !(DLGC_HASSETSEL as isize);
+                if lp != 0 && key != VK_TAB && !down(VK_MENU) {
+                    return flags | DLGC_WANTMESSAGE as isize;
+                }
+                return flags;
+            }
+            WM_CHAR | WM_CONTEXTMENU => return 0,
+            WM_KEYDOWN if key != VK_TAB => {
+                if lp & (1 << 30) != 0 || matches!(key, VK_CONTROL | VK_SHIFT) {
+                    return 0;
+                }
+                let h = GetParent(field);
+                if !matches!(key, VK_ESCAPE | VK_RETURN) {
+                    if key == 0
+                        || !keys().any(|k| k == key)
+                        || down(VK_MENU)
+                        || down(VK_LWIN)
+                        || down(VK_RWIN)
+                    {
+                        note(
+                            h,
+                            Some("Use a letter, digit, F2–F9, F11, F12, comma or bracket."),
+                        );
+                        return 0;
+                    }
+                    update_chord(
+                        h,
+                        Chord {
+                            key,
+                            ctrl: down(VK_CONTROL),
+                            shift: down(VK_SHIFT),
+                        },
+                    );
+                }
+                SendMessageW(h, WM_NEXTDLGCTL, GetDlgItem(h, ACTION) as usize, 1);
+                return 0;
+            }
+            _ => (),
+        }
+        DefSubclassProc(field, msg, wp, lp)
+    }
+}
+
+fn update_chord(hwnd: HWND, chord: Chord) {
+    // SAFETY: the dialog owns the draft until it closes. Work on a copy
+    // so nested Win32 notifications cannot alias the mutable binding.
+    let edit = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Draft };
+    if edit.is_null() {
+        return;
+    }
+    let mut s = unsafe { (*edit).settings };
+    let Some(slot) = binding(hwnd, &mut s) else {
         return;
     };
-    let key = keys().nth(index(hwnd, KEY)).unwrap_or(0);
-    *slot = Chord {
-        key,
-        ctrl: key != 0 && checked(hwnd, CTRL),
-        shift: key != 0 && checked(hwnd, SHIFT),
-    };
-    if key == 0 {
-        check(hwnd, CTRL, false);
-        check(hwnd, SHIFT, false);
+    *slot = chord;
+    // Refresh the native row and keep the selection in the same place.
+    // SAFETY: all messages are synchronous on the dialog thread.
+    unsafe {
+        (*edit).settings = s;
+        let list = GetDlgItem(hwnd, ACTION);
+        let i = selected_action(hwnd);
+        let top = SendMessageW(list, LB_GETTOPINDEX, 0, 0);
+        let row = shortcut_row(index(hwnd, SCOPE), i, chord);
+        SendMessageW(list, LB_DELETESTRING, i, 0);
+        SendMessageW(list, LB_INSERTSTRING, i, row.as_ptr() as isize);
+        SendMessageW(list, LB_SETCURSEL, i, 0);
+        SendMessageW(list, LB_SETTOPINDEX, top as usize, 0);
     }
+    show_chord(hwnd, &s);
+    status(hwnd, &s);
 }
 
 fn conflict(s: &Settings) -> Option<String> {
@@ -565,6 +645,7 @@ fn status(hwnd: HWND, s: &Settings) {
 fn note(hwnd: HWND, error: Option<&str>) {
     let text = error.unwrap_or(match current(hwnd) {
         AUDIO => "Turning off position saving clears saved audio progress.",
+        SHORTCUTS => "Choose an action, click Shortcut and press the keys together.",
         FILES => "Changes in Windows take effect separately.",
         ABOUT => "",
         _ => "Save applies changes across all sections.",
@@ -661,6 +742,7 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
             let draft = &*(lp as *const Draft);
             load(hwnd, draft.settings);
             paint::init(hwnd);
+            SetWindowSubclass(GetDlgItem(hwnd, KEY), Some(recorder), 0, 0);
             page(hwnd, draft.initial);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, lp);
             return 1;
@@ -676,7 +758,7 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
             );
             return 1;
         }
-        if msg != WM_COMMAND {
+        if msg != WM_COMMAND && msg != WM_VSCROLL {
             return paint::dialog(hwnd, msg, wp, lp);
         }
         let edit = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Draft;
@@ -684,6 +766,14 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
             return 0;
         }
         let mut s = (*edit).settings;
+        if msg == WM_VSCROLL {
+            if lp == 0 || !(BAND..=LAST_BAND).contains(&GetDlgCtrlID(lp as HWND)) {
+                return 0;
+            }
+            windows_sys::Win32::Graphics::Gdi::InvalidateRect(lp as HWND, null(), 0);
+            media::match_preset(hwnd, &s.listening);
+            return 1;
+        }
         let id = wp as u16 as i32;
         match (id, (wp >> 16) as u32) {
             (IDOK, 0) => match collect(hwnd, s) {
@@ -772,22 +862,22 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
                 actions(hwnd, &s);
                 status(hwnd, &s);
             }
-            (_, EN_SETFOCUS | EN_KILLFOCUS) if is_edit(id) => paint::redraw_edit(hwnd, id),
-            (_, EN_CHANGE) if is_edit(id) => {
-                if (BAND..=LAST_BAND).contains(&id) {
-                    media::match_preset(hwnd, &s.listening)
-                }
-                status(hwnd, &s)
+            (KEY, EN_SETFOCUS) => {
+                SetDlgItemTextW(hwnd, KEY, wide("Press keys…  Esc to cancel").as_ptr());
+                paint::redraw_edit(hwnd, KEY);
             }
+            (KEY, EN_KILLFOCUS) => {
+                show_chord(hwnd, &s);
+                status(hwnd, &s);
+                paint::redraw_edit(hwnd, KEY);
+            }
+            (_, EN_SETFOCUS | EN_KILLFOCUS) if is_edit(id) => paint::redraw_edit(hwnd, id),
+            (_, EN_CHANGE) if id != KEY && is_edit(id) => status(hwnd, &s),
             (_, CBN_CLOSEUP) if LISTS.contains(&id) => {
                 windows_sys::Win32::Graphics::Gdi::InvalidateRect(GetDlgItem(hwnd, id), null(), 0);
             }
-            (ACTION, CBN_SELCHANGE) => show_chord(hwnd, &s),
-            (KEY, CBN_SELCHANGE) | (CTRL | SHIFT, 0) => {
-                update_chord(hwnd, &mut s);
-                (*edit).settings = s;
-                status(hwnd, &s);
-            }
+            (ACTION, LBN_SELCHANGE) => show_chord(hwnd, &s),
+            (CLEAR_KEY, 0) => update_chord(hwnd, Chord::default()),
             (PAUSE_MUSIC, 0) => {
                 EnableWindow(
                     GetDlgItem(hwnd, RESUME_MUSIC),
@@ -815,7 +905,7 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
                             _ => s.shortcuts = Shortcuts::default(),
                         }
                         (*edit).settings = s;
-                        show_chord(hwnd, &s);
+                        actions(hwnd, &s);
                     }
                     _ => {}
                 }
@@ -909,6 +999,19 @@ mod tests {
                     let style = GetWindowLongW(GetDlgItem(h, id), GWL_STYLE) as u32;
                     assert_eq!(style & (WS_VISIBLE | WS_TABSTOP), WS_VISIBLE | WS_TABSTOP);
                 }
+                let reset = GetDlgItem(h, RESET);
+                let visible = GetWindowLongW(reset, GWL_STYLE) as u32 & WS_VISIBLE != 0;
+                assert_eq!(visible, selected <= SHORTCUTS);
+                if visible {
+                    let mut button = RECT::default();
+                    let mut help_button = RECT::default();
+                    GetWindowRect(reset, &mut button);
+                    GetWindowRect(GetDlgItem(h, HELP), &mut help_button);
+                    assert_eq!(button.top, help_button.top);
+                    assert_eq!(button.bottom, help_button.bottom);
+                    assert!(button.right < help_button.left);
+                    assert_eq!(GetNextDlgTabItem(h, reset, 0), GetDlgItem(h, HELP));
+                }
                 if selected == PERFORMANCE {
                     assert!(MODE_NAMES.iter().all(|name| help.contains(name)));
                 }
@@ -972,9 +1075,48 @@ mod tests {
             choose(h, SCRUB, 3);
             media::enable_preview(h);
             assert_eq!(IsWindowEnabled(GetDlgItem(h, AUDIBLE)), 0);
-            SetDlgItemInt(h, BAND, 13, 0);
-            assert!(matches!(collect(h, edit.settings), Err((BAND, _))));
-            SetDlgItemTextW(h, BAND, wide("-7").as_ptr());
+            page(h, AUDIO);
+            let slider = GetDlgItem(h, BAND);
+            assert_eq!(equalizer::read(h)[0], 4);
+            let preset = index(h, EQ);
+            let select = |i| {
+                choose(h, EQ, i);
+                SendMessageW(
+                    h,
+                    WM_COMMAND,
+                    EQ as usize | ((CBN_SELCHANGE as usize) << 16),
+                    0,
+                );
+            };
+            select(1);
+            assert_eq!(equalizer::read(h), crate::commands::audio::PRESETS[1].1);
+            select(0);
+            assert_eq!(equalizer::read(h), [0; 10]);
+            select(preset);
+            assert_eq!(equalizer::read(h), edit.settings.listening.bands);
+            let key = |vk: u16| {
+                SendMessageW(slider, WM_KEYDOWN, vk.into(), 0);
+                SendMessageW(slider, WM_KEYUP, vk.into(), 0);
+            };
+            use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_UP};
+            key(VK_UP);
+            assert_eq!(equalizer::read(h)[0], 5);
+            assert_ne!(index(h, EQ), preset);
+            key(VK_DOWN);
+            assert_eq!(index(h, EQ), preset);
+            SendMessageW(slider, WM_MOUSEWHEEL, 120 << 16, 0);
+            assert_eq!(equalizer::read(h)[0], 5);
+            SendMessageW(slider, WM_MOUSEWHEEL, (-120i16 as u16 as usize) << 16, 0);
+            assert_eq!(index(h, EQ), preset);
+            SendMessageW(slider, WM_LBUTTONDOWN, 1, 0);
+            assert_eq!(equalizer::read(h)[0], 12);
+            assert_ne!(index(h, EQ), preset);
+            SendMessageW(slider, WM_MOUSEMOVE, 1, 500 << 16);
+            assert_eq!(equalizer::read(h)[0], -12);
+            SendMessageW(slider, WM_LBUTTONUP, 0, 500 << 16);
+            for _ in 0..5 {
+                key(VK_UP);
+            }
             let s = collect(h, edit.settings).unwrap();
             assert_eq!(
                 (s.playback.rate, s.playback.skip, s.playback.autoplay),
@@ -984,7 +1126,6 @@ mod tests {
                 (s.listening.bands[0], s.listening.fade, s.listening.scrub_ms),
                 (-7, 6, 0)
             );
-            page(h, AUDIO);
             SendMessageW(h, WM_COMMAND, RESET as usize, 0);
             let reset = collect(h, edit.settings).unwrap();
             assert_eq!(s.playback, reset.playback);
@@ -997,6 +1138,18 @@ mod tests {
             );
             assert_eq!(reset.listening.scrub_ms, 90);
             assert_eq!(reset.listening.bands, [0; 10]);
+            assert_eq!(reset.playback.muted, edit.settings.playback.muted);
+            assert_eq!(reset.listening.muted, edit.settings.listening.muted);
+            let mut muted = edit.settings;
+            muted.listening.muted = true;
+            muted.playback.muted = false;
+            let kept = collect(h, muted).unwrap();
+            assert!(kept.listening.muted);
+            assert!(!kept.playback.muted);
+            SetDlgItemInt(h, A_VOLUME, 0, 0);
+            assert!(collect(h, edit.settings).unwrap().listening.muted);
+            SetDlgItemInt(h, V_VOLUME, 0, 0);
+            assert!(collect(h, muted).unwrap().playback.muted);
             assert!(reset.listening.mixed);
             assert_eq!(reset.listening.presets().flatten().next().unwrap().1[0], 4);
             assert_ne!(IsWindowEnabled(GetDlgItem(h, AUDIBLE)), 0);
@@ -1032,8 +1185,8 @@ mod tests {
                 );
             }
             let tab_order = [
-                SYSTEM, DARK, TOP, MEMORY, STARTUP, MIXED, STORAGE, REPORT, RESET, IDOK, IDCANCEL,
-                GENERAL,
+                RESET, HELP, SYSTEM, DARK, TOP, MEMORY, STARTUP, MIXED, STORAGE, REPORT, IDOK,
+                IDCANCEL, GENERAL,
             ];
             for pair in tab_order.windows(2) {
                 let start = GetDlgItem(hwnd, pair[0]);
@@ -1113,19 +1266,70 @@ mod tests {
             SetDlgItemInt(hwnd, INTERVAL, 750, 0);
             assert!(!invalid());
             page(hwnd, SHORTCUTS);
-            let select = |key| {
-                choose(hwnd, KEY, keys().position(|k| k == key).unwrap());
-                SendMessageW(
-                    hwnd,
-                    WM_COMMAND,
-                    KEY as usize | ((CBN_SELCHANGE as usize) << 16),
-                    0,
-                );
+            let list = GetDlgItem(hwnd, ACTION);
+            assert_eq!(
+                SendMessageW(list, LB_GETCOUNT, 0, 0) as usize,
+                ACTIONS.len()
+            );
+            let row = |i| {
+                let len = SendMessageW(list, LB_GETTEXTLEN, i, 0);
+                assert!(len > 0);
+                let mut buf = vec![0u16; len as usize + 1];
+                SendMessageW(list, LB_GETTEXT, i, buf.as_mut_ptr() as isize);
+                String::from_utf16_lossy(&buf[..len as usize])
             };
-            select(b'C' as u16); // Ctrl+C already copies.
+            assert_eq!(row(0), "Open file\tCtrl+O");
+            let field = GetDlgItem(hwnd, KEY);
+            let clear = GetDlgItem(hwnd, CLEAR_KEY);
+            assert_eq!(GetNextDlgTabItem(hwnd, list, 0), field);
+            assert_eq!(GetNextDlgTabItem(hwnd, field, 0), clear);
+            assert_ne!(GetWindowLongW(field, GWL_STYLE) & ES_READONLY, 0);
+            let label = || {
+                let mut buf = [0; 48];
+                let len = GetWindowTextW(field, buf.as_mut_ptr(), buf.len() as i32);
+                String::from_utf16_lossy(&buf[..len as usize])
+            };
+            assert_eq!(label(), "Ctrl+O");
+            use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+            let wants = |key: u16| {
+                let msg = MSG {
+                    hwnd: field,
+                    message: WM_KEYDOWN,
+                    wParam: key as usize,
+                    ..Default::default()
+                };
+                SendMessageW(field, WM_GETDLGCODE, msg.wParam, (&raw const msg) as isize)
+                    & DLGC_WANTMESSAGE as isize
+                    != 0
+            };
+            assert!(wants(VK_ESCAPE) && wants(VK_R) && !wants(VK_TAB));
+            SendMessageW(field, WM_KEYDOWN, VK_F1 as usize, 0);
+            assert!(invalid());
+            SendMessageW(field, WM_KEYDOWN, VK_SHIFT as usize, 0);
+            SendMessageW(field, WM_KEYDOWN, VK_R as usize, 1 << 30);
+            SendMessageW(field, WM_KEYDOWN, VK_ESCAPE as usize, 0);
+            assert_eq!(row(0), "Open file\tCtrl+O");
+            assert_ne!(IsWindow(hwnd), 0);
+            let select = |text| {
+                let chord = Chord::parse(text).unwrap();
+                // Set only this test thread's key state. Send the key to the
+                // hidden field directly, without injecting desktop input.
+                let mut original = [0u8; 256];
+                assert_ne!(GetKeyboardState(original.as_mut_ptr()), 0);
+                let mut state = [0u8; 256];
+                state[VK_CONTROL as usize] = (chord.ctrl as u8) << 7;
+                state[VK_SHIFT as usize] = (chord.shift as u8) << 7;
+                assert_ne!(SetKeyboardState(state.as_ptr()), 0);
+                SendMessageW(field, WM_KEYDOWN, chord.key as usize, 0);
+                assert_ne!(SetKeyboardState(original.as_ptr()), 0);
+            };
+            select("Ctrl+Shift+Z");
+            assert_eq!(label(), "Ctrl+Shift+Z");
+            select("Ctrl+C"); // Ctrl+C already copies.
             assert!(matches!(collect(hwnd, edit.settings), Err((KEY, _))));
             assert!(invalid());
-            select(b'Z' as u16);
+            select("Ctrl+Z");
+            assert_eq!(row(0), "Open file\tCtrl+Z");
             assert!(!invalid());
             let s = collect(hwnd, edit.settings).unwrap();
             assert_eq!(s.slide_ms, 750);
@@ -1138,19 +1342,38 @@ mod tests {
             assert!(s.show_memory);
             assert!(s.descending && s.thumbnails && s.checkerboard && !s.raw_preview);
             assert_ne!(s.shortcuts, Shortcuts::default());
+            choose(hwnd, SCOPE, 1);
+            actions(hwnd, &edit.settings);
+            assert_eq!(
+                SendMessageW(list, LB_GETCOUNT, 0, 0) as usize,
+                VIDEO_KEYS.len()
+            );
+            let last = VIDEO_KEYS.len() - 1;
+            SendMessageW(list, LB_SETCURSEL, last, 0);
+            show_chord(hwnd, &edit.settings);
+            let top = SendMessageW(list, LB_GETTOPINDEX, 0, 0);
+            SendMessageW(clear, BM_CLICK, 0, 0);
+            assert!(row(last).ends_with("\tNone"));
+            assert_eq!(label(), "None");
+            assert_eq!(selected_action(hwnd), last);
+            assert_eq!(SendMessageW(list, LB_GETTOPINDEX, 0, 0), top);
             choose(hwnd, SCOPE, 2);
             actions(hwnd, &edit.settings);
-            choose(hwnd, ACTION, 0); // Audio play / pause
+            assert_eq!(
+                SendMessageW(list, LB_GETCOUNT, 0, 0) as usize,
+                BINDINGS.len()
+            );
+            SendDlgItemMessageW(hwnd, ACTION, LB_SETCURSEL, 0, 0); // Audio play / pause
             SendMessageW(
                 hwnd,
                 WM_COMMAND,
-                ACTION as usize | ((CBN_SELCHANGE as usize) << 16),
+                ACTION as usize | ((LBN_SELCHANGE as usize) << 16),
                 0,
             );
-            assert_eq!(keys().nth(index(hwnd, KEY)), Some(b'K' as u16));
-            select(b'N' as u16);
+            assert_eq!(label(), "K");
+            select("N");
             assert!(matches!(collect(hwnd, edit.settings), Err((KEY, _))));
-            select(b'C' as u16); // Photo binding has its own context.
+            select("C"); // Photo binding has its own context.
             assert_eq!(
                 collect(hwnd, edit.settings).unwrap().listening.keys.lookup(
                     b'C' as u16,

@@ -100,7 +100,7 @@ $all=@($groups.Values | ForEach-Object {$_})
 "Total $($all.Count) unique $(@($all|Sort-Object -Unique).Count)"
 if($all.Count -ne @($all | Sort-Object -Unique).Count) { throw 'Overlapping media extensions' }
 $toml=@"
-schema_version = 2
+schema_version = 3
 [app]
 id = "com.avaxerrr.ultrapxl"
 name = "UltraPXL"
@@ -126,6 +126,28 @@ thumbnail_overlays = true
 foreach($name in $groups.Keys){
  if($name -ne 'Photos'){$toml += "`n[[associations.groups]]`nname = `"$name`""}
  $toml+="`nextensions = "+(ConvertTo-Json -InputObject $groups[$name] -Compress)
+}
+
+# Existing Windows defaults still refer to shared classes. Give them
+# category labels and advertise a more specific type for each new choice.
+$toml += @"
+
+[associations.class_labels]
+default = "UltraPXL image"
+2 = "UltraPXL video"
+3 = "UltraPXL audio"
+4 = "UltraPXL project"
+
+[associations.type_names]
+"@
+$kinds = @{Photos='image'; 'Camera RAW'='RAW image'; Video='video'; Audio='audio'; Playlists='playlist'; Projects='project'}
+foreach ($group in $groups.GetEnumerator()) {
+    foreach ($ext in $group.Value) {
+        $label = "$($ext.ToUpperInvariant()) $($kinds[$group.Key])"
+        if ($ext -eq 'cue') { $label = 'CUE sheet' }
+        if ($ext -eq 'upxl') { $label = 'UltraPXL project' }
+        $toml += "`n$ext = `"$label`""
+    }
 }
 
 $toml+="`n[associations.icons]"

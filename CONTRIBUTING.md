@@ -109,7 +109,7 @@ The `alloc-stdlib 0.2.4` crate archive omits its top-level license. The [license
 
 ## Publish a Windows release
 
-Build both packages from a reviewed checkout with PowerShell 7.2 or newer. Use the matching SetupWeave checkout with support for eight association groups, internal hyphens, `primary_name` and `upgrade --silent --wait-for-close`. The installer is a separate workspace. Set its location explicitly when it is not a sibling of this project.
+Build both packages from a reviewed checkout with PowerShell 7.2 or newer. Use the matching SetupWeave checkout with schema version 3 support for `associations.class_labels` and `associations.type_names`, eight association groups, internal hyphens, `primary_name` and `upgrade --silent --wait-for-close`. The installer is a separate workspace. Set its location explicitly when it is not a sibling of this project.
 
 ```powershell
 .\tools\New-Distribution.ps1 -SetupWeave ..\SetupWeave -OutputDirectory .\target\dist\local

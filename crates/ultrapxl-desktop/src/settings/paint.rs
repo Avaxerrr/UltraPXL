@@ -6,12 +6,13 @@ mod shapes;
 use super::*;
 use crate::ui::{Palette, high_contrast};
 use controls::control;
+pub(crate) use dropdown::list_theme;
 pub(crate) use shapes::{Mark, Smoothing};
 use windows_sys::Win32::{
     Foundation::{POINT, RECT},
     Graphics::{Dwm::*, Gdi::*},
     UI::{
-        Controls::{DRAWITEMSTRUCT, ODS_SELECTED, ODT_COMBOBOX},
+        Controls::{DRAWITEMSTRUCT, ODS_SELECTED, ODT_COMBOBOX, ODT_LISTBOX},
         HiDpi::GetDpiForWindow,
         Input::KeyboardAndMouse::*,
         Shell::SetWindowSubclass,
@@ -286,7 +287,7 @@ pub(crate) fn editor_choice(hwnd: HWND, id: i32, dark: bool) {
     unsafe {
         let row = area(hwnd, 0, 0, 0, 14).bottom;
         let combo = GetDlgItem(hwnd, id);
-        dropdown::init(hwnd, combo);
+        dropdown::init(combo, dark);
         SendMessageW(combo, CB_SETITEMHEIGHT, 0, row as isize);
         SendMessageW(combo, CB_SETITEMHEIGHT, usize::MAX, (row - 6) as isize);
         SetWindowSubclass(combo, Some(control), SORT as usize, 1 + dark as usize);
@@ -300,8 +301,9 @@ pub(super) fn init(hwnd: HWND) {
     // and selection heights scale with the dialog's own font.
     unsafe {
         let row = area(hwnd, 0, 0, 0, 14).bottom;
+        let actions = GetDlgItem(hwnd, ACTION);
+        SendMessageW(actions, LB_SETITEMHEIGHT, 0, row as isize);
         for &id in LISTS {
-            dropdown::init(hwnd, GetDlgItem(hwnd, id));
             SendDlgItemMessageW(hwnd, id, CB_SETITEMHEIGHT, 0, row as isize);
             SendDlgItemMessageW(hwnd, id, CB_SETITEMHEIGHT, usize::MAX, (row - 6) as isize);
         }
@@ -310,7 +312,10 @@ pub(super) fn init(hwnd: HWND) {
             let id = GetDlgCtrlID(child);
             if (GENERAL..=ABOUT).contains(&id)
                 || matches!(id, HELP | REPORT | RESET | IDOK | IDCANCEL)
-                || (section(id).is_some() && !is_edit(id) && id < 1200 && id != TYPES)
+                || (section(id).is_some()
+                    && !is_edit(id)
+                    && id < 1200
+                    && !matches!(id, TYPES | ACTION | BAND..=LAST_BAND))
             {
                 SetWindowSubclass(child, Some(control), id as usize, 0);
             }
@@ -322,7 +327,18 @@ pub(super) fn init(hwnd: HWND) {
 pub(super) fn refresh(hwnd: HWND) {
     // SAFETY: refresh the entire dialog including visible children.
     unsafe {
-        frame_button(hwnd, CLOSE, checked(hwnd, DARK));
+        let dark = checked(hwnd, DARK);
+        frame_button(hwnd, CLOSE, dark);
+        // Page changes and live theme changes both arrive here.
+        let page = current(hwnd);
+        if page == SHORTCUTS {
+            list_theme(GetDlgItem(hwnd, ACTION), dark);
+        }
+        for &id in LISTS {
+            if section(id) == Some(page) {
+                dropdown::init(GetDlgItem(hwnd, id), dark);
+            }
+        }
         RedrawWindow(
             hwnd,
             null(),
@@ -374,16 +390,13 @@ pub(crate) fn dialog(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> isize {
                 );
                 c.heading(
                     PAGES[(active - GENERAL) as usize],
-                    area(hwnd, 134, 30, 360, 49),
+                    area(hwnd, 134, 30, layout::RESET_LEFT - 7, 49),
                     p.accent,
                     17,
                 );
                 for id in [
-                    INTERVAL, V_RATE, V_SKIP, V_VOLUME, SIZE, A_RATE, A_SKIP, A_VOLUME,
-                ]
-                .into_iter()
-                .chain(BAND..=LAST_BAND)
-                {
+                    INTERVAL, V_RATE, V_SKIP, V_VOLUME, SIZE, A_RATE, A_SKIP, A_VOLUME, KEY,
+                ] {
                     if section(id) == Some(active) {
                         c.panel(
                             edit_rect(hwnd, id),
@@ -402,7 +415,9 @@ pub(crate) fn dialog(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> isize {
             WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
                 let p = colors(checked(hwnd, DARK));
                 let dc = wp as HDC;
-                let bg = if msg == WM_CTLCOLOREDIT || GetDlgCtrlID(lp as HWND) == NOTE {
+                // Read-only EDIT controls receive WM_CTLCOLORSTATIC.
+                let bg = if msg == WM_CTLCOLOREDIT || matches!(GetDlgCtrlID(lp as HWND), NOTE | KEY)
+                {
                     p.title
                 } else {
                     p.panel
@@ -419,7 +434,8 @@ pub(crate) fn dialog(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> isize {
             }
             WM_DRAWITEM if lp != 0 => {
                 let item = &*(lp as *const DRAWITEMSTRUCT);
-                if item.CtlType != ODT_COMBOBOX {
+                let shortcuts = item.CtlType == ODT_LISTBOX && item.CtlID == ACTION as u32;
+                if !shortcuts && item.CtlType != ODT_COMBOBOX {
                     return 0;
                 }
                 let p = colors(checked(hwnd, DARK));
@@ -447,10 +463,31 @@ pub(crate) fn dialog(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> isize {
                 r.right -= c.px(6);
                 let mut buf = [0u16; 128];
                 let i = item.itemID as usize;
-                let len = SendMessageW(item.hwndItem, CB_GETLBTEXTLEN, i, 0) as usize;
+                let (length, read) = if shortcuts {
+                    (LB_GETTEXTLEN, LB_GETTEXT)
+                } else {
+                    (CB_GETLBTEXTLEN, CB_GETLBTEXT)
+                };
+                let len = SendMessageW(item.hwndItem, length, i, 0) as usize;
                 if len < buf.len() {
-                    SendMessageW(item.hwndItem, CB_GETLBTEXT, i, buf.as_mut_ptr() as isize);
-                    c.text(&buf[..len], r, fg, DT_NOPREFIX | DT_END_ELLIPSIS);
+                    SendMessageW(item.hwndItem, read, i, buf.as_mut_ptr() as isize);
+                    let row = &buf[..len];
+                    if shortcuts && let Some(split) = row.iter().position(|&ch| ch == 9) {
+                        r.right -= c.px(6);
+                        let key = &row[split + 1..];
+                        let ink = if selected || high_contrast().is_some() {
+                            fg
+                        } else {
+                            p.accent
+                        };
+                        c.text(key, r, ink, DT_NOPREFIX | DT_RIGHT);
+                        let mut size = windows_sys::Win32::Foundation::SIZE::default();
+                        GetTextExtentPoint32W(item.hDC, key.as_ptr(), key.len() as i32, &mut size);
+                        r.right -= size.cx + c.px(16);
+                        c.text(&row[..split], r, fg, DT_NOPREFIX | DT_END_ELLIPSIS);
+                    } else {
+                        c.text(row, r, fg, DT_NOPREFIX | DT_END_ELLIPSIS);
+                    }
                 }
                 1
             }

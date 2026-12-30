@@ -36,7 +36,7 @@ pub(super) fn init(hwnd: HWND, s: &Settings) {
             DECODER,
             &["Automatic (hardware preferred)", "Software only"][..],
         ),
-        (VIDEO_HDR, &["Automatic", "Off", "HDR passthrough"]),
+        (VIDEO_HDR, &VideoHdr::ALL.map(VideoHdr::label)),
         (AFTER, &["Stop", "Play next video", "Repeat folder"]),
         (REPEAT, &["Off", "One track", "Queue"]),
         (GAIN, &["Off", "Track", "Album"]),
@@ -65,6 +65,7 @@ pub(super) fn init(hwnd: HWND, s: &Settings) {
         add(hwnd, EQ, &name)
     }
     add(hwnd, EQ, "Custom bands");
+    equalizer::init(hwnd);
     video(hwnd, s.playback);
     audio(hwnd, &s.listening, s.listening);
 }
@@ -73,7 +74,6 @@ pub(super) fn video(h: HWND, p: Playback) {
     field(h, V_SKIP, p.skip);
     field(h, V_VOLUME, p.volume);
     field(h, SIZE, p.captions.size);
-    check(h, V_MUTE, p.muted);
     check(h, AUTOPLAY, p.autoplay);
     check(h, MILLI, p.precise);
     check(h, RESUME, p.remember);
@@ -86,7 +86,6 @@ pub(super) fn audio(h: HWND, slots: &Listening, p: Listening) {
     field(h, A_RATE, format!("{:.2}", p.rate as f32 / 100.));
     field(h, A_SKIP, p.skip);
     field(h, A_VOLUME, p.volume);
-    check(h, A_MUTE, p.muted);
     check(h, SPECTRUM, p.spectrum);
     check(h, REMEMBER, p.remember);
     check(h, AUDIBLE, p.audible_scrub);
@@ -99,7 +98,7 @@ pub(super) fn audio(h: HWND, slots: &Listening, p: Listening) {
         DELAYS.iter().position(|&ms| ms == p.scrub_ms).unwrap_or(1),
     );
     enable_preview(h);
-    bands(h, p.bands);
+    equalizer::set(h, p.bands);
     match_preset(h, slots);
 }
 pub(super) fn enable_preview(h: HWND) {
@@ -111,20 +110,15 @@ pub(super) fn enable_preview(h: HWND) {
         );
     }
 }
-fn bands(h: HWND, values: [i8; 10]) {
-    for (i, v) in values.into_iter().enumerate() {
-        field(h, BAND + i as i32, v)
-    }
-}
 pub(super) fn select_preset(h: HWND, p: &Listening) {
     if let Some((_, values)) = preset_list(p).nth(index(h, EQ)) {
-        bands(h, values)
+        equalizer::set(h, values)
     }
 }
 pub(super) fn match_preset(h: HWND, p: &Listening) {
-    let values: [Option<i8>; 10] = std::array::from_fn(|i| value(h, BAND + i as i32).parse().ok());
+    let values = equalizer::read(h);
     let pos = preset_list(p)
-        .position(|(_, v)| values == v.map(Some))
+        .position(|(_, v)| values == v)
         .unwrap_or_else(|| preset_list(p).count());
     choose(h, EQ, pos)
 }
@@ -160,7 +154,8 @@ pub(super) fn collect(h: HWND, s: &mut Settings) -> Result<(), Error> {
     v.rate = number(h, V_RATE, Kind::Speed)?;
     v.skip = number(h, V_SKIP, Kind::Skip)?;
     v.volume = volume(h, V_VOLUME, v.volume)?;
-    v.muted = checked(h, V_MUTE) || v.volume == 0;
+    // Mute belongs to the player. Saving or resetting a page must not unmute it.
+    v.muted |= v.volume == 0;
     v.autoplay = checked(h, AUTOPLAY);
     v.precise = checked(h, MILLI);
     v.remember = checked(h, RESUME);
@@ -184,7 +179,7 @@ pub(super) fn collect(h: HWND, s: &mut Settings) -> Result<(), Error> {
     a.rate = number(h, A_RATE, Kind::Speed)?;
     a.skip = number(h, A_SKIP, Kind::Skip)?;
     a.volume = volume(h, A_VOLUME, a.volume)?;
-    a.muted = checked(h, A_MUTE) || a.volume == 0;
+    a.muted |= a.volume == 0;
     a.spectrum = checked(h, SPECTRUM);
     a.remember = checked(h, REMEMBER);
     a.mixed = checked(h, MIXED);
@@ -193,13 +188,6 @@ pub(super) fn collect(h: HWND, s: &mut Settings) -> Result<(), Error> {
     a.fade = index(h, FADE).min(12) as u8;
     a.repeat = index(h, REPEAT).min(2) as u8;
     a.gain = index(h, GAIN).min(2) as u8;
-    for (i, v) in a.bands.iter_mut().enumerate() {
-        let id = BAND + i as i32;
-        *v = value(h, id)
-            .parse()
-            .ok()
-            .filter(|x| (-12..=12).contains(x))
-            .ok_or_else(|| (id, "Enter a gain from −12 to +12 dB.".into()))?;
-    }
+    a.bands = equalizer::read(h);
     Ok(())
 }

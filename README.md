@@ -65,7 +65,7 @@ UltraPXL uses Rust, Win32 and Direct2D. In v0.2.0 the viewer executable is **16.
 
 ## Privacy and control
 
-No ads, usage analytics, media uploads or account requirement. The **Just me** installation checks GitHub for updates. Switch to manual checks in **More → About UltraPXL**. All users and portable copies check only when asked. [What stays local and when the app connects](PRIVACY.md).
+No ads, usage analytics, media uploads or account requirement. The **Just me** installation checks GitHub for updates. Switch to manual checks in **More → Help → About UltraPXL**. All users and portable copies check only when asked. [What stays local and when the app connects](PRIVACY.md).
 
 ## Project
 

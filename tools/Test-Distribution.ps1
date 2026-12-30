@@ -20,6 +20,30 @@ if ($Signed) { & "$PSScriptRoot/Sign-Update.ps1" -VerifyOnly -Version $Version -
 $test = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) "ultrapxl-distribution-$([guid]::NewGuid())")).FullName
 $box=(New-Item -ItemType Directory -Path (Join-Path $test 'isolated')).FullName
 $portable=Join-Path $test 'portable'
+# Inspect only the disposable hive, never the user's Windows defaults.
+if (!('UltraPXL.SandboxHive' -as [type])) {
+    Add-Type -Namespace UltraPXL -Name SandboxHive -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("advapi32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true)]
+public static extern int RegLoadAppKeyW(string file, out Microsoft.Win32.SafeHandles.SafeRegistryHandle key, int access, int options, int reserved);
+'@
+}
+function Assert-TypeLabels([string]$Hive, [hashtable]$Types) {
+    $handle=$null
+    $errorCode=[UltraPXL.SandboxHive]::RegLoadAppKeyW((Join-Path $box $Hive),[ref]$handle,0x20019,0,0)
+    if ($errorCode) { throw "Cannot read sandbox hive ($errorCode)" }
+    $registry=[Microsoft.Win32.RegistryKey]::FromHandle($handle)
+    try {
+        foreach ($item in $Types.GetEnumerator()) {
+            $key=$registry.OpenSubKey("Software\Classes\UltraPXL.$($item.Key)")
+            try {
+                if (!$key -or $key.GetValue('') -cne $item.Value) { throw "Wrong Explorer label for $($item.Key)" }
+            } finally { if ($key) { $key.Dispose() } }
+        }
+    } finally {
+        $registry.Dispose()
+        $handle.Dispose()
+    }
+}
 function Invoke-PackageAction([string]$Action,[string[]]$Options=@(),[string]$Package=$setup) {
     $result=& $Package $Action --sandbox $box --json @Options | Out-String | ConvertFrom-Json
     if ($LASTEXITCODE -or !$result.success) { throw "$Action failed. $($result.error)" }
@@ -46,6 +70,15 @@ try {
         $result=Invoke-PackageAction install @('--extensions','jpg,webp,dng,dvr-ms,mp4,flac,m3u,upxl')
         if ($result.registered_extensions.Count -ne 8) { throw 'Unexpected file type selection' }
     }
+    Assert-TypeLabels 'registry.dat' @{
+        'Document'='UltraPXL image'; 'Document.2'='UltraPXL video'; 'Document.3'='UltraPXL audio'
+        'File.webp'='WEBP image'; 'File.mp4'='MP4 video'
+    }
+    if (!$PreviousSetup) {
+        Assert-TypeLabels 'registry.dat' @{
+            'File.dng'='DNG RAW image'; 'File.m3u'='M3U playlist'; 'File.upxl'='UltraPXL project'
+        }
+    }
     $installed=$result.directory
     if ($installed -ne (Join-Path $box 'LocalAppData/Programs/UltraPXL')) {throw 'Unexpected install path'}
     if (Test-Path -LiteralPath "$installed/UltraPXL.portable") {throw 'Installed copy would use portable settings'}
@@ -63,6 +96,9 @@ try {
     $null=Invoke-PackageAction repair
     $null=Invoke-PackageAction verify
     $machine=Invoke-PackageAction install @('--all-users','--desktop','true','--extensions','heic,mkv,flac')
+    Assert-TypeLabels 'machine.dat' @{
+        'File.heic'='HEIC image'; 'File.mkv'='MKV video'; 'File.flac'='FLAC audio'
+    }
     $shared=Join-Path $box 'Program Files/UltraPXL'
     $links=@("$box/CommonPrograms/UltraPXL.lnk","$box/PublicDesktop/UltraPXL.lnk")
     if ($machine.scope -ne 'machine' -or $machine.directory -ne $shared -or

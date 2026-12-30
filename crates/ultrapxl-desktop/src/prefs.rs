@@ -67,6 +67,14 @@ pub enum VideoHdr {
 impl VideoHdr {
     pub const ALL: [Self; 3] = [Self::Automatic, Self::Off, Self::Passthrough];
 
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Automatic => "Automatic",
+            Self::Off => "Off",
+            Self::Passthrough => "HDR passthrough",
+        }
+    }
+
     fn key(self) -> &'static str {
         match self {
             Self::Automatic => "auto",

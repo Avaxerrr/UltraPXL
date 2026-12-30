@@ -657,7 +657,6 @@ impl Movie {
             } else {
                 "Playing"
             }),
-            Skip(_) | Jump(_) => self.send(json!(["show-progress"])),
             _ => {}
         }
     }
@@ -1473,6 +1472,27 @@ mod tests {
         m.control(Jump(0));
         m.message(json!({"event":"playback-restart"})).unwrap();
         assert_eq!(m.status.time, 0.);
+    }
+
+    #[test]
+    fn skips_and_jumps_update_the_timeline_without_a_second_progress_bar() {
+        let (session, rx) = Session::record_commands();
+        let mut movie = Movie {
+            session: Some(session),
+            ..Default::default()
+        };
+        movie.status.duration = 120.;
+        movie.control(Jump(50));
+        assert_eq!(movie.status.time, 60.);
+        movie.control(Skip(-5));
+        assert_eq!(movie.status.time, 55.);
+        assert_eq!(
+            rx.try_iter().collect::<Vec<_>>(),
+            [
+                json!(["seek", 60., "absolute+exact"]),
+                json!(["seek", 55., "absolute+exact"])
+            ]
+        );
     }
 
     #[test]

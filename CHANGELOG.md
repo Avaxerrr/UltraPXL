@@ -6,6 +6,14 @@ These are development previews. The version numbers identify builds used in test
 
 ## Unreleased
 
+- Show media types such as PNG image, MP4 video and FLAC audio in Explorer. Older Windows defaults keep working with a category label.
+- Show actions and assigned keys together. Select an action and press the desired shortcut to record it.
+- Move **Reset section** and **Reset shortcuts** beside **Help** at the top of the settings page they affect.
+- Use the same Windows scrollbar theme in Settings, Quick Edit and the F1 guide to prevent flashes when hovering or dragging.
+- Use ten vertical equalizer sliders in Audio settings. Keep mute controls in the players and remember each player's mute state.
+- Remove the second progress bar over the video when skipping or jumping to a percentage.
+- Group right-click commands by media type and task. Change HDR processing directly from the video menu.
+- Draw timeline previews in a separate overlay to prevent leftover frames and borders when moving the pointer.
 - Show a tone-mapped opening picture sooner for supported local HDR videos on SDR displays, including when browsing forward and back.
 - Add **Settings → Video → HDR processing**. Choose Automatic, Off or HDR passthrough for PQ and HLG videos. Automatic remains the default.
 - Show how UltraPXL is displaying each HDR video when it opens. Press **I** for the source format, including Dolby Vision profiles when available.

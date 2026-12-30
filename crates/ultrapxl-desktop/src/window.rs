@@ -362,16 +362,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 adjust::draw(&*(lp as *const windows_sys::Win32::UI::Controls::DRAWITEMSTRUCT));
                 return 1;
             }
-            WM_DRAWITEM if wp == preview::ID && lp != 0 => {
-                // SAFETY: Windows supplies this control's borrowed DRAWITEMSTRUCT.
-                preview::draw(&*(lp as *const windows_sys::Win32::UI::Controls::DRAWITEMSTRUCT));
-                return 1;
-            }
             PRECISION_FAILED => {
                 shell::warn(hwnd, "High precision unavailable. Restored SDR.");
                 repaint(hwnd);
             }
             WM_SIZE => {
+                preview::clear(hwnd);
                 adjust::close(hwnd);
                 if with(|a| a.viewer.set_minimized(wp == SIZE_MINIMIZED as usize)) {
                     memory_timer(hwnd);
@@ -387,6 +383,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 }
             }
             WM_MOVE | WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => {
+                preview::clear(hwnd);
                 if matches!(msg, WM_SETTINGCHANGE | WM_SYSCOLORCHANGE) {
                     let contrast = ui::high_contrast();
                     with(|a| a.viewer.contrast = contrast);
@@ -643,6 +640,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 return DefWindowProcW(hwnd, msg, wp, lp);
             }
             WM_KILLFOCUS | WM_CANCELMODE | WM_ENTERSIZEMOVE | WM_ENTERMENULOOP => {
+                preview::clear(hwnd);
                 adjust::close(hwnd);
                 hold::cancel(hwnd);
                 access::clear(hwnd);

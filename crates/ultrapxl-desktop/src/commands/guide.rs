@@ -115,13 +115,7 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
         match msg {
             WM_INITDIALOG => {
                 paint::frame_init(hwnd, guide.dark);
-                if guide.dark && crate::ui::high_contrast().is_none() {
-                    windows_sys::Win32::UI::Controls::SetWindowTheme(
-                        GetDlgItem(hwnd, LIST),
-                        windows_sys::w!("DarkMode_Explorer"),
-                        std::ptr::null(),
-                    );
-                }
+                paint::list_theme(GetDlgItem(hwnd, LIST), guide.dark);
                 let mut row = RECT {
                     bottom: 16,
                     ..Default::default()

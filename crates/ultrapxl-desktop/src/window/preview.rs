@@ -1,12 +1,9 @@
-//! A disabled sibling of the embedded video HWND keeps the hover preview
-//! above the picture without changing its size, input focus or playback.
+//! The playback surface belongs to another process. Give the preview its
+//! own composited bitmap so moving it never copies pixels from the video.
 use super::*;
 use crate::{runtime::video::preview::Timeline as Worker, settings::paint::Canvas};
 use std::sync::Arc;
 use ultrapxl_image::Frame;
-use windows_sys::Win32::{System::SystemServices::SS_OWNERDRAW, UI::Controls::DRAWITEMSTRUCT};
-
-pub(super) const ID: usize = 0x4f21;
 
 struct Hover {
     generation: u64,
@@ -19,11 +16,10 @@ pub(super) struct Timeline {
     hwnd: HWND,
     hover: Option<Hover>,
     bounds: Option<[i32; 4]>,
-    label: String,
 }
 
 impl Timeline {
-    fn update(&mut self, parent: HWND, v: &Viewer) -> Option<([i32; 4], bool)> {
+    fn update(&mut self, parent: HWND, v: &Viewer) -> Option<([i32; 4], bool, String)> {
         let Some(video) = v.video().filter(|s| s.ready && s.preview.is_some()) else {
             self.hover = None;
             return None;
@@ -53,8 +49,14 @@ impl Timeline {
         }
         let (ms, _) = hover.frame.as_ref()?;
         let (bounds, label) = v.model().timeline_preview(v.scale, *ms)?;
-        self.label = label;
-        Some((bounds, changed))
+        Some((bounds, changed, label))
+    }
+}
+
+pub(super) fn clear(parent: HWND) {
+    if with(|app| app.viewer.preview_seek(None) || app.timeline.bounds.is_some()) {
+        sync(parent);
+        repaint(parent);
     }
 }
 
@@ -62,78 +64,129 @@ pub(super) fn sync(parent: HWND) {
     let change = with(|app| {
         let state = &mut app.timeline;
         let v = &app.viewer;
-        let next = state.update(parent, v);
-        let Some((bounds, changed)) = next else {
+        let Some((bounds, changed, label)) = state.update(parent, v) else {
             return state.bounds.take().map(|_| (state.hwnd, None));
         };
-        if state.bounds.replace(bounds) == Some(bounds) && !changed {
+        if state.bounds == Some(bounds) && !changed {
             return None;
         }
-        Some((state.hwnd, Some(bounds)))
+        let (_, frame) = state.hover.as_ref()?.frame.as_ref()?;
+        let colors = v.contrast.map_or_else(|| ui::Palette::new(v.dark), |c| c.0);
+        Some((state.hwnd, Some((bounds, frame.clone(), label, colors))))
     });
-    let Some((mut hwnd, bounds)) = change else {
+    let Some((mut hwnd, next)) = change else {
         return;
     };
-    // SAFETY: the UI thread owns the static control and parent. Creation,
-    // visibility and size changes may re-enter the window procedure.
+    // SAFETY: the disabled tool window is owned and destroyed by the viewer.
+    // Keep window operations outside App borrows because they can re-enter.
     unsafe {
-        let Some([left, top, width, height]) = bounds else {
+        let Some((bounds, image, label, colors)) = next else {
             if !hwnd.is_null() {
                 ShowWindow(hwnd, SW_HIDE);
             }
             return;
         };
         if hwnd.is_null() {
-            hwnd = CreateWindowExW(
-                WS_EX_NOPARENTNOTIFY,
-                w!("STATIC"),
-                null(),
-                WS_CHILD | WS_DISABLED | WS_CLIPSIBLINGS | SS_OWNERDRAW,
-                0,
-                0,
-                width,
-                height,
-                parent,
-                ID as HMENU,
-                null_mut(),
-                null(),
-            );
+            hwnd = overlay(parent);
             if hwnd.is_null() {
                 return;
             }
             with(|app| app.timeline.hwnd = hwnd);
         }
-        SetWindowPos(
-            hwnd,
-            HWND_TOP,
-            left,
-            top,
-            width,
-            height,
-            SWP_NOACTIVATE | SWP_SHOWWINDOW,
-        );
-        InvalidateRect(hwnd, null(), 0);
+        let [x, y, cx, cy] = bounds;
+        let mut position = POINT { x, y };
+        let visible = ClientToScreen(parent, &mut position) != 0
+            && present(hwnd, position, SIZE { cx, cy }, &image, &label, colors);
+        with(|app| app.timeline.bounds = visible.then_some(bounds));
+        ShowWindow(hwnd, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
     }
 }
 
-pub(super) fn draw(item: &DRAWITEMSTRUCT) {
-    let Some((image, label, colors)) = with(|app| {
-        let state = &app.timeline;
-        let (_, image) = state.hover.as_ref()?.frame.as_ref()?;
-        let colors = app
-            .viewer
-            .contrast
-            .map_or_else(|| ui::Palette::new(app.viewer.dark), |c| c.0);
-        Some((image.clone(), state.label.clone(), colors))
-    }) else {
-        return;
-    };
+fn overlay(parent: HWND) -> HWND {
+    // SAFETY: the static window has no user data. The owner destroys it.
+    unsafe {
+        CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            w!("STATIC"),
+            null(),
+            WS_POPUP | WS_DISABLED,
+            0,
+            0,
+            0,
+            0,
+            parent,
+            null_mut(),
+            null_mut(),
+            null(),
+        )
+    }
+}
+
+fn present(
+    hwnd: HWND,
+    position: POINT,
+    size: SIZE,
+    image: &Frame,
+    label: &str,
+    colors: ui::Palette,
+) -> bool {
     let Some(pixels) = image.as_bgra() else {
-        return;
+        return false;
     };
-    let dc = item.hDC;
-    let canvas = Canvas::new(item.hwndItem, dc);
-    let mut r = item.rcItem;
+    // SAFETY: draw the whole opaque preview offscreen. Submit its position
+    // and pixels together, then restore and release all borrowed GDI objects.
+    unsafe {
+        let screen = GetDC(null_mut());
+        if screen.is_null() {
+            return false;
+        }
+        let dc = CreateCompatibleDC(screen);
+        let bitmap = CreateCompatibleBitmap(screen, size.cx, size.cy);
+        ReleaseDC(null_mut(), screen);
+        let mut ok = false;
+        if !dc.is_null() && !bitmap.is_null() {
+            let old = SelectObject(dc, bitmap);
+            if !old.is_null() {
+                let rect = RECT {
+                    right: size.cx,
+                    bottom: size.cy,
+                    ..Default::default()
+                };
+                draw(hwnd, dc, rect, image, pixels, label, colors);
+                ok = UpdateLayeredWindow(
+                    hwnd,
+                    null_mut(),
+                    &position,
+                    &size,
+                    dc,
+                    &POINT::default(),
+                    0,
+                    null(),
+                    ULW_OPAQUE,
+                ) != 0;
+                SelectObject(dc, old);
+            }
+        }
+        if !bitmap.is_null() {
+            DeleteObject(bitmap);
+        }
+        if !dc.is_null() {
+            DeleteDC(dc);
+        }
+        ok
+    }
+}
+
+fn draw(
+    hwnd: HWND,
+    dc: HDC,
+    mut r: RECT,
+    image: &Frame,
+    pixels: &[u8],
+    label: &str,
+    colors: ui::Palette,
+) {
+    let canvas = Canvas::new(hwnd, dc);
     canvas.panel(r, 0, colors.title, colors.accent);
     let pad = canvas.px(4);
     let bottom = r.bottom - canvas.px(24);
@@ -197,5 +250,83 @@ pub(super) fn draw(item: &DRAWITEMSTRUCT) {
         canvas.text(&text[..text.len() - 1], r, colors.text, DT_CENTER);
         SelectObject(dc, old);
         DeleteObject(font);
+    }
+}
+
+#[test]
+fn timeline_updates_replace_the_entire_bitmap_and_move_without_activation() {
+    use crate::settings::paint::bgr;
+    let colors = ui::Palette::new(true);
+    let _smoothing = crate::settings::paint::Smoothing::start();
+    let sample = |width, height, pixel: [u8; 4]| {
+        Frame::from(ultrapxl_image::Image {
+            width,
+            height,
+            pixels: pixel.repeat((width * height) as usize),
+        })
+    };
+    let wide = sample(16, 9, [0, 0, 255, 255]);
+    let tall = sample(9, 16, [255, 0, 0, 255]);
+    // SAFETY: private, never-shown layered window and offscreen test DC.
+    unsafe {
+        let hwnd = overlay(null_mut());
+        assert!(!hwnd.is_null());
+        let style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        let required = WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
+        assert_eq!(style & required, required);
+        let size = SIZE { cx: 328, cy: 236 };
+        let screen = GetDC(null_mut());
+        let dc = CreateCompatibleDC(screen);
+        let bitmap = CreateCompatibleBitmap(screen, size.cx, size.cy);
+        let old = SelectObject(dc, bitmap);
+        ReleaseDC(null_mut(), screen);
+        let rect = RECT {
+            right: size.cx,
+            bottom: size.cy,
+            ..Default::default()
+        };
+        for (x, image) in [(20, &wide), (94, &tall), (66, &wide), (20, &tall)] {
+            assert!(present(
+                hwnd,
+                POINT { x, y: 20 },
+                size,
+                image,
+                "0:01.000",
+                colors
+            ));
+            let mut bounds = RECT::default();
+            assert_ne!(GetWindowRect(hwnd, &mut bounds), 0);
+            assert_eq!((bounds.left, bounds.right - bounds.left), (x, size.cx));
+            draw(
+                hwnd,
+                dc,
+                rect,
+                image,
+                image.as_bgra().unwrap(),
+                "0:01.000",
+                colors,
+            );
+            let portrait = image.height > image.width;
+            assert_eq!(
+                GetPixel(dc, 164, 96),
+                if portrait {
+                    bgr(0x0000ff)
+                } else {
+                    bgr(0xff0000)
+                }
+            );
+            assert_eq!(
+                GetPixel(dc, 60, 96),
+                if portrait {
+                    bgr(colors.title)
+                } else {
+                    bgr(0xff0000)
+                }
+            );
+        }
+        SelectObject(dc, old);
+        DeleteObject(bitmap);
+        DeleteDC(dc);
+        DestroyWindow(hwnd);
     }
 }

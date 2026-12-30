@@ -160,6 +160,8 @@ impl MenuState {
             } else {
                 item(menu, "Open…\tCtrl+O", Open, false);
                 item(menu, "Quick Edit…\tCtrl+Shift+E", QuickEdit, false);
+                item(menu, "Show in folder", Reveal, false);
+                AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
                 item(menu, "Play queue", Show(Panel::Queue), false);
                 let queue = group(menu, "Manage queue");
                 item(queue, "Add track…", Add(false), false);
@@ -168,9 +170,10 @@ impl MenuState {
                 item(queue, "Save playlist…", SavePlaylist, false);
                 item(queue, "Keep current only", Clear, false);
                 item(queue, "Browse all media types on next open", Mixed, p.mixed);
-                item(menu, "Shuffle", Shuffle, self.shuffle);
+                let play = group(menu, "Playback");
+                item(play, "Shuffle", Shuffle, self.shuffle);
                 item(
-                    menu,
+                    play,
                     ["Repeat off", "Repeat track", "Repeat queue"][p.repeat as usize],
                     Repeat,
                     p.repeat != 0,
@@ -182,14 +185,12 @@ impl MenuState {
                 } else {
                     "Set repeat start (A)"
                 };
-                item(menu, segment, Segment, self.segment);
+                item(play, segment, Segment, self.segment);
                 if self.segment && !self.looping {
-                    item(menu, "Cancel repeat start", ClearSegment, false);
+                    item(play, "Cancel repeat start", ClearSegment, false);
                 }
-                item(menu, "Remember listening positions", Remember, p.remember);
-                item(menu, "Lyrics", Show(Panel::Lyrics), false);
-                item(menu, "Audio information", Show(Panel::Info), false);
-                item(menu, "Spectrum", Spectrum, p.spectrum);
+                item(play, "Remember listening positions", Remember, p.remember);
+                AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
                 let eq = group(menu, "Equalizer");
                 item(eq, "Adjust bands", Show(Panel::Equalizer), false);
                 presets(eq, &mut item);
@@ -206,7 +207,7 @@ impl MenuState {
                         *name == self.device,
                     )
                 }
-                let fade = group(menu, "Track transitions");
+                let fade = group(play, "Track transitions");
                 for n in [0, 2, 4, 6, 8, 12] {
                     item(
                         fade,
@@ -219,7 +220,7 @@ impl MenuState {
                         p.fade == n,
                     )
                 }
-                let skip = group(menu, "Seek interval");
+                let skip = group(play, "Seek interval");
                 let intervals = [1, 5, 10, 15, 30, 60];
                 for n in intervals {
                     item(skip, &format!("{n} seconds"), SkipSize(n), p.skip == n)
@@ -234,16 +235,21 @@ impl MenuState {
                         true,
                     );
                 }
-                let timer = group(menu, "Sleep timer");
+                let timer = group(play, "Sleep timer");
                 item(timer, "Off", Sleep(0), !self.sleep);
                 for n in [5, 10, 15, 30, 45, 60, 90, 120] {
                     item(timer, &format!("{n} minutes"), Sleep(n), false)
                 }
-                let rate = group(menu, "Playback speed");
-                item(menu, "Mini player", Mini, false);
-                item(menu, "Fullscreen", Full, false);
-                item(menu, "Show in folder", Reveal, false);
-                item(menu, "Toggle theme", Theme, false);
+                let rate = group(play, "Playback speed");
+                AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+                item(menu, "Lyrics", Show(Panel::Lyrics), false);
+                item(menu, "Audio information", Show(Panel::Info), false);
+                item(menu, "Spectrum", Spectrum, p.spectrum);
+                let view = group(menu, "Window");
+                item(view, "Mini player", Mini, false);
+                item(view, "Fullscreen", Full, false);
+                item(view, "Toggle theme", Theme, false);
+                AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
                 item(menu, "Settings and shortcuts…\tCtrl+,", Settings, false);
                 rate
             };
