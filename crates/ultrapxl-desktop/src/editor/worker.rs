@@ -48,7 +48,7 @@ impl Drop for Scratch {
 
 pub(super) enum Task {
     Init(Option<PathBuf>),
-    Preview(f64),
+    Preview(f64, bool),
     Compression,
     Sample(f64),
     Save(PathBuf),
@@ -62,6 +62,7 @@ pub(super) struct Initial {
     pub dim: (u32, u32),
     pub duration: f64,
     pub fps: f64,
+    pub hdr: bool,
     pub note: String,
 }
 pub(super) enum Done {
@@ -102,14 +103,14 @@ pub(super) struct Filmstrip {
     pub rx: mpsc::Receiver<Preview>,
 }
 impl Filmstrip {
-    pub fn start(src: PathBuf, duration: f64) -> Option<Self> {
+    pub fn start(src: PathBuf, duration: f64, hdr: bool) -> Option<Self> {
         let job = Job::default();
         let token = job.clone();
         let (tx, rx) = mpsc::channel();
         thread::Builder::new()
             .name("Clip thumbnails".into())
             .spawn(move || {
-                if let Ok(strip) = av::strip(&src, duration, &token) {
+                if let Ok(strip) = av::strip(&src, duration, hdr, &token) {
                     let _ = tx.send(strip);
                 }
             })
@@ -164,9 +165,9 @@ fn probe(req: &Request, explicit: Option<&Path>) -> Result<Done, String> {
         recipe.output = last
     }
     recipe.validate(k)?;
-    let (w, h, duration, fps) = if k == Kind::Photo {
+    let (w, h, duration, fps, hdr) = if k == Kind::Photo {
         let (w, h) = photo::info(src, &recipe)?;
-        (w, h, 0., 0.)
+        (w, h, 0., 0., false)
     } else {
         let info = av::info(src, &req.job)?;
         av::check_bounds(k, &recipe.edits, (info.0, info.1), info.2)?;
@@ -182,6 +183,7 @@ fn probe(req: &Request, explicit: Option<&Path>) -> Result<Done, String> {
         dim: (w, h),
         duration,
         fps,
+        hdr,
         note,
     })))
 }
@@ -212,10 +214,10 @@ fn process(req: &Request) -> Result<Done, String> {
     };
     check()?;
     match task {
-        Task::Preview(time) => {
+        Task::Preview(time, hdr) => {
             let image = match k {
                 Kind::Photo => photo::preview(src, r, 1440, job)?,
-                Kind::Video => av::preview(src, r, *time, 1000, job)?,
+                Kind::Video => av::preview(src, r, *time, 1000, *hdr, job)?,
                 Kind::Audio => return Ok(Done::Audio),
             };
             check()?;

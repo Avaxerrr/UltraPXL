@@ -167,8 +167,12 @@ fn key(hwnd: HWND, k: u16, repeat: bool) {
                 let layout = ui::audio::Layout::new(&v.model(), p);
                 let n = layout.items.len();
                 let current = layout.items.iter().position(|(id, _)| Some(*id) == p.focus);
-                let i = current.map_or(0, |i| (i + if shift { n - 1 } else { 1 }) % n);
-                v.audio.as_mut().unwrap().focus = Some(layout.items[i].0)
+                let first = if shift { n - 1 } else { 0 };
+                let i = current.map_or(first, |i| (i + if shift { n - 1 } else { 1 }) % n);
+                let p = v.audio.as_mut().unwrap();
+                // A stationary cursor must not override the keyboard hint.
+                p.hover = None;
+                p.focus = Some(layout.items[i].0)
             });
             repaint(hwnd);
             return;

@@ -98,6 +98,7 @@ pub struct Output {
     pub keyframe: u32,  // 0 auto
     pub preset: String, // fast,medium,slow
     pub hardware: bool,
+    pub tone_map: bool,
     pub tracks: bool, // preserve compatible tracks
     pub sample_rate: u32,
     pub channels: u8, // 0 auto
@@ -131,6 +132,7 @@ impl Default for Output {
             keyframe: 0,
             preset: "medium".into(),
             hardware: false,
+            tone_map: false,
             tracks: true,
             sample_rate: 0,
             channels: 0,

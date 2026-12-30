@@ -47,6 +47,83 @@ fn untouched_streams_survive_independent_edits() {
     assert_eq!(plan(&r).unwrap().0, Some("ffv1"));
 }
 #[test]
+fn hdr_conversion_requires_an_explicit_choice() {
+    let mut s = Source {
+        width: 640,
+        height: 360,
+        video: "h264".into(),
+        video_bits: 8,
+        audio: vec!["aac".into()],
+        color: source::Color::Hlg,
+        ..Source::default()
+    };
+    for (fmt, codec) in [
+        ("mp4", "hevc"),
+        ("mov", "hevc"),
+        ("mkv", "hevc"),
+        ("webm", "vp9"),
+    ] {
+        let mut r = format_recipe(fmt);
+        r.edits.width = 240;
+        let p = Plan::new(Kind::Video, &r, &s, None).unwrap();
+        assert_eq!(p.video, Some(codec));
+        assert!(p.bit10());
+        r.output.depth = 8;
+        assert!(Plan::new(Kind::Video, &r, &s, None).is_err());
+    }
+    for fmt in ["png", "webp", "gif"] {
+        let mut r = format_recipe(fmt);
+        assert!(Plan::new(Kind::Video, &r, &s, None).is_err());
+        r.output.tone_map = true;
+        assert_eq!(
+            Plan::new(Kind::Video, &r, &s, None).unwrap().video,
+            Some(fmt)
+        );
+    }
+    let mut r = format_recipe("mp4");
+    r.output.tone_map = true;
+    let p = Plan::new(Kind::Video, &r, &s, None).unwrap();
+    assert_eq!((p.video, p.audio), (Some("h264"), Some("copy")));
+    assert!(!p.bit10());
+    r.output.mode = "copy".into();
+    assert!(Plan::new(Kind::Video, &r, &s, None).is_err());
+    r.output.mode = "auto".into();
+    s.color = source::Color::Sdr;
+    assert_eq!(
+        Plan::new(Kind::Video, &r, &s, None).unwrap().video,
+        Some("copy")
+    );
+    s.color = source::Color::UnknownHdr;
+    r.edits.width = 240;
+    assert!(Plan::new(Kind::Video, &r, &s, None).is_err());
+    r.output.format = "m4a".into();
+    assert_eq!(
+        Plan::new(Kind::Video, &r, &s, None).unwrap().audio,
+        Some("copy")
+    );
+}
+
+#[test]
+fn hdr_hardware_selection_keeps_ten_bits_on_cpu_fallback() {
+    let s = Source {
+        width: 640,
+        height: 360,
+        video: "hevc".into(),
+        video_bits: 10,
+        color: source::Color::Pq,
+        ..Source::default()
+    };
+    let mut r = format_recipe("mp4");
+    r.output.hardware = true;
+    r.output.codec = "h264".into();
+    let p = Plan::new(Kind::Video, &r, &s, None).unwrap();
+    assert!(!p.hardware && p.bit10());
+    r.output.codec = "hevc".into();
+    let p = Plan::new(Kind::Video, &r, &s, None).unwrap();
+    assert!(p.hardware && p.bit10());
+}
+
+#[test]
 fn cuts_and_ranges_obey_source_time_and_speed() {
     let s = Source {
         seconds: 20.,
@@ -166,14 +243,29 @@ fn silent_av_exports() {
     h.edits.width = 128;
     assert!(
         describe(&hdr, Kind::Video, &h, &job)
-            .unwrap_err()
-            .contains("HDR")
+            .unwrap()
+            .contains("Keeps PQ")
     );
+    let edited = root.join("edited.mp4");
+    export(&hdr, Kind::Video, &h, &edited, &job).unwrap();
+    let encoded = Source::read(&edited, &job).unwrap();
+    assert_eq!(
+        (encoded.width, encoded.video_bits, encoded.color),
+        (128, 10, source::Color::Pq)
+    );
+    assert_eq!(encoded.video, "hevc");
+    preview(&hdr, &h, 0., 96, true, &job).unwrap();
+    strip(&hdr, 0.5, true, &job).unwrap();
+    h.output.tone_map = true;
+    let converted = root.join("converted.mp4");
+    export(&hdr, Kind::Video, &h, &converted, &job).unwrap();
+    let encoded = Source::read(&converted, &job).unwrap();
+    assert_eq!((encoded.video_bits, encoded.color), (8, source::Color::Sdr));
     let unreadable = root.join("bad.mkv");
     fs::write(&unreadable, b"Not a valid Matroska file").unwrap();
     assert!(info(&unreadable, &job).is_err());
     let source = fs::read(&movie).unwrap();
-    assert_eq!(info(&movie, &job).unwrap(), (192, 128, 3., 24.));
+    assert_eq!(info(&movie, &job).unwrap(), (192, 128, 3., 24., false));
     let longer = root.join("longer.mp4");
     ff(
         empty,
@@ -189,7 +281,7 @@ fn silent_av_exports() {
     );
     for (file, seconds) in [(&movie, 3.), (&longer, 18.)] {
         let at = std::time::Instant::now();
-        let thumb = strip(file, seconds, &job).unwrap();
+        let thumb = strip(file, seconds, false, &job).unwrap();
         assert_eq!(
             (thumb.width, thumb.height, thumb.pixels.len()),
             (960, 54, 960 * 54 * 4)
@@ -263,7 +355,7 @@ fn silent_av_exports() {
     r.edits.flip_x = true;
     r.edits.brightness = -5;
     r.edits.saturation = 20;
-    let prev = preview(&movie, &r, 1.2, 96, &job).unwrap();
+    let prev = preview(&movie, &r, 1.2, 96, false, &job).unwrap();
     assert_eq!(
         (prev.width, prev.height, prev.pixels.len()),
         (72, 96, 72 * 96 * 4)

@@ -1,5 +1,6 @@
 //! Modal settings editor. All changes stay in a temporary copy until Save.
 mod equalizer;
+mod help;
 pub(crate) mod layout;
 mod media;
 pub(crate) mod paint;
@@ -263,7 +264,7 @@ struct Draft {
 pub fn show(owner: HWND, settings: Settings, initial: i32) -> Option<Settings> {
     let mut edit = Draft { settings, initial };
     let _drawing = paint::Smoothing::start();
-    let template = layout::dialog();
+    let template = layout::dialog(initial);
     // SAFETY: the DWORD-aligned template and the editable copy outlive this
     // synchronous native dialog. Only this thread uses the pointer.
     let result = unsafe {
@@ -318,13 +319,31 @@ fn page(h: HWND, selected: i32) {
     // SAFETY: all controls are direct children. Show/hide only changes
     // visibility, keeping edits and tab order intact across navigation.
     unsafe {
+        if matches!(selected, VIDEO | AUDIO) && !media::ready(h, selected) {
+            let draft = GetWindowLongPtrW(h, GWLP_USERDATA) as *const Draft;
+            if draft.is_null() || !layout::playback(h, selected) {
+                warn(h, "Couldn't create the playback controls.");
+                return;
+            }
+            let settings = (*draft).settings;
+            media::init(h, &settings, selected);
+            paint::init_section(h, Some(selected));
+        }
+        // BM_SETCHECK also establishes which radio button is a tab stop.
+        // Initialize even the unchecked ones before Windows assigns focus.
+        let initializing = IsWindowVisible(h) == 0;
         for id in GENERAL..=ABOUT {
-            check(h, id, id == selected)
+            if initializing || checked(h, id) != (id == selected) {
+                check(h, id, id == selected);
+            }
         }
         let mut child = GetWindow(h, GW_CHILD);
         while !child.is_null() {
             let id = GetDlgCtrlID(child);
-            if let Some(owner) = section(id) {
+            if let Some(owner) = section(id)
+                && (GetWindowLongW(child, GWL_STYLE) as u32 & WS_VISIBLE != 0)
+                    != (owner == selected)
+            {
                 ShowWindow(
                     child,
                     if owner == selected {
@@ -356,7 +375,7 @@ fn page(h: HWND, selected: i32) {
         );
     }
     note(h, None);
-    paint::refresh(h);
+    paint::page_changed(h);
 }
 fn formats(h: HWND) {
     let types = match index(h, FORMAT) {
@@ -404,7 +423,6 @@ fn load(hwnd: HWND, s: Settings) {
     }
     choose(hwnd, FORMAT, 0);
     formats(hwnd);
-    media::init(hwnd, &s);
     for label in ["Photos and viewer", "Video", "Audio"] {
         add(hwnd, SCOPE, label)
     }
@@ -741,6 +759,9 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
         if msg == WM_INITDIALOG {
             let draft = &*(lp as *const Draft);
             load(hwnd, draft.settings);
+            if matches!(draft.initial, VIDEO | AUDIO) {
+                media::init(hwnd, &draft.settings, draft.initial);
+            }
             paint::init(hwnd);
             SetWindowSubclass(GetDlgItem(hwnd, KEY), Some(recorder), 0, 0);
             page(hwnd, draft.initial);
@@ -748,14 +769,7 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
             return 1;
         }
         if msg == WM_HELP || (msg == WM_COMMAND && wp == HELP as usize) {
-            let page = current(hwnd);
-            let title = format!("UltraPXL · {} help", PAGES[(page - GENERAL) as usize]);
-            MessageBoxW(
-                hwnd,
-                wide(guidance(page)).as_ptr(),
-                wide(title).as_ptr(),
-                MB_OK | MB_ICONINFORMATION,
-            );
+            help::show(hwnd, current(hwnd));
             return 1;
         }
         if msg != WM_COMMAND && msg != WM_VSCROLL {
@@ -843,18 +857,7 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
                     warn(hwnd, profile.url());
                 }
             }
-            (LICENSE, 0) => {
-                let text = concat!(
-                    include_str!("../../../LICENSE"),
-                    "\nOptional runtimes\nSee the video folder for mpv notices and the raw folder for LibRaw notices. Packaged dependency notices are in THIRD-PARTY.txt."
-                );
-                MessageBoxW(
-                    hwnd,
-                    wide(text).as_ptr(),
-                    wide("UltraPXL licenses").as_ptr(),
-                    MB_OK,
-                );
-            }
+            (LICENSE, 0) => help::licenses(hwnd),
             (FORMAT, CBN_SELCHANGE) => formats(hwnd),
             (EQ, CBN_SELCHANGE) => media::select_preset(hwnd, &s.listening),
             (SCRUB, CBN_SELCHANGE) => media::enable_preview(hwnd),
@@ -883,7 +886,6 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
                     GetDlgItem(hwnd, RESUME_MUSIC),
                     checked(hwnd, PAUSE_MUSIC) as i32,
                 );
-                paint::refresh(hwnd);
             }
             (RESET, 0) => {
                 let defaults = Settings::parse("", crate::prefs::system_dark());
@@ -926,7 +928,7 @@ mod tests {
     fn switches_defer_native_drawing_until_custom_paint() {
         use windows_sys::Win32::{Foundation::RECT, Graphics::Gdi::*};
         let _drawing = paint::Smoothing::start();
-        let template = layout::dialog();
+        let template = layout::dialog(GENERAL);
         let mut edit = Draft {
             settings: Settings::parse("", crate::prefs::system_dark()),
             initial: GENERAL,
@@ -971,6 +973,60 @@ mod tests {
     }
 
     #[test]
+    fn playback_pages_preserve_unvisited_settings_and_reuse_edited_controls() {
+        for initial in [GENERAL, VIDEO, AUDIO] {
+            let mut edit = Draft {
+                settings: Settings::parse("", true),
+                initial,
+            };
+            edit.settings.playback.rate = 125;
+            edit.settings.playback.volume = 68;
+            edit.settings.playback.hdr = crate::prefs::VideoHdr::Passthrough;
+            edit.settings.listening.bands[0] = -4;
+            edit.settings.listening.rate = 75;
+            edit.settings.listening.mixed = false;
+            let template = layout::dialog(initial);
+            // SAFETY: this hidden dialog is destroyed before its draft goes out of scope.
+            unsafe {
+                let h = CreateDialogIndirectParamW(
+                    GetModuleHandleW(null()),
+                    template.as_ptr().cast(),
+                    std::ptr::null_mut(),
+                    Some(callback),
+                    (&raw mut edit) as isize,
+                );
+                assert!(!h.is_null());
+                assert_eq!(current(h), initial);
+                for id in [VIDEO, AUDIO] {
+                    assert_eq!(media::ready(h, id), initial == id);
+                }
+                let saved = collect(h, edit.settings).unwrap();
+                assert_eq!(saved.playback, edit.settings.playback);
+                assert_eq!(saved.listening, edit.settings.listening);
+                page(h, GENERAL);
+                check(h, MIXED, true);
+                assert!(collect(h, edit.settings).unwrap().listening.mixed);
+                page(h, VIDEO);
+                let rate = GetDlgItem(h, V_RATE);
+                assert_eq!(GetNextDlgTabItem(h, rate, 0), GetDlgItem(h, V_SKIP));
+                SetDlgItemTextW(h, V_RATE, wide("1.50").as_ptr());
+                page(h, AUDIO);
+                let audio = GetDlgItem(h, A_RATE);
+                equalizer::set(h, [3; 10]);
+                page(h, VIDEO);
+                assert_eq!(GetDlgItem(h, V_RATE), rate);
+                page(h, AUDIO);
+                assert_eq!(GetDlgItem(h, A_RATE), audio);
+                let saved = collect(h, edit.settings).unwrap();
+                assert_eq!(saved.playback.rate, 150);
+                assert_eq!(saved.listening.bands, [3; 10]);
+                assert!(saved.listening.mixed);
+                DestroyWindow(h);
+            }
+        }
+    }
+
+    #[test]
     fn playback_pages_validate_together_and_reset_independently() {
         use windows_sys::Win32::{Foundation::RECT, UI::Input::KeyboardAndMouse::IsWindowEnabled};
         let mut edit = Draft {
@@ -979,7 +1035,7 @@ mod tests {
         };
         edit.settings.listening.bands[0] = 4;
         assert!(edit.settings.listening.save_preset(0, Some("My preset")));
-        let template = layout::dialog();
+        let template = layout::dialog(edit.initial);
         // SAFETY: the hidden dialog and its controls live only for the test.
         unsafe {
             let h = CreateDialogIndirectParamW(
@@ -1160,7 +1216,7 @@ mod tests {
 
     #[test]
     fn hidden_dialog_round_trips_controls_and_rejects_invalid_input() {
-        let template = layout::dialog();
+        let template = layout::dialog(GENERAL);
         let mut edit = Draft {
             settings: Settings::parse("", true),
             initial: GENERAL,

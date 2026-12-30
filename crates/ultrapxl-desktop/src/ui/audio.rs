@@ -80,7 +80,9 @@ impl Layout {
             };
             width = w - size;
             let r = rect(width, top, size, bottom - top - 6.);
-            add(Show(panel), w - 24., top + 20., 32., 30.);
+            // Keep the close control distinct from the active panel's toggle.
+            // Keyboard traversal, hit testing and painting all use the action as identity.
+            add(Show(Panel::None), w - 24., top + 20., 32., 30.);
             match panel {
                 Panel::Queue => rows = queue::layout(a, r, compact, &mut add),
                 Panel::Info => {
@@ -349,9 +351,23 @@ fn hint(a: &Player) -> Option<String> {
     let action = a.hover.or(a.focus)?;
     let label = |s| a.prefs.keys.label(action, s, "  ·  ");
     Some(match action {
-        Toggle if a.ended => "Replay".into(),
-        Toggle if a.paused => "Play  ·  Space".into(),
-        Toggle => "Pause  ·  Space".into(),
+        Toggle => {
+            let verb = if a.ended {
+                "Replay"
+            } else if a.paused || !a.ready {
+                "Play"
+            } else {
+                "Pause"
+            };
+            a.prefs
+                .keys
+                .label(Toggle, &format!("{verb}  ·  Space"), " or ")
+        }
+        Show(Panel::None) => "Close panel  ·  Esc".into(),
+        Show(Panel::Queue) => label("Play queue"),
+        Show(Panel::Info) => label("Audio information"),
+        Show(Panel::Lyrics) => label("Lyrics"),
+        Show(Panel::Equalizer) => label("Equalizer"),
         Prev => label("Previous track"),
         Next => label("Next track"),
         Mute | Volume => label(&format!(
@@ -549,12 +565,11 @@ pub(super) fn draw(
     for &(id, r) in &l.items {
         let (x, y) = ((r.left + r.right) * 0.5, (r.top + r.bottom) * 0.5);
         let hot = a.hover == Some(id) || a.pressed == Some(id);
-        let close = matches!(id, Show(_)) && l.pane.is_some_and(|pane| inside(pane, x, y));
         let active = match id {
             Repeat => a.prefs.repeat != 0,
             Segment => a.segment_start.is_some(),
             Shuffle => a.queue.shuffled,
-            Show(panel) => panel == a.panel && !close,
+            Show(panel) => panel != Panel::None && panel == a.panel,
             Select(i) => a.queue.index == i,
             Line(i) => a.source.line() == Some(i),
             _ => false,
@@ -638,13 +653,11 @@ pub(super) fn draw(
             Mini => icon(if m.mini { "\u{e73f}" } else { "\u{e8a7}" }),
             Menu => icons::glyph(p, Button::Menu, x, y, ink, c.panel, m)?,
             Speed(_) => center(&format!("{}×", a.prefs.rate as f32 / 100.)),
-            Show(_) if close => icon("\u{e711}"),
-            Show(panel) => center(match panel {
-                Panel::Queue => "Queue",
-                Panel::Info => "Info",
-                Panel::Lyrics => "Lyrics",
-                _ => "Equalizer",
-            }),
+            Show(Panel::None) => icon("\u{e711}"),
+            Show(Panel::Queue) => center("Queue"),
+            Show(Panel::Info) => center("Info"),
+            Show(Panel::Lyrics) => center("Lyrics"),
+            Show(Panel::Equalizer) => center("Equalizer"),
             SavePlaylist => center("Save"),
             FindTrack => queue::field(p, c, a, r),
             ClearSearch => icon("\u{e711}"),
@@ -697,4 +710,27 @@ pub(super) fn draw(
         }
     }
     Ok(())
+}
+
+#[test]
+fn hints_follow_audio_shortcuts_and_keep_the_fixed_play_key() {
+    let mut a = Player::open(
+        0,
+        "song.mp3".into(),
+        Default::default(),
+        Default::default(),
+        vec!["song.mp3".into()],
+    );
+    a.focus = Some(Toggle);
+    a.paused = true;
+    assert_eq!(hint(&a).as_deref(), Some("Play  ·  Space or K"));
+    a.prefs.keys = crate::commands::audio::keys::Keys::parse("play=Y;eq=Ctrl+G");
+    assert_eq!(hint(&a).as_deref(), Some("Play  ·  Space or Y"));
+    a.focus = Some(Show(Panel::Equalizer));
+    assert_eq!(hint(&a).as_deref(), Some("Equalizer  ·  Ctrl+G"));
+    a.focus = Some(Show(Panel::None));
+    assert_eq!(hint(&a).as_deref(), Some("Close panel  ·  Esc"));
+    a.panel = Panel::Equalizer;
+    a.act(Show(Panel::None));
+    assert_eq!(a.panel, Panel::None);
 }

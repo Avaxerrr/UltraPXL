@@ -146,7 +146,7 @@ impl Default for Playback {
             hdr: VideoHdr::default(),
             captions: CaptionPrefs::default(),
             volume: 80,
-            muted: true,
+            muted: false,
             rate: 100,
             skip: 10,
             precise: false,
@@ -298,7 +298,7 @@ impl Settings {
                         settings.playback.volume = volume;
                     }
                 }
-                Some(("video_muted", v)) => settings.playback.muted = v != "false",
+                Some(("video_muted", v)) => settings.playback.muted = v == "true",
                 Some(("video_skip", v)) => {
                     if let Ok(seconds @ 1..=999) = v.parse() {
                         settings.playback.skip = seconds;
@@ -510,7 +510,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn playback_preferences_round_trip_and_default_to_muted() {
+    fn video_starts_at_eighty_percent_unless_a_profile_overrides_it() {
+        let initial = Settings::parse("", true).playback;
+        assert_eq!((initial.volume, initial.muted), (80, false));
+        let muted = Settings::parse("video_volume=37\nvideo_muted=true", true);
+        assert_eq!((muted.playback.volume, muted.playback.muted), (37, true));
+        assert_eq!(
+            Settings::parse(&muted.serialize(RECT::default()), false).playback,
+            muted.playback
+        );
+    }
+
+    #[test]
+    fn playback_preferences_round_trip_and_reject_invalid_values() {
         let invalid = "video_volume=101\nvideo_rate=500\nvideo_muted=no\nvideo_remember=1\nvideo_after=bad\nvideo_skip=0\nvideo_skip=1000\nvideo_precise=1\nvideo_hdr=unsupported";
         assert_eq!(
             Settings::parse(invalid, false).playback,

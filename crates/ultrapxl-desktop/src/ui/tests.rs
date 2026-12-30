@@ -507,6 +507,14 @@ fn listening_controls_remain_separate_and_reachable() {
                 ..model()
             };
             let layout = audio::Layout::new(&m, &player);
+            // Tab resolves the focused action to its first matching control.
+            // A duplicate would send focus back to the start of a panel.
+            for (i, (id, _)) in layout.items.iter().enumerate() {
+                assert!(
+                    !layout.items[..i].iter().any(|(earlier, _)| earlier == id),
+                    "duplicate tab target {id:?} in {panel:?} at {w}x{h}"
+                );
+            }
             if panel == Panel::Info && !m.mini {
                 assert_eq!(
                     layout.info.as_ref().unwrap().location.concat(),

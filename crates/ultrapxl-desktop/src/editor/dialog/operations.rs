@@ -176,6 +176,7 @@ impl Session {
                 self.saved = self.form.r.clone();
                 self.s.dim = info.dim;
                 self.form.dim = info.dim;
+                self.form.hdr = info.hdr;
                 self.form.ext = self
                     .s
                     .path
@@ -184,7 +185,8 @@ impl Session {
                     .to_string_lossy()
                     .to_ascii_lowercase();
                 if self.s.kind == Kind::Video {
-                    self.thumbnails = worker::Filmstrip::start(self.s.path.clone(), info.duration)
+                    self.thumbnails =
+                        worker::Filmstrip::start(self.s.path.clone(), info.duration, info.hdr)
                 }
                 self.s.fps = info.fps;
                 if info.duration > 0. {
@@ -299,7 +301,7 @@ impl Session {
                     })
                 .max(0.),
             );
-            self.run(Task::Preview(pos), State::Preview)
+            self.run(Task::Preview(pos, self.form.hdr), State::Preview)
         }
         if self.state != State::Idle {
             if let Some(result) = self.worker.poll() {

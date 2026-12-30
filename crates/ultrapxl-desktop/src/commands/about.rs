@@ -339,7 +339,7 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
                 let p = paint::colors(about.dark);
                 let dc = wp as HDC;
                 let c = Canvas::new(hwnd, dc);
-                c.background(hwnd, p);
+                let bounds = c.background(hwnd, p);
                 let icon = LoadImageW(
                     GetModuleHandleW(null()),
                     std::ptr::without_provenance(1),
@@ -361,7 +361,7 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
                     std::ptr::null_mut(),
                     DI_NORMAL,
                 );
-                c.panel(area(hwnd, 12, 49, WIDTH - 12, 92), 8, p.panel, p.edge);
+                c.inset_sheet(area(hwnd, 12, 49, WIDTH - 12, 92), bounds, p);
                 let mark = area(hwnd, 22, 57, 30, 70);
                 let x = (mark.left + mark.right) / 2;
                 let y = (mark.top + mark.bottom) / 2;

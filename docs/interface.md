@@ -8,6 +8,8 @@ See [input defaults](#input-defaults) for shortcuts. For manual checks on real d
 
 The viewer, thumbnail strip, information panel, right-click menu, Settings and F1 guide use neutral gray surfaces. Blue accents, checkmarks and short bars identify active controls and selections. The logo, app icon and opening illustration retain their colors across themes. On the welcome screen, a play symbol in the sun and a waveform reflected in the lake hint at video and audio support. A dot accompanies the temporary camera preview label while RAW development runs. Playback errors use an exclamation mark.
 
+Press **F1** to browse the shortcut reference. The selected row has the same highlight and accent bar as **Settings → Keyboard shortcuts**. The key combination stays on the right. In Settings and Quick Edit, an outline and underline show which text field has focus. Windows handles text selection, keyboard navigation and scrolling.
+
 ## Opening files and reusing windows
 
 By default, opening a file from Explorer or the command line gives each photo a new window. Videos share a video player and audio files share a music player. Opening the current song or video again brings it back without restarting it. A playlist replaces the queue. Project files open in a separate editing session.
@@ -26,7 +28,9 @@ From a terminal, use `UltraPXL.exe --new-window "movie.mp4"`, `UltraPXL.exe --pl
 
 ## Settings
 
-Press **Ctrl+,** from the welcome screen or viewer. During playback the dialog opens to **Video** or **Audio**. Select **? Help** or press **F1** in Settings for practical examples and advice on choosing settings in the current section. **Save** applies all sections together. **Cancel**, Escape and the close button discard the draft, including theme previews and resets. Invalid values take you back to the field that needs attention. Window behavior applies on Save. UltraPXL writes most other preferences on normal exit.
+Press **Ctrl+,** from the welcome screen or viewer. During playback the dialog opens to **Video** or **Audio**. Select **? Help** or press **F1** in Settings for practical examples and advice on the current section. Help and **About → View licenses** use the theme you’re previewing. Scroll with the wheel or Page Down, select text and press **Ctrl+C** to copy it. Press **Esc** to return to Settings with your edits intact.
+
+**Save** applies all sections together. In Settings, **Cancel**, Escape and the close button discard the draft, including theme previews and resets. Invalid values take you back to the field that needs attention. Window behavior applies on Save. UltraPXL writes most other preferences on normal exit.
 
 | Section | What you can change |
 | --- | --- |
@@ -83,8 +87,11 @@ Drag the timeline handles or enter start and end in seconds. An end of 0 means t
 
 - Movies support crop, rotation, flips, resize, brightness, contrast, saturation, speed, gain, mute, normalization and fades. Choose MP4, MKV, MOV, WebM, animated WebP, GIF or a PNG frame from the selection start. Choosing an audio format extracts sound.
 - Audio supports trims, speed, gain, normalization, fades, tags and JPEG or PNG covers. Choose FLAC, WAV, MP3, M4A, AAC, Opus, Ogg or AIFF. Tag and cover support vary by container.
-- **Automatic** can copy compatible streams without encoding. **Stream copy** cuts at packet or keyframe boundaries and may include adjacent material. **Lossless** rejects incompatible conversions. Lossless encoding preserves the rendered result at the selected precision. It cannot undo earlier compression. Inspect the review before exporting. Tagged HDR video requires stream copy.
-- The **Advanced** panel adapts to each format. A zero rate, bitrate or keyframe interval uses the encoder default. Target file sizes are estimates. Hardware encoding is optional and requires a compatible NVIDIA device and FFmpeg build.
+- **Automatic** can copy compatible streams without encoding. **Stream copy** cuts at packet or keyframe boundaries and may include adjacent material. **Lossless** rejects incompatible conversions. Lossless encoding preserves the rendered result at the selected precision. It cannot undo earlier compression. Inspect the review before exporting.
+- For recognized BT.2020 HLG and PQ clips, **Export → HDR output** defaults to **Preserve HDR**. When edits require encoding, Automatic uses 10-bit HEVC for MP4, MOV and MKV, and VP9 or AV1 for WebM. For lossless encoding, choose MKV with FFV1. Quick Edit shows a tone-mapped SDR preview even when exporting HDR. The viewer's HDR setting does not affect exports.
+- Choose **Convert to SDR** for an SDR movie, GIF, animated WebP or PNG frame. This choice stays in a saved project or named preset. It does not carry over from the last export to a new clip.
+- Re-encoding a compatible Dolby Vision clip uses its HLG or PQ base picture. Edits discard Dolby Vision and other dynamic HDR metadata. To keep Dolby Vision signaling, use **Stream copy** with MP4 or MKV. MOV can lose that signaling. Clips with unclear HDR tags or an unsupported base layer require stream copy.
+- The **Advanced** panel adapts to each format. A zero rate, bitrate or keyframe interval uses the encoder default. Target file sizes are estimates. **NVIDIA NVENC** is optional. If the hardware encoder cannot start with the requested settings, Quick Edit selects software encoding and shows this in the review.
 
 Editing needs a regular file on a local fixed drive. See [runtime setup](../CONTRIBUTING.md#quick-edit-setup) and [verification](verification.md#quick-edit-audio-and-video-exports) for supported combinations and test limits.
 
@@ -146,7 +153,9 @@ The frame supports light, dark and system themes. The side arrows use a transluc
 
 Menus use the Windows menu font and its smoothing preference. Settings and F1 use the dialog font, and the viewer uses the default Direct2D text rendering mode. Text smoothing is independent of image scaling and control shapes.
 
-Settings uses antialiased corners and round switch knobs. Dropdowns use the menu selection marker and a chevron that points up when open. Windows draws the scrollbars in Settings, Quick Edit and the F1 guide and handles scrolling and keyboard input. A single right chevron marks each submenu. The window manager handles the outer corners where supported. File and print dialogs follow Windows.
+Settings uses antialiased corners and round switch knobs. In Keyboard shortcuts, the F1 guide, Settings help and licenses, the scrollbar blends into the panel. Hover to reveal the arrows and a wider thumb. Dragging highlights the thumb in the accent color. The full Windows scrollbar area responds to the mouse. Windows draws the standard scrollbar in high contrast and in dropdowns, including Quick Edit.
+
+Dropdowns use the menu selection marker and a chevron that points up when open. A single right chevron marks each submenu. The window manager handles the outer corners where supported. File and print dialogs follow Windows.
 
 | Role | Dark | Light |
 | --- | --- | --- |
@@ -216,7 +225,8 @@ Use a full package or [prepare a source build](../CONTRIBUTING.md#video-setup), 
 | Lyrics | **L** shows embedded lyric text or a matching local file such as `Song.lrc`. Timed lines highlight as they play. Click a timed line to seek. Scrolling pauses automatic following until you click a timed line or reopen the panel. |
 | Equalizer | **E** opens ten bands from 31 Hz to 16 kHz. Click, drag or wheel a band within ±12 dB. Use **Presets → Save current bands as** for up to four named settings. You can recall, replace or delete each one. Boosted presets reduce the input level to leave headroom. |
 | Output and transitions | Use **⋯ → Audio output** to select a device for this session. If Windows reports that the selected device disappeared, playback pauses and output returns to automatic. Check the destination before resuming. **ReplayGain** uses track or album tags when present. **Track transitions** defaults to gapless queueing. Choose 2–12 seconds for overlapping fades. The overlap is shortened for short tracks. |
-| Display | **V** toggles a spectrum computed from the source before effects. Allow room below the track details. **F8** toggles a floating mini player. **F11** toggles fullscreen. **Esc** restores the window or dismisses a panel. Tab and Enter reach audio controls. |
+| Display | **V** toggles a spectrum computed from the source before effects. Allow room below the track details. **F8** toggles a floating mini player. **F11** toggles fullscreen. **Esc** restores the window or dismisses a panel. |
+| Keyboard navigation | **Tab** and **Shift+Tab** move forward and backward through the player and any open panel, including its close button. Press **Enter** to use the focused control. The play hint shows **Space** and your assigned shortcut. |
 | Sleep | **⋯ → Playback → Sleep timer** pauses playback after 5–120 minutes. Choose **Off** to cancel. |
 
 Photo and video browsing skips music by default. To include songs in later folder opens, use **⋯ → Manage queue → Browse all media types on next open**. Manual previous and next can then switch between songs, images and movies. Automatic music transitions still seek the next song. The current queue stays intact when you change the setting.
@@ -225,7 +235,7 @@ For eligible local files the player looks for embedded artwork, then cover.jpg, 
 
 ## Video playback
 
-The full packages include the video runtime. For a source build, see [video setup](../CONTRIBUTING.md#video-setup). Open a movie from the file picker, drop it on the window or pass its path on the command line. Left and Right still change files. Playback starts muted on first use. A normal close saves the time display, skip interval, mute state, volume up to 100% and playback speed for next time. Minimizing pauses playback and restoring resumes it if it was playing.
+The full packages include the video runtime. For a source build, see [video setup](../CONTRIBUTING.md#video-setup). Open a movie from the file picker, drop it on the window or pass its path on the command line. Left and Right still change files. Video starts at 80% volume with sound on in a new profile. Existing profiles retain their saved volume and mute state. A normal close saves the time display, skip interval, mute state, volume up to 100% and playback speed for next time. Minimizing pauses playback and restoring resumes it if it was playing.
 
 The video player can reuse compiled graphics shaders on later launches. It stores these files under `%LOCALAPPDATA%\UltraPXL\VideoShaders` or `Data\VideoShaders` in portable mode. To clear the cache, close UltraPXL and delete just that folder. The player can rebuild it when needed.
 

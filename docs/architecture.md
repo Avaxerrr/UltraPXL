@@ -155,6 +155,14 @@ flowchart LR
 
 ## Source map
 
+[Settings help and licenses](../crates/ultrapxl-desktop/src/settings/help.rs) use the shared dialog frame and a read-only Windows Rich Edit control. The dialog loads the system library on demand and releases it after closing. If the library or dialog is unavailable, a native message box displays the text.
+
+The [dialog widgets](../crates/ultrapxl-desktop/src/settings/paint/widgets.rs) draw control states, shortcut columns and edit borders for Settings, F1 and Quick Edit. [Native control adapters](../crates/ultrapxl-desktop/src/settings/paint/controls.rs) read window state and track hover. The [dialog canvas](../crates/ultrapxl-desktop/src/settings/paint.rs) draws rounded panels for Settings and About. Windows owns the underlying edits, list selection, scrollbar and popup tracking. The viewer keeps its separate Direct2D presentation path.
+
+The [scrollbar drawing code](../crates/ultrapxl-desktop/src/settings/paint/scrollbar.rs) places a mouse-transparent sibling over the scrollbar of the shortcut list or read-only help text. Sibling clipping keeps native drawing out of that area during input. Windows supplies the thumb position and handles the original hit area, capture and scrolling. High contrast and separate dropdown windows use native drawing.
+
+The [Settings layout](../crates/ultrapxl-desktop/src/settings/layout.rs) includes the active playback page in the initial dialog template. Hidden Video and Audio pages use the same field definitions to create controls on their first visit. Those controls live until the dialog closes, preserving unsaved edits. Saving leaves unvisited playback preferences intact. The mixed browsing option belongs to General and is always read.
+
 | Responsibility | Where to look |
 | --- | --- |
 | File selection, folder order | Core [gallery](../crates/ultrapxl-core/src/navigation.rs) and [natural ordering](../crates/ultrapxl-core/src/ordering.rs) |

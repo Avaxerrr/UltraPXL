@@ -1,15 +1,12 @@
 //! Native buttons retain focus, accelerators and accessibility names.
 //! The same icon font is used by the viewer's playback controls.
 use super::*;
-use windows_sys::Win32::{
-    Foundation::POINT,
-    UI::{
-        Controls::{
-            DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_NOFOCUSRECT, ODS_SELECTED, ODT_BUTTON,
-            WM_MOUSELEAVE,
-        },
-        Shell::{DefSubclassProc, SetWindowSubclass},
+use windows_sys::Win32::UI::{
+    Controls::{
+        DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_NOFOCUSRECT, ODS_SELECTED, ODT_BUTTON,
+        WM_MOUSELEAVE,
     },
+    Shell::{DefSubclassProc, SetWindowSubclass},
 };
 
 pub(super) fn init(h: HWND, id: i32) {
@@ -29,18 +26,7 @@ unsafe extern "system" fn hover(
     // SAFETY: leave all button input with the original window procedure.
     unsafe {
         if msg == WM_MOUSEMOVE {
-            let mut track = TRACKMOUSEEVENT {
-                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                dwFlags: TME_QUERY,
-                ..Default::default()
-            };
-            TrackMouseEvent(&mut track);
-            if track.hwndTrack != h || track.dwFlags & TME_LEAVE == 0 {
-                track.hwndTrack = h;
-                track.dwFlags = TME_LEAVE;
-                TrackMouseEvent(&mut track);
-                InvalidateRect(h, std::ptr::null(), 0);
-            }
+            paint::track_hover(h);
         } else if matches!(msg, WM_MOUSELEAVE | WM_ENABLE | WM_SETTEXT) {
             InvalidateRect(h, std::ptr::null(), 0);
         }
@@ -90,11 +76,9 @@ pub(super) fn draw(parent: HWND, item: &DRAWITEMSTRUCT) -> bool {
     // SAFETY: synchronous owner draw for a live editor button. The selected
     // tool is stored on its button so re-entrant draws need no session borrow.
     let (dark, over, active) = unsafe {
-        let mut pt = POINT::default();
-        GetCursorPos(&mut pt);
         (
             SendDlgItemMessageW(parent, settings::DARK, BM_GETCHECK, 0, 0) != 0,
-            WindowFromPoint(pt) == h,
+            paint::hovered(h),
             GetWindowLongPtrW(h, GWLP_USERDATA) != 0,
         )
     };
@@ -116,7 +100,9 @@ pub(super) fn draw(parent: HWND, item: &DRAWITEMSTRUCT) -> bool {
         return true;
     }
     let enabled = item.itemState & ODS_DISABLED == 0;
-    let pressed = item.itemState & ODS_SELECTED != 0;
+    let state = paint::Interaction::new(enabled, item.itemState & ODS_SELECTED != 0, over);
+    let pressed = state == paint::Interaction::Pressed;
+    let over = state == paint::Interaction::Hover;
     let focused = item.itemState & ODS_FOCUS != 0 && item.itemState & ODS_NOFOCUSRECT == 0;
     let tool = (TAB..TAB + 6).contains(&id);
     let name = text(parent, id);
@@ -128,28 +114,30 @@ pub(super) fn draw(parent: HWND, item: &DRAWITEMSTRUCT) -> bool {
     let highlighted =
         active || id == COMPARE && name == "Show edits" || id == SAMPLE && name == "Stop preview";
     let primary = (id == IDOK || id == APPLY_CROP && name == "Apply crop") && enabled;
-    let fill = if primary {
-        if over || pressed {
-            view::blend(p.accent, p.text, 15)
+    c.panel(r, 0, sheet, sheet);
+    if primary {
+        c.primary(r, p, state, focused);
+    } else {
+        let fill = if pressed {
+            p.pressed
+        } else if highlighted {
+            view::blend(sheet, p.accent, if over { 24 } else { 15 })
+        } else if over {
+            p.hover
+        } else if matches!(id, SAMPLE | EXTRA | EXTRA2) {
+            view::blend(sheet, p.text, 7)
         } else {
-            p.accent
+            sheet
+        };
+        if fill != sheet || focused {
+            c.panel(
+                r,
+                if tool { 9 } else { 6 },
+                fill,
+                if focused { p.accent } else { fill },
+            );
         }
-    } else if enabled && pressed {
-        p.pressed
-    } else if highlighted {
-        view::blend(sheet, p.accent, if over { 24 } else { 15 })
-    } else if enabled && over {
-        p.hover
-    } else if matches!(id, SAMPLE | EXTRA | EXTRA2) {
-        view::blend(sheet, p.text, 7)
-    } else {
-        sheet
-    };
-    let edge = if focused {
-        if primary { p.text } else { p.accent }
-    } else {
-        fill
-    };
+    }
     let ink = if !enabled {
         p.disabled
     } else if primary {
@@ -161,10 +149,6 @@ pub(super) fn draw(parent: HWND, item: &DRAWITEMSTRUCT) -> bool {
     } else {
         p.text
     };
-    c.panel(r, 0, sheet, sheet);
-    if fill != sheet || focused {
-        c.panel(r, if tool { 9 } else { 6 }, fill, edge)
-    }
     if id == IDCANCEL {
         if name == "Cancel" {
             icon(&c, dc, r, 0xe71a, p.warning, 16)

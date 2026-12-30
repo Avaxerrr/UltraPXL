@@ -43,15 +43,18 @@ impl Plan<'_> {
         }
     }
     pub fn bit10(&self) -> bool {
+        if self.s.color.transfer().is_some() {
+            return !self.o.tone_map || self.o.depth == 10;
+        }
         self.o.depth == 10
             || (self.o.depth == 0
                 && self.s.video_bits > 8
-                && !(self.o.hardware && self.video == Some("h264")))
+                && !(self.hardware && self.video == Some("h264")))
     }
 }
 
 fn video_name<'a>(codec: &'a str, p: &Plan) -> &'a str {
-    match (codec, p.o.hardware) {
+    match (codec, p.hardware) {
         ("h264", true) => "h264_nvenc",
         ("hevc", true) => "hevc_nvenc",
         ("av1", true) => "av1_nvenc",
@@ -69,7 +72,39 @@ pub(super) fn video(c: &mut Command, p: &Plan, codec: &str) -> Result<(), String
     let o = p.o;
     c.args(["-c:v", video_name(codec, p)]);
     if codec == "copy" {
+        if p.s.dolby && o.format == "mp4" {
+            // MP4 writes the Dolby Vision configuration box only at this
+            // compliance level. Leave the original video packets untouched.
+            c.args(["-strict", "unofficial"]);
+        }
         return Ok(());
+    }
+    if let Some(transfer) = p.s.color.transfer() {
+        if o.tone_map {
+            if !matches!(codec, "gif" | "png" | "webp") {
+                c.args([
+                    "-color_primaries",
+                    "bt709",
+                    "-colorspace",
+                    "bt709",
+                    "-color_trc",
+                    "bt709",
+                    "-color_range",
+                    "tv",
+                ]);
+            }
+        } else {
+            c.args([
+                "-color_primaries",
+                "bt2020",
+                "-colorspace",
+                "bt2020nc",
+                "-color_trc",
+                transfer,
+                "-color_range",
+                if p.s.full_range { "pc" } else { "tv" },
+            ]);
+        }
     }
     c.args(["-threads:v", "4"]);
     if o.fps == 0. && !matches!(codec, "gif" | "webp" | "png") {
@@ -108,6 +143,16 @@ pub(super) fn video(c: &mut Command, p: &Plan, codec: &str) -> Result<(), String
         }
         "ffv1" => {
             c.args(["-level:v", "3", "-slicecrc", "1"]);
+            if p.s.color.transfer().is_some() && !o.tone_map && p.s.video_bits < 10 {
+                c.args([
+                    "-pix_fmt",
+                    if p.s.full {
+                        "yuv444p10le"
+                    } else {
+                        "yuv420p10le"
+                    },
+                ]);
+            }
         }
         "prores" => {
             c.args(["-profile:v", "3", "-pix_fmt", "yuv422p10le"]);
@@ -129,7 +174,7 @@ pub(super) fn video(c: &mut Command, p: &Plan, codec: &str) -> Result<(), String
                     _ => 0,
                 }
             };
-            if o.hardware {
+            if p.hardware {
                 c.args(["-preset", ["p2", "p4", "p6"][tier]]);
             } else {
                 match codec {
@@ -156,7 +201,7 @@ pub(super) fn video(c: &mut Command, p: &Plan, codec: &str) -> Result<(), String
                     return Err("Target size is too small for this clip.".into());
                 }
                 c.args(["-b:v", &format!("{bitrate}k")]);
-            } else if o.hardware {
+            } else if p.hardware {
                 c.args(["-rc", "vbr", "-cq", &crf.to_string(), "-b:v", "0"]);
             } else {
                 c.args(["-crf", &crf.to_string()]);
@@ -167,7 +212,7 @@ pub(super) fn video(c: &mut Command, p: &Plan, codec: &str) -> Result<(), String
             if o.keyframe > 0 {
                 c.args(["-g", &o.keyframe.to_string()]);
             }
-            let pix = if o.hardware && p.bit10() {
+            let pix = if p.hardware && p.bit10() {
                 "p010le".to_owned()
             } else {
                 let chroma = match o.chroma.as_str() {
@@ -195,6 +240,39 @@ fn audio_name(codec: &str, p: &Plan) -> String {
         "vorbis" => "libvorbis".into(),
         _ => codec.to_owned(),
     }
+}
+
+// Listing encoders cannot tell whether the installed GPU and driver can
+// open this codec at the requested size and precision. Probe one blank frame
+// before creating any output, including when exporting a saved project.
+pub(super) fn select_hardware(p: &mut Plan, job: &super::Job) -> Result<(), String> {
+    if !p.hardware {
+        return Ok(());
+    }
+    let mut c = super::process::command()?;
+    c.args([
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        &format!(
+            "color=size={}x{}:rate=30",
+            p.width.next_multiple_of(2),
+            p.height.next_multiple_of(2)
+        ),
+        "-frames:v",
+        "1",
+    ]);
+    video(&mut c, p, p.video.unwrap())?;
+    c.args(["-f", "null", "-"]);
+    if let Err(err) = super::process::run(&mut c, job, super::Mode::Capture(1)) {
+        if job.cancelled() {
+            return Err(err);
+        }
+        p.hardware = false;
+    }
+    Ok(())
 }
 
 pub(super) fn check(p: &Plan, job: &super::Job) -> Result<(), String> {

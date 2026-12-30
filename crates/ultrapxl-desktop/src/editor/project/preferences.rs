@@ -96,7 +96,11 @@ impl Preferences {
             .find(|e| {
                 e.kind == kind && e.name.is_none() && e.output.format.eq_ignore_ascii_case(format)
             })
-            .map(|e| e.output.clone())
+            // An SDR conversion is specific to the clip or named preset.
+            .map(|e| Output {
+                tone_map: false,
+                ..e.output.clone()
+            })
     }
 
     fn named(self, kind: Kind) -> Vec<(String, Output)> {
@@ -173,6 +177,7 @@ fn preferences_round_trip_and_keep_user_presets_separate_from_last_exports() {
     };
     let video = Output {
         format: "mp4".into(),
+        tone_map: true,
         ..Output::default()
     };
     let second = Output {
@@ -184,6 +189,7 @@ fn preferences_round_trip_and_keep_user_presets_separate_from_last_exports() {
         p.store(Kind::Photo, None, &photo)?;
         p.store(Kind::Photo, None, &Output::default())?;
         p.store(Kind::Photo, Some("keep"), &photo)?;
+        p.store(Kind::Video, None, &video)?;
         p.store(Kind::Video, Some("keep"), &video)
     })
     .unwrap();
@@ -193,6 +199,7 @@ fn preferences_round_trip_and_keep_user_presets_separate_from_last_exports() {
     assert_eq!(loaded.last(Kind::Photo, "JPG"), Some(photo));
     assert_eq!(loaded.last(Kind::Photo, "png"), Some(Output::default()));
     assert_eq!(loaded.last(Kind::Audio, "jpg"), None);
+    assert!(!loaded.last(Kind::Video, "mp4").unwrap().tone_map);
     assert_eq!(loaded.named(Kind::Photo), vec![("Keep".into(), second)]);
     assert_eq!(
         Preferences::load(&path).unwrap().named(Kind::Video),
