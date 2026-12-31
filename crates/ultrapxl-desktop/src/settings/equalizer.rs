@@ -1,7 +1,7 @@
 //! Each native trackbar exposes the actual signed gain to assistive technology.
 //! Draw and hit-test from the same geometry so positive gain is above zero.
 use super::*;
-use paint::{Canvas, widgets::Track};
+use crate::ui::dialog::{Canvas, Track, colors};
 use windows_sys::Win32::{
     Foundation::RECT,
     Graphics::Gdi::*,
@@ -67,7 +67,7 @@ fn draw(hwnd: HWND, dc: HDC) {
     // SAFETY: query only. Both the parent and slider outlive this paint.
     unsafe {
         let gain = SendMessageW(hwnd, TBM_GETPOS, 0, 0) as i32;
-        let palette = paint::colors(checked(GetParent(hwnd), DARK));
+        let palette = colors(checked(GetParent(hwnd), DARK));
         track(hwnd).draw(&Canvas::new(hwnd, dc), palette, gain, GetFocus() == hwnd);
     }
 }

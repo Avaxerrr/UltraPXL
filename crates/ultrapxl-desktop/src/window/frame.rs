@@ -11,6 +11,69 @@ pub(super) fn dimensions(hwnd: HWND) {
         }
     }
 }
+pub(super) fn display_change(hwnd: HWND, msg: u32) {
+    preview::clear(hwnd);
+    if matches!(msg, WM_SETTINGCHANGE | WM_SYSCOLORCHANGE) {
+        let contrast = ui::high_contrast();
+        with(|a| a.viewer.contrast = contrast);
+        repaint(hwnd);
+    }
+    if msg == WM_SETTINGCHANGE && with(|a| a.prefs.follow_theme) {
+        let dark = crate::prefs::system_dark();
+        with(|a| {
+            a.prefs.dark = dark;
+            a.viewer.dark = dark;
+        });
+        repaint(hwnd);
+    }
+    if with(|a| {
+        a.viewer.precision.active() && (msg == WM_DISPLAYCHANGE || !a.renderer.hdr_output())
+    }) {
+        with(|a| a.viewer.precision.clear());
+        repaint(hwnd);
+    }
+    with(|a| {
+        a.renderer.display.refresh(hwnd, msg != WM_MOVE);
+        video::update_hdr(a);
+    });
+}
+
+pub(super) fn hide_chrome(hwnd: HWND) {
+    // SAFETY: disarm only our own timer and hide the cursor over our client area.
+    unsafe {
+        if !with(|a| a.viewer.fullscreen) {
+            KillTimer(hwnd, HIDE);
+            return;
+        }
+        if with(|a| {
+            let v = &mut a.viewer;
+            if a.panel.is_none()
+                && v.focus.is_none()
+                && v.hover.is_none()
+                && v.pressed.is_none()
+                && v.drag.is_none()
+            {
+                v.chrome = false;
+                true
+            } else {
+                false
+            }
+        }) {
+            KillTimer(hwnd, HIDE);
+            let mut point = POINT::default();
+            if with(|a| a.viewer.video().is_some())
+                && GetCursorPos(&mut point) != 0
+                && WindowFromPoint(point) == hwnd
+            {
+                ScreenToClient(hwnd, &mut point);
+                with(|a| a.last_pointer = Some((point.x, point.y)));
+                SetCursor(null_mut());
+            }
+            repaint(hwnd);
+        }
+    }
+}
+
 pub(super) fn placement(hwnd: HWND) -> WINDOWPLACEMENT {
     let mut p = WINDOWPLACEMENT {
         length: size_of::<WINDOWPLACEMENT>() as u32,

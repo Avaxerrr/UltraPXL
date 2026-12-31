@@ -2,12 +2,8 @@
 //! navigation and accessibility tools can read the current bindings.
 use super::{Settings, shortcuts};
 use crate::{
-    settings::{
-        CLOSE,
-        layout::{BUTTON, HEADER, Template},
-        paint::{self, Canvas, bgr},
-    },
     shell::wide,
+    ui::dialog::{self as paint, BUTTON, CLOSE, Canvas, HEADER, Template, bgr},
 };
 use windows_sys::Win32::{
     Foundation::{HWND, RECT},

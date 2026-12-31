@@ -18,6 +18,23 @@ pub(super) fn update_hdr(a: &mut App) {
     }
 }
 
+pub(super) fn updated(hwnd: HWND) {
+    let (changed, advanced) = with(|a| {
+        let v = &mut a.viewer;
+        let visible = v.video().is_some_and(|s| s.ready);
+        let changed =
+            v.video_events() && (!visible || !v.fullscreen || v.chrome || v.error.is_some());
+        (changed, v.follow_video(a.prefs.playback.after))
+    });
+    if advanced || with(|a| a.viewer.mini && a.viewer.error.is_some()) {
+        refresh(hwnd);
+    } else if changed {
+        repaint(hwnd);
+    }
+    instances::video_changed(hwnd);
+    deliver_capture(hwnd);
+}
+
 pub(super) fn sync(parent: HWND) {
     let retired = with(|a| {
         if a.surface.as_ref().is_some_and(|s| {

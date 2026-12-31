@@ -27,11 +27,31 @@ pub(crate) fn hovered(hwnd: HWND) -> bool {
     unsafe { GetCursorPos(&mut pt) != 0 && WindowFromPoint(pt) == hwnd }
 }
 
-fn is_list(id: i32) -> bool {
-    LISTS.contains(&id)
+#[derive(Clone, Copy)]
+pub(crate) enum Theme {
+    Fixed(bool),
+    Toggle(u16),
 }
 
-pub(super) unsafe extern "system" fn control(
+pub(crate) fn attach(child: HWND, face: &'static Face, theme: Theme) {
+    // A fixed palette occupies 0 or 1. A live theme reads its dialog checkbox.
+    let data = match theme {
+        Theme::Fixed(dark) => usize::from(dark),
+        Theme::Toggle(id) => 2 + usize::from(id),
+    };
+    // SAFETY: the immutable face outlives every control. Reattaching the
+    // same face updates its theme without changing the native command ID.
+    unsafe {
+        SetWindowSubclass(
+            child,
+            Some(control),
+            std::ptr::from_ref(face) as usize,
+            data,
+        );
+    }
+}
+
+unsafe extern "system" fn control(
     hwnd: HWND,
     msg: u32,
     wp: usize,
@@ -42,17 +62,19 @@ pub(super) unsafe extern "system" fn control(
     // SAFETY: Win32 dispatches on the UI thread. Do not retain the control
     // or its DC across calls. All input stays with the native control.
     unsafe {
+        // Only attach registers this callback, with a static Face as its ID.
+        let face = *(id as *const Face);
         match msg {
             WM_ERASEBKGND => return 1,
             WM_PAINT => {
                 let mut ps = PAINTSTRUCT::default();
                 let dc = BeginPaint(hwnd, &mut ps);
-                draw_control(hwnd, dc, id as i32, data);
+                draw_control(hwnd, dc, face, data);
                 EndPaint(hwnd, &ps);
                 return 0;
             }
             WM_PRINTCLIENT => {
-                draw_control(hwnd, wp as HDC, id as i32, data);
+                draw_control(hwnd, wp as HDC, face, data);
                 return 0;
             }
             WM_MOUSEMOVE => track_hover(hwnd),
@@ -62,7 +84,7 @@ pub(super) unsafe extern "system" fn control(
         // messages. Defer just that drawing to our WM_PAINT. WM_SETREDRAW can
         // change WS_VISIBLE, so leave hidden controls and combo boxes alone.
         let defer = matches!(msg, BM_SETCHECK | BM_SETSTATE | WM_SETFOCUS | WM_KILLFOCUS)
-            && !is_list(id as i32)
+            && !matches!(face, Face::Choice)
             && IsWindowVisible(hwnd) != 0;
         if defer {
             SendMessageW(hwnd, WM_SETREDRAW, 0, 0);
@@ -94,27 +116,15 @@ pub(super) unsafe extern "system" fn control(
     }
 }
 
-fn draw_control(hwnd: HWND, dc: HDC, id: i32, data: usize) {
-    use super::widgets::{Face, Interaction, Widget};
+fn draw_control(hwnd: HWND, dc: HDC, face: Face, data: usize) {
+    use super::widgets::Widget;
     // SAFETY: capture native state synchronously, without retaining any
     // borrowed pointers after the paint or print call.
     unsafe {
-        let parent = GetParent(hwnd);
-        let dark = if data == 0 {
-            checked(parent, DARK)
-        } else {
-            data == 2
-        };
-        let face = match id {
-            GENERAL..=ABOUT => Face::Navigation(checked(parent, id)),
-            CLOSE => Face::Close,
-            IDOK => Face::Primary,
-            IDCANCEL => Face::Secondary,
-            REPORT | RESET | CLEAR_KEY | DEFAULTS | UPDATES | PROFILE | LICENSE | HELP => {
-                Face::Button
-            }
-            _ if is_list(id) => Face::Choice,
-            _ => Face::Switch(checked(parent, id)),
+        let dark = match data {
+            0 => false,
+            1 => true,
+            _ => SendDlgItemMessageW(GetParent(hwnd), (data - 2) as i32, BM_GETCHECK, 0, 0) == 1,
         };
         let pressed = if matches!(face, Face::Choice) {
             SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0) != 0
@@ -133,7 +143,8 @@ fn draw_control(hwnd: HWND, dc: HDC, id: i32, data: usize) {
             interaction: Interaction::new(IsWindowEnabled(hwnd) != 0, pressed, over),
             focus: GetFocus() == hwnd && cues & UISF_HIDEFOCUS == 0,
             hide_mnemonic: cues & UISF_HIDEACCEL != 0,
-            frame: matches!(id, CLOSE | REPORT | IDOK | IDCANCEL | GENERAL..=ABOUT),
+            checked: matches!(face, Face::Navigation | Face::Switch)
+                && SendMessageW(hwnd, BM_GETCHECK, 0, 0) == 1,
         };
         widget.draw(&Canvas::new(hwnd, dc), rect, colors(dark));
     }

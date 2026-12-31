@@ -1,7 +1,7 @@
 //! The playback surface belongs to another process. Give the preview its
 //! own composited bitmap so moving it never copies pixels from the video.
 use super::*;
-use crate::{runtime::video::preview::Timeline as Worker, settings::paint::Canvas};
+use crate::{runtime::video::preview::Timeline as Worker, ui::dialog::Canvas};
 use std::sync::Arc;
 use ultrapxl_image::Frame;
 
@@ -235,9 +235,9 @@ fn draw(
 
 #[test]
 fn timeline_updates_replace_the_entire_bitmap_and_move_without_activation() {
-    use crate::settings::paint::bgr;
+    use crate::ui::dialog::bgr;
     let colors = ui::Palette::new(true);
-    let _smoothing = crate::settings::paint::Smoothing::start();
+    let _smoothing = crate::ui::dialog::Smoothing::start();
     let sample = |width, height, pixel: [u8; 4]| {
         Frame::from(ultrapxl_image::Image {
             width,

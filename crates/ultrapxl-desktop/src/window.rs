@@ -293,6 +293,53 @@ fn paint(hwnd: HWND) {
     }
 }
 
+fn timer(hwnd: HWND, id: usize) -> bool {
+    // SAFETY: each one-shot timer belongs to this window.
+    unsafe {
+        match id {
+            adjust::DISMISS => adjust::dismiss(hwnd),
+            START_VIDEO => video::start(hwnd),
+            VIDEO_PROGRESS => {
+                KillTimer(hwnd, VIDEO_PROGRESS);
+                if with(|a| a.viewer.video_progress()) {
+                    repaint(hwnd);
+                }
+            }
+            VIDEO_CLICK => {
+                KillTimer(hwnd, VIDEO_CLICK);
+                if with(|a| a.viewer.video().is_some()) {
+                    dispatch(hwnd, Click(Transport));
+                }
+            }
+            SETTLE_FIT => {
+                KillTimer(hwnd, SETTLE_FIT);
+                if with(|a| a.renderer.settle_fit()) {
+                    repaint(hwnd);
+                }
+            }
+            RAM_SAMPLE => sample_memory(hwnd),
+            ANIMATE => animate(hwnd),
+            PROGRESS => {
+                KillTimer(hwnd, PROGRESS);
+                if with(|a| a.viewer.loading) {
+                    repaint(hwnd);
+                }
+            }
+            NEXT_TAP => {
+                KillTimer(hwnd, NEXT_TAP);
+                if with(|a| a.viewer.advance_pending()) {
+                    refresh(hwnd);
+                }
+            }
+            REPEAT => hold::tick(hwnd),
+            SLIDES => actions::slide_tick(hwnd),
+            HIDE => frame::hide_chrome(hwnd),
+            _ => return false,
+        }
+    }
+    true
+}
+
 // SAFETY: this procedure is registered only for our single HWND. Win32
 // guarantees message-specific pointer validity for the duration of the call.
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -383,31 +430,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 }
             }
             WM_MOVE | WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => {
-                preview::clear(hwnd);
-                if matches!(msg, WM_SETTINGCHANGE | WM_SYSCOLORCHANGE) {
-                    let contrast = ui::high_contrast();
-                    with(|a| a.viewer.contrast = contrast);
-                    repaint(hwnd);
-                }
-                if msg == WM_SETTINGCHANGE && with(|a| a.prefs.follow_theme) {
-                    let dark = crate::prefs::system_dark();
-                    with(|a| {
-                        a.prefs.dark = dark;
-                        a.viewer.dark = dark;
-                    });
-                    repaint(hwnd);
-                }
-                if with(|a| {
-                    a.viewer.precision.active()
-                        && (msg == WM_DISPLAYCHANGE || !a.renderer.hdr_output())
-                }) {
-                    with(|a| a.viewer.precision.clear());
-                    repaint(hwnd);
-                }
-                with(|a| {
-                    a.renderer.display.refresh(hwnd, msg != WM_MOVE);
-                    video::update_hdr(a);
-                });
+                frame::display_change(hwnd, msg);
                 return DefWindowProcW(hwnd, msg, wp, lp);
             }
             crate::render::DISPLAY_UPDATED => {
@@ -458,45 +481,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 }
                 repaint(hwnd);
             }
-            runtime::video::UPDATED => {
-                let (changed, advanced) = with(|a| {
-                    let v = &mut a.viewer;
-                    let visible = v.video().is_some_and(|s| s.ready);
-                    let changed = v.video_events()
-                        && (!visible || !v.fullscreen || v.chrome || v.error.is_some());
-                    (changed, v.follow_video(a.prefs.playback.after))
-                });
-                if advanced || with(|a| a.viewer.mini && a.viewer.error.is_some()) {
-                    refresh(hwnd);
-                } else if changed {
-                    repaint(hwnd);
-                }
-                instances::video_changed(hwnd);
-                video::deliver_capture(hwnd);
-            }
-            WM_TIMER if wp == adjust::DISMISS => adjust::dismiss(hwnd),
-            WM_TIMER if wp == START_VIDEO => video::start(hwnd),
-            WM_TIMER if wp == VIDEO_PROGRESS => {
-                KillTimer(hwnd, VIDEO_PROGRESS);
-                if with(|a| a.viewer.video_progress()) {
-                    repaint(hwnd);
-                }
-            }
-            WM_TIMER if wp == VIDEO_CLICK => {
-                KillTimer(hwnd, VIDEO_CLICK);
-                if with(|a| a.viewer.video().is_some()) {
-                    dispatch(hwnd, Click(Transport));
-                }
-            }
+            runtime::video::UPDATED => video::updated(hwnd),
             runtime::playback::FRAME => animate(hwnd),
-            WM_TIMER if wp == SETTLE_FIT => {
-                KillTimer(hwnd, SETTLE_FIT);
-                if with(|a| a.renderer.settle_fit()) {
-                    repaint(hwnd);
-                }
-            }
-            WM_TIMER if wp == RAM_SAMPLE => sample_memory(hwnd),
-            WM_TIMER if wp == ANIMATE => animate(hwnd),
             runtime::extras::UPDATED => {
                 if with(|a| a.viewer.update_extras()) {
                     repaint(hwnd);
@@ -510,126 +496,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     refresh(hwnd);
                 }
             }
-            WM_TIMER if wp == PROGRESS => {
-                KillTimer(hwnd, PROGRESS);
-                if with(|a| a.viewer.loading) {
-                    repaint(hwnd);
+            WM_TIMER => {
+                if !timer(hwnd, wp) {
+                    return DefWindowProcW(hwnd, msg, wp, lp);
                 }
             }
-            WM_TIMER if wp == NEXT_TAP => {
-                KillTimer(hwnd, NEXT_TAP);
-                if with(|a| a.viewer.advance_pending()) {
-                    refresh(hwnd);
-                }
-            }
-            WM_TIMER if wp == REPEAT => hold::tick(hwnd),
-            WM_TIMER if wp == SLIDES => {
-                let action = with(|a| {
-                    let v = &a.viewer;
-                    if !v.playing || v.loading {
-                        return None;
-                    }
-                    if let Some(s) = v.video()
-                        && v.error.is_none()
-                        && !s.ended
-                    {
-                        return None;
-                    }
-                    a.slide_errors =
-                        if v.can_interact() || (v.video().is_some() && v.error.is_none()) {
-                            0
-                        } else {
-                            a.slide_errors + 1
-                        };
-                    if v.gallery.len() < 2 || a.slide_errors >= v.gallery.len() {
-                        Some(None)
-                    } else if v.gallery.neighbor(1).is_some() {
-                        Some(Some(Click(Next)))
-                    } else if a.prefs.loop_slides {
-                        Some(Some(Home))
-                    } else {
-                        Some(None)
-                    }
-                });
-                match action {
-                    Some(Some(cmd)) => dispatch(hwnd, cmd),
-                    Some(None) => slides(hwnd, false),
-                    None => {}
-                }
-            }
-            WM_TIMER if wp == HIDE => {
-                if !with(|a| a.viewer.fullscreen) {
-                    KillTimer(hwnd, HIDE);
-                    return 0;
-                }
-                if with(|a| {
-                    let v = &mut a.viewer;
-                    if a.panel.is_none()
-                        && v.focus.is_none()
-                        && v.hover.is_none()
-                        && v.pressed.is_none()
-                        && v.drag.is_none()
-                    {
-                        v.chrome = false;
-                        true
-                    } else {
-                        false
-                    }
-                }) {
-                    KillTimer(hwnd, HIDE);
-                    let mut point = POINT::default();
-                    if with(|a| a.viewer.video().is_some())
-                        && GetCursorPos(&mut point) != 0
-                        && WindowFromPoint(point) == hwnd
-                    {
-                        ScreenToClient(hwnd, &mut point);
-                        with(|a| a.last_pointer = Some((point.x, point.y)));
-                        SetCursor(null_mut());
-                    }
-                    repaint(hwnd);
-                }
-            }
-            WM_KEYDOWN if adjust::key(hwnd, wp as u16) => {}
-            WM_KEYDOWN if access::key(hwnd, wp as u16, lp & (1 << 30) != 0) => {}
             WM_KEYDOWN => {
-                if let Some(cmd) = with(|a| {
-                    let v = &a.viewer;
-                    if let Some(s) = v.video()
-                        && let Some(cmd) = commands::shortcuts::video_key(
-                            wp as u16,
-                            s.speed,
-                            s.skip,
-                            &a.prefs.shortcuts,
-                            &a.prefs.video_keys,
-                        )
-                    {
-                        return Some(cmd);
-                    }
-                    commands::key(
-                        wp as u16,
-                        &a.prefs.shortcuts,
-                        v.view.can_pan() && v.can_interact(),
-                        a.prefs.keep_zoom || v.comparing(),
-                    )
-                }) {
-                    access::clear(hwnd);
-                    if let Click(b @ (Next | Previous)) = cmd {
-                        hold::keydown(hwnd, wp as u16, b, lp & (1 << 30) != 0);
-                    } else if lp & (1 << 30) == 0
-                        || matches!(
-                            cmd,
-                            Click(ZoomIn | ZoomOut)
-                                | Pan(..)
-                                | Video(
-                                    commands::Transport::Volume(_)
-                                        | commands::Transport::Skip(_)
-                                        | commands::Transport::Frame(_)
-                                )
-                        )
-                    {
-                        dispatch(hwnd, cmd);
-                    }
-                } else {
+                if !actions::key_down(hwnd, wp as u16, lp & (1 << 30) != 0) {
                     return DefWindowProcW(hwnd, msg, wp, lp);
                 }
             }
@@ -671,67 +544,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 }
                 return 1;
             }
-            WM_MOUSEWHEEL => {
-                access::clear(hwnd);
-                hold::cancel(hwnd);
-                let delta = (wp >> 16) as i16 as f32 / 120.;
-                let point = local(hwnd, lp);
-                if adjust::wheel(hwnd, point, delta) {
-                    return 0;
-                }
-                if with(|a| a.viewer.scroll_info(point, delta)) {
-                    repaint(hwnd);
-                    return 0;
-                }
-                let navigate = !commands::down(VK_CONTROL)
-                    && (commands::down(VK_SHIFT) || with(|a| a.prefs.wheel));
-                let strip = with(|a| {
-                    let v = &a.viewer;
-                    v.model().on_strip(point.0 / v.scale, point.1 / v.scale)
-                });
-                if !strip && commands::down(VK_CONTROL) && with(|a| a.viewer.video().is_some()) {
-                    with(|a| a.viewer.zoom_video(delta, point));
-                } else if !strip && !navigate && with(|a| a.viewer.video().is_some()) {
-                    dispatch(
-                        hwnd,
-                        Video(commands::Transport::Volume(
-                            (delta * 5.).round().clamp(-100., 100.) as i16,
-                        )),
-                    );
-                } else if strip || navigate {
-                    let count = with(|a| {
-                        a.scroll += delta;
-                        let n = a.scroll.trunc();
-                        a.scroll -= n;
-                        n as isize
-                    });
-                    if count != 0 {
-                        with(|a| {
-                            if strip {
-                                // Preserve each detent while a slow photo is loading.
-                                for _ in 0..count.unsigned_abs() {
-                                    a.viewer.step(-count.signum(), false, Instant::now());
-                                }
-                            } else {
-                                a.viewer.navigate(-count);
-                            }
-                        });
-                        refresh(hwnd);
-                    }
-                } else {
-                    let changed = with(|a| {
-                        if !a.viewer.can_interact() || (delta <= 0. && a.viewer.view.is_fit()) {
-                            return false;
-                        }
-                        let factor = 1. + f32::from(a.prefs.zoom_percent) * 0.01;
-                        a.viewer.zoom(factor.powf(delta), Some(point));
-                        true
-                    });
-                    if changed {
-                        repaint(hwnd);
-                    }
-                }
-            }
+            WM_MOUSEWHEEL => pointer::wheel(hwnd, local(hwnd, lp), (wp >> 16) as i16 as f32 / 120.),
             WM_SETCURSOR
                 if (lp as u16) == HTCLIENT as u16
                     && with(|a| {
@@ -762,76 +575,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 repaint(hwnd);
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
-                access::clear(hwnd);
-                hold::cancel(hwnd);
-                let p = point(lp);
-                let (x, y) = (p.x as f32, p.y as f32);
-                if adjust::press(hwnd, (x, y), msg == WM_LBUTTONDBLCLK) {
-                    return 0;
-                }
-                if msg == WM_LBUTTONDBLCLK && with(|a| a.viewer.hit(x, y) == Some(Rate)) {
-                    adjust::close(hwnd);
-                    dispatch(hwnd, Video(commands::Transport::Rate(100)));
-                    return 0;
-                }
-                if with(|a| {
-                    let v = &a.viewer;
-                    let (dx, dy) = (x / v.scale, y / v.scale);
-                    v.model().on_info(dx, dy) && dx >= v.w - 38. && dy < ui::TITLE_HEIGHT + 40.
-                }) {
-                    dispatch(hwnd, Info);
-                    return 0;
-                }
-                if let Some(delta) = with(|a| {
-                    a.viewer
-                        .model()
-                        .tile_at(x / a.viewer.scale, y / a.viewer.scale)
-                }) {
-                    if delta != 0 && msg == WM_LBUTTONDOWN {
-                        with(|a| a.viewer.navigate(delta));
-                        refresh(hwnd);
-                    }
-                    return 0;
-                }
-                let hit = with(|a| a.viewer.hit(x, y));
-                let canvas_hit = with(|a| {
-                    let v = &a.viewer;
-                    let (_, top, width, height) = v.model().canvas();
-                    x / v.scale < width && (top..top + height).contains(&(y / v.scale))
-                });
-                if hit.is_none()
-                    && canvas_hit
-                    && with(|a| a.viewer.video().is_some() && a.viewer.error.is_none())
-                {
-                    if msg == WM_LBUTTONDBLCLK {
-                        KillTimer(hwnd, VIDEO_CLICK);
-                        dispatch(hwnd, Click(Fullscreen));
-                    } else if with(|a| a.viewer.video().is_some_and(|s| s.zoom > 0.)) {
-                        SetCapture(hwnd);
-                        with(|a| a.viewer.start_video_drag((x, y)));
-                    } else {
-                        SetTimer(hwnd, VIDEO_CLICK, GetDoubleClickTime(), None);
-                    }
-                    return 0;
-                }
-                if msg == WM_LBUTTONDBLCLK && hit.is_none() && canvas_hit {
-                    if with(|a| a.viewer.gallery.is_empty()) {
-                        dispatch(hwnd, Click(Open));
-                    } else {
-                        dispatch(hwnd, Fit);
-                    }
-                } else {
-                    SetCapture(hwnd);
-                    with(|a| {
-                        let v = &mut a.viewer;
-                        v.pressed = hit;
-                        video::slider(v, x, false);
-                        if hit.is_none() && canvas_hit && !v.loading && v.photo.is_some() {
-                            v.drag = Some((x, y));
-                        }
-                    });
-                    repaint(hwnd);
-                }
+                pointer::press(hwnd, point(lp), msg == WM_LBUTTONDBLCLK)
             }
             WM_LBUTTONUP => {
                 let p = point(lp);

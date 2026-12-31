@@ -141,15 +141,10 @@ impl Session {
                 Drag::Slider(i) => {
                     let track = area(h, SLIDER_START, 0, SLIDER_END, 1);
                     let f = &self.rows[*i];
-                    let (a, b) = f.slider.unwrap();
-                    let scale = match f.label {
-                        "Exposure (EV)" => 100.,
-                        "Straighten (°)" | "Gain (dB)" => 10.,
-                        _ => 1.,
-                    };
-                    let value = ((a + (b - a) * fraction(x, track.left, track.right)) * scale)
-                        .round()
-                        / scale;
+                    let value = f
+                        .slider
+                        .unwrap()
+                        .value(fraction(x, track.left, track.right));
                     if self
                         .typing
                         .as_ref()

@@ -89,6 +89,147 @@ pub(super) fn caption_hover(hwnd: HWND, over: bool) {
     }
 }
 
+pub(super) fn wheel(hwnd: HWND, point: (f32, f32), delta: f32) {
+    access::clear(hwnd);
+    hold::cancel(hwnd);
+    if adjust::wheel(hwnd, point, delta) {
+        return;
+    }
+    if with(|a| a.viewer.scroll_info(point, delta)) {
+        repaint(hwnd);
+        return;
+    }
+    let navigate =
+        !commands::down(VK_CONTROL) && (commands::down(VK_SHIFT) || with(|a| a.prefs.wheel));
+    let strip = with(|a| {
+        let v = &a.viewer;
+        v.model().on_strip(point.0 / v.scale, point.1 / v.scale)
+    });
+    if !strip && commands::down(VK_CONTROL) && with(|a| a.viewer.video().is_some()) {
+        with(|a| a.viewer.zoom_video(delta, point));
+    } else if !strip && !navigate && with(|a| a.viewer.video().is_some()) {
+        dispatch(
+            hwnd,
+            Video(commands::Transport::Volume(
+                (delta * 5.).round().clamp(-100., 100.) as i16,
+            )),
+        );
+    } else if strip || navigate {
+        let count = with(|a| {
+            a.scroll += delta;
+            let n = a.scroll.trunc();
+            a.scroll -= n;
+            n as isize
+        });
+        if count != 0 {
+            with(|a| {
+                if strip {
+                    // Preserve each detent while a slow photo is loading.
+                    for _ in 0..count.unsigned_abs() {
+                        a.viewer.step(-count.signum(), false, Instant::now());
+                    }
+                } else {
+                    a.viewer.navigate(-count);
+                }
+            });
+            refresh(hwnd);
+        }
+    } else {
+        let changed = with(|a| {
+            if !a.viewer.can_interact() || (delta <= 0. && a.viewer.view.is_fit()) {
+                return false;
+            }
+            let factor = 1. + f32::from(a.prefs.zoom_percent) * 0.01;
+            a.viewer.zoom(factor.powf(delta), Some(point));
+            true
+        });
+        if changed {
+            repaint(hwnd);
+        }
+    }
+}
+
+pub(super) fn press(hwnd: HWND, p: POINT, double: bool) {
+    // Capture and timer changes belong to this window and run outside App borrows.
+    access::clear(hwnd);
+    hold::cancel(hwnd);
+    let (x, y) = (p.x as f32, p.y as f32);
+    if adjust::press(hwnd, (x, y), double) {
+        return;
+    }
+    if double && with(|a| a.viewer.hit(x, y) == Some(Rate)) {
+        adjust::close(hwnd);
+        dispatch(hwnd, Video(commands::Transport::Rate(100)));
+        return;
+    }
+    if with(|a| {
+        let v = &a.viewer;
+        let (dx, dy) = (x / v.scale, y / v.scale);
+        v.model().on_info(dx, dy) && dx >= v.w - 38. && dy < ui::TITLE_HEIGHT + 40.
+    }) {
+        dispatch(hwnd, Info);
+        return;
+    }
+    if let Some(delta) = with(|a| {
+        a.viewer
+            .model()
+            .tile_at(x / a.viewer.scale, y / a.viewer.scale)
+    }) {
+        if delta != 0 && !double {
+            with(|a| a.viewer.navigate(delta));
+            refresh(hwnd);
+        }
+        return;
+    }
+    let hit = with(|a| a.viewer.hit(x, y));
+    let canvas_hit = with(|a| {
+        let v = &a.viewer;
+        let (_, top, width, height) = v.model().canvas();
+        x / v.scale < width && (top..top + height).contains(&(y / v.scale))
+    });
+    if hit.is_none()
+        && canvas_hit
+        && with(|a| a.viewer.video().is_some() && a.viewer.error.is_none())
+    {
+        if double {
+            unsafe {
+                KillTimer(hwnd, VIDEO_CLICK);
+            }
+            dispatch(hwnd, Click(Fullscreen));
+        } else if with(|a| a.viewer.video().is_some_and(|s| s.zoom > 0.)) {
+            unsafe {
+                SetCapture(hwnd);
+            }
+            with(|a| a.viewer.start_video_drag((x, y)));
+        } else {
+            unsafe {
+                SetTimer(hwnd, VIDEO_CLICK, GetDoubleClickTime(), None);
+            }
+        }
+        return;
+    }
+    if double && hit.is_none() && canvas_hit {
+        if with(|a| a.viewer.gallery.is_empty()) {
+            dispatch(hwnd, Click(Open));
+        } else {
+            dispatch(hwnd, Fit);
+        }
+    } else {
+        unsafe {
+            SetCapture(hwnd);
+        }
+        with(|a| {
+            let v = &mut a.viewer;
+            v.pressed = hit;
+            video::slider(v, x, false);
+            if hit.is_none() && canvas_hit && !v.loading && v.photo.is_some() {
+                v.drag = Some((x, y));
+            }
+        });
+        repaint(hwnd);
+    }
+}
+
 fn finish_press(v: &mut Viewer, (x, y): (f32, f32)) -> Option<ui::Button> {
     v.drag = None;
     let pressed = v.pressed.take()?;

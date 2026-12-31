@@ -44,6 +44,26 @@ pub(super) fn select(h: HWND, id: i32, active: bool) {
     }
 }
 
+pub(super) enum Toggle {
+    Crop,
+    Compare,
+    Preview,
+    Cancel,
+}
+
+impl Toggle {
+    pub(super) fn set(self, h: HWND, active: bool) {
+        let (id, on, off) = match self {
+            Self::Crop => (APPLY_CROP, "Apply crop", "Edit crop"),
+            Self::Compare => (COMPARE, "Show edits", "Original"),
+            Self::Preview => (SAMPLE, "Stop preview", "Play preview"),
+            Self::Cancel => (IDCANCEL, "Cancel", "Close"),
+        };
+        select(h, id, active);
+        set(h, id, if active { on } else { off });
+    }
+}
+
 pub(super) fn icon(c: &Canvas, dc: HDC, r: RECT, glyph: u16, ink: u32, size: i32) {
     // SAFETY: the short-lived font is deselected before deletion.
     unsafe {
@@ -64,7 +84,7 @@ pub(super) fn icon(c: &Canvas, dc: HDC, r: RECT, glyph: u16, ink: u32, size: i32
         }
     }
 }
-pub(super) fn draw(parent: HWND, item: &DRAWITEMSTRUCT) -> bool {
+pub(super) fn draw(parent: HWND, kind: Kind, dark: bool, item: &DRAWITEMSTRUCT) -> bool {
     if item.CtlType != ODT_BUTTON {
         return false;
     }
@@ -75,13 +95,7 @@ pub(super) fn draw(parent: HWND, item: &DRAWITEMSTRUCT) -> bool {
     let r = item.rcItem;
     // SAFETY: synchronous owner draw for a live editor button. The selected
     // tool is stored on its button so re-entrant draws need no session borrow.
-    let (dark, over, active) = unsafe {
-        (
-            SendDlgItemMessageW(parent, settings::DARK, BM_GETCHECK, 0, 0) != 0,
-            paint::hovered(h),
-            GetWindowLongPtrW(h, GWLP_USERDATA) != 0,
-        )
-    };
+    let (over, active) = unsafe { (paint::hovered(h), GetWindowLongPtrW(h, GWLP_USERDATA) != 0) };
     let p = paint::colors(dark);
     if id == SWATCH {
         // SAFETY: the editor stored an RGB integer with this button.
@@ -103,21 +117,19 @@ pub(super) fn draw(parent: HWND, item: &DRAWITEMSTRUCT) -> bool {
     let state = paint::Interaction::new(enabled, item.itemState & ODS_SELECTED != 0, over);
     let over = state == paint::Interaction::Hover;
     let focused = item.itemState & ODS_FOCUS != 0 && item.itemState & ODS_NOFOCUSRECT == 0;
-    let tool = (TAB..TAB + 6).contains(&id);
-    let name = text(parent, id);
+    let tool = Page::pages(kind).get(id.wrapping_sub(TAB) as usize);
     let sheet = if matches!(id, EXTRA | EXTRA2) {
         p.panel
     } else {
         p.title
     };
-    let highlighted =
-        active || id == COMPARE && name == "Show edits" || id == SAMPLE && name == "Stop preview";
-    let primary = (id == IDOK || id == APPLY_CROP && name == "Apply crop") && enabled;
+    let highlighted = active && matches!(id, COMPARE | SAMPLE);
+    let primary = (id == IDOK || id == APPLY_CROP && active) && enabled;
     c.panel(r, 0, sheet, sheet);
     let ink = if primary {
         c.primary(r, p, state, focused);
         p.on_accent
-    } else if tool {
+    } else if tool.is_some() {
         let color = c.navigation(r, p, state, active, focused);
         if enabled && !active && !over && state == paint::Interaction::Rest {
             p.muted
@@ -130,23 +142,23 @@ pub(super) fn draw(parent: HWND, item: &DRAWITEMSTRUCT) -> bool {
         c.action(r, p, state, focused, highlighted)
     };
     if id == IDCANCEL {
-        if name == "Cancel" {
+        if active {
             icon(&c, dc, r, 0xe71a, p.warning, 16)
         } else {
             c.mark(r.right / 2, r.bottom / 2, ink, paint::Mark::Close)
         }
         return true;
     }
-    if tool {
-        let (glyph, label) = match name.as_str() {
-            "Adjust" => (0xe9e9, "Adjust"),
-            "Crop & size" => (0xe7a8, "Crop"),
-            "Markup" => (0xe70f, "Markup"),
-            "Trim & sound" => (0xe8c6, "Trim"),
-            "Tags & art" => (0xe8ec, "Tags"),
-            "Export" => (0xe896, "Output"),
-            "Advanced" => (0xe713, "Advanced"),
-            _ => (0xe8f1, "Presets"),
+    if let Some(page) = tool {
+        let (glyph, label) = match page {
+            Page::Adjust => (0xe9e9, "Adjust"),
+            Page::Transform => (0xe7a8, "Crop"),
+            Page::Markup => (0xe70f, "Markup"),
+            Page::Trim => (0xe8c6, "Trim"),
+            Page::Tags => (0xe8ec, "Tags"),
+            Page::Export => (0xe896, "Output"),
+            Page::Advanced => (0xe713, "Advanced"),
+            Page::Presets => (0xe8f1, "Presets"),
         };
         let split = r.bottom * 56 / 100;
         icon(
@@ -175,7 +187,7 @@ pub(super) fn draw(parent: HWND, item: &DRAWITEMSTRUCT) -> bool {
         return true;
     }
     let glyph = match id {
-        APPLY_CROP if name == "Apply crop" => 0xe73e,
+        APPLY_CROP if active => 0xe73e,
         APPLY_CROP => 0xe7a8,
         UNDO => 0xe7a7,
         REDO => 0xe7a6,
@@ -183,11 +195,12 @@ pub(super) fn draw(parent: HWND, item: &DRAWITEMSTRUCT) -> bool {
         SAVE => 0xe74e,
         IDOK => 0xe896,
         COMPARE => 0xe7b3,
-        SAMPLE if name == "Test compression" => 0xe721,
-        SAMPLE if name == "Stop preview" => 0xe71a,
+        SAMPLE if kind == Kind::Photo => 0xe721,
+        SAMPLE if active => 0xe71a,
         SAMPLE => 0xe768,
         _ => 0,
     };
+    let name = text(parent, id);
     let mut label_rect = r;
     if glyph != 0 {
         let mut size = Default::default();

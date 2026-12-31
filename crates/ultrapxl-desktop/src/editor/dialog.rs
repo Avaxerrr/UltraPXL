@@ -1,18 +1,16 @@
 //! Native editor session. The owning viewer stays alive behind the dialog.
 //! All decoder work and encoder launches run off the window thread.
 use super::{
-    fields::{Form, Page, Row},
+    fields::{Field, Form, Page, Row},
     worker::{Done, Task, Worker},
     *,
 };
 use crate::{
     runtime,
-    settings::{
-        self, CLOSE,
-        layout::{BUTTON, COMBO, EDIT, STATIC, Template},
-        paint::{self, Canvas, area},
-    },
     shell::{self, wide},
+    ui::dialog::{
+        self as paint, BUTTON, CLOSE, COMBO, Canvas, EDIT, Face, STATIC, Template, Theme, area,
+    },
 };
 use std::{
     cell::RefCell,
@@ -99,7 +97,6 @@ fn font_points(width: i32, height: i32) -> u16 {
 fn template(kind: Kind, points: u16) -> Vec<u32> {
     let mut t = Template::new("UltraPXL Quick Edit", W, H, WS_EX_COMPOSITED);
     t.point_size(points);
-    t.item(settings::DARK, BUTTON, BS_CHECKBOX as u32, [0, 0, 0, 0], "");
     let button = WS_TABSTOP | BS_OWNERDRAW as u32;
     for (i, page) in Page::pages(kind).iter().enumerate() {
         t.item(
@@ -249,6 +246,23 @@ fn visible(h: HWND, id: i32, on: bool) {
     }
 }
 
+// Owner-draw notifications can re-enter during an edit. The kind and theme
+// stay fixed for the lifetime of this dialog and require no session borrow.
+struct Dialog {
+    kind: Kind,
+    dark: bool,
+    session: RefCell<Session>,
+}
+impl Dialog {
+    fn new(session: Session) -> Self {
+        Self {
+            kind: session.s.kind,
+            dark: session.dark,
+            session: RefCell::new(session),
+        }
+    }
+}
+
 pub(crate) fn show(owner: HWND, mut s: Selection, mut path: Option<PathBuf>, dark: bool) {
     if let Some(p) = &mut path {
         *p = std::path::absolute(&*p).unwrap_or_else(|_| p.clone());
@@ -279,7 +293,7 @@ pub(crate) fn show(owner: HWND, mut s: Selection, mut path: Option<PathBuf>, dar
     s.path = std::path::absolute(&s.path).unwrap_or(s.path);
     let k = s.kind;
     let state = match Session::new(s, path, dark) {
-        Ok(session) => RefCell::new(session),
+        Ok(session) => Dialog::new(session),
         Err(e) => {
             shell::warn(owner, &e);
             return;
@@ -329,7 +343,7 @@ pub(crate) fn show(owner: HWND, mut s: Selection, mut path: Option<PathBuf>, dar
         }
         ShowWindow(h, SW_SHOW);
         let mut msg = MSG::default();
-        while IsWindow(h) != 0 && !state.borrow().done {
+        while IsWindow(h) != 0 && !state.session.borrow().done {
             if GetMessageW(&mut msg, null_mut(), 0, 0) <= 0 {
                 PostQuitMessage(msg.wParam as i32);
                 break;
@@ -344,20 +358,20 @@ pub(crate) fn show(owner: HWND, mut s: Selection, mut path: Option<PathBuf>, dar
                     && !(INPUT..INPUT + ROWS as i32).contains(&GetDlgCtrlID(msg.hwnd))
                 {
                     if msg.message == WM_KEYDOWN {
-                        state.borrow_mut().step(key == VK_OEM_PERIOD)
+                        state.session.borrow_mut().step(key == VK_OEM_PERIOD)
                     }
                     continue;
                 }
-                if key == VK_ESCAPE && matches!(state.borrow().drag, Some(Drag::Crop(_))) {
+                if key == VK_ESCAPE && matches!(state.session.borrow().drag, Some(Drag::Crop(_))) {
                     if msg.message == WM_KEYDOWN {
-                        state.borrow_mut().pointer(WM_CAPTURECHANGED, 0, 0);
+                        state.session.borrow_mut().pointer(WM_CAPTURECHANGED, 0, 0);
                     }
                     continue;
                 }
                 let action = match key {
                     VK_RETURN
                         if !ctrl
-                            && state.borrow().framing
+                            && state.session.borrow().framing
                             && (msg.hwnd == h
                                 || (INPUT..INPUT + ROWS as i32)
                                     .contains(&GetDlgCtrlID(msg.hwnd))) =>
@@ -380,12 +394,15 @@ pub(crate) fn show(owner: HWND, mut s: Selection, mut path: Option<PathBuf>, dar
                 }
                 if key == VK_SPACE
                     && !(INPUT..=SWATCH).contains(&GetDlgCtrlID(msg.hwnd))
-                    && state.borrow().s.kind != Kind::Audio
+                    && state.kind != Kind::Audio
                     && !ctrl
                     && !shift
                 {
                     if msg.lParam & (1 << 30) == 0 || msg.message == WM_KEYUP {
-                        state.borrow_mut().compare(msg.message == WM_KEYDOWN)
+                        state
+                            .session
+                            .borrow_mut()
+                            .compare(msg.message == WM_KEYDOWN)
                     }
                     continue;
                 }
@@ -395,7 +412,7 @@ pub(crate) fn show(owner: HWND, mut s: Selection, mut path: Option<PathBuf>, dar
                 DispatchMessageW(&msg);
             }
         }
-        state.borrow_mut().stop_sample();
+        state.session.borrow_mut().stop_sample();
         if owner.is_null() {
             crate::window::instances::editor_group(h, false);
         } else {
@@ -415,8 +432,9 @@ unsafe extern "system" fn callback(h: HWND, msg: u32, wp: usize, lp: isize) -> i
         if msg == WM_INITDIALOG {
             SetWindowLongPtrW(h, GWLP_USERDATA, lp);
         }
-        let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<Session>;
-        let Some(cell) = ptr.as_ref() else { return 0 };
+        let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const Dialog;
+        let Some(dialog) = ptr.as_ref() else { return 0 };
+        let cell = &dialog.session;
         // Native controls can synchronously request an erase while a slider
         // or timeline update holds the session. Never let DefDlgProc clear
         // the last frame. Only WM_PAINT presents a new one.
@@ -441,14 +459,13 @@ unsafe extern "system" fn callback(h: HWND, msg: u32, wp: usize, lp: isize) -> i
             }
             return 1;
         }
-        if msg == WM_DRAWITEM
-            && lp != 0
-            && buttons::draw(
-                h,
-                &*(lp as *const windows_sys::Win32::UI::Controls::DRAWITEMSTRUCT),
-            )
-        {
-            return 1;
+        if msg == WM_DRAWITEM && lp != 0 {
+            let item = &*(lp as *const windows_sys::Win32::UI::Controls::DRAWITEMSTRUCT);
+            return if buttons::draw(h, dialog.kind, dialog.dark, item) {
+                1
+            } else {
+                paint::draw_item(item, dialog.dark, None)
+            };
         }
         if msg == WM_NCHITTEST {
             let mut pt = windows_sys::Win32::Foundation::POINT {
@@ -467,9 +484,18 @@ unsafe extern "system" fn callback(h: HWND, msg: u32, wp: usize, lp: isize) -> i
         }
         if matches!(
             msg,
-            WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX | WM_CTLCOLORSTATIC | WM_DRAWITEM
+            WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX | WM_CTLCOLORSTATIC
         ) {
-            return paint::dialog(h, msg, wp, lp);
+            let p = paint::colors(dialog.dark);
+            return paint::control_colors(
+                wp as HDC,
+                p.text,
+                if msg == WM_CTLCOLOREDIT {
+                    p.title
+                } else {
+                    p.panel
+                },
+            );
         }
         let Ok(mut d) = cell.try_borrow_mut() else {
             return 0;
@@ -477,7 +503,6 @@ unsafe extern "system" fn callback(h: HWND, msg: u32, wp: usize, lp: isize) -> i
         let result = match msg {
             WM_INITDIALOG => {
                 d.h = h;
-                SendDlgItemMessageW(h, settings::DARK, BM_SETCHECK, d.dark as usize, 0);
                 paint::round_window(h);
                 for id in [
                     UNDO, REDO, RESET, COMPARE, SAMPLE, SAVE, SAVE_AS, EXTRA, EXTRA2, IDOK,
@@ -490,8 +515,15 @@ unsafe extern "system" fn callback(h: HWND, msg: u32, wp: usize, lp: isize) -> i
                 }
                 for i in 0..ROWS as i32 {
                     SendDlgItemMessageW(h, INPUT + i, EM_SETLIMITTEXT, 256, 0);
-                    paint::editor_choice(h, CHOICE + i, d.dark);
-                    paint::editor_switch(h, SWITCH + i, d.dark);
+                    let combo = GetDlgItem(h, CHOICE + i);
+                    paint::dropdown::init(combo, d.dark);
+                    paint::dropdown::size(combo, area(h, 0, 0, 0, 14).bottom);
+                    paint::attach(combo, &Face::Choice, Theme::Fixed(d.dark));
+                    paint::attach(
+                        GetDlgItem(h, SWITCH + i),
+                        &Face::Switch,
+                        Theme::Fixed(d.dark),
+                    );
                 }
                 visible(h, SCREEN, false);
                 visible(h, COMPARE, d.s.kind != Kind::Audio);
@@ -619,6 +651,18 @@ impl Session {
             self.remember(before)
         }
     }
+    fn sync_switch(&self, index: usize, field: &Row) {
+        // SAFETY: the child is a native checkbox owned by this dialog.
+        unsafe {
+            SendDlgItemMessageW(
+                self.h,
+                SWITCH + index as i32,
+                BM_SETCHECK,
+                usize::from(field.value == "Yes"),
+                0,
+            );
+        }
+    }
     fn rebuild(&mut self) {
         self.invalid = None;
         self.rows = self
@@ -639,16 +683,7 @@ impl Session {
             if let Some(field) = row {
                 if switch {
                     set(h, SWITCH + i, field.label);
-                    // SAFETY: the child is a native checkbox owned by this dialog.
-                    unsafe {
-                        SendDlgItemMessageW(
-                            h,
-                            SWITCH + i,
-                            BM_SETCHECK,
-                            usize::from(field.value == "Yes"),
-                            0,
-                        );
-                    }
+                    self.sync_switch(i as usize, field);
                 } else if combo {
                     // SAFETY: the native list synchronously copies each option.
                     unsafe {
@@ -721,15 +756,7 @@ impl Session {
             visible(h, SWATCH, false);
         }
         visible(h, APPLY_CROP, self.page == Page::Transform);
-        set(
-            h,
-            APPLY_CROP,
-            if self.framing {
-                "Apply crop"
-            } else {
-                "Edit crop"
-            },
-        );
+        buttons::Toggle::Crop.set(h, self.framing);
         let (first, second) = match self.page {
             Page::Adjust => (
                 "Reset adjustments",
@@ -759,8 +786,31 @@ impl Session {
         visible(h, EXTRA2, !second.is_empty());
         self.invalidate()
     }
+    /// Preserve the caret and any partial text in the field being edited.
+    fn sync_dependents(&self, edited: usize, previous: &[Row]) {
+        for (index, row) in self.rows.iter().enumerate() {
+            if index == edited
+                || previous
+                    .get(index)
+                    .is_some_and(|old| old.value == row.value)
+            {
+                continue;
+            }
+            if row.is_switch() {
+                self.sync_switch(index, row);
+            } else if row.options.is_empty() {
+                set(self.h, INPUT + index as i32, &row.value);
+            } else if let Some(choice) = row.options.iter().position(|v| v == &row.value) {
+                // SAFETY: only the selected value changed in this existing native list.
+                unsafe {
+                    SendDlgItemMessageW(self.h, CHOICE + index as i32, CB_SETCURSEL, choice, 0);
+                }
+            }
+        }
+    }
     fn change(&mut self, i: usize, v: &str, combo: bool) {
-        if self.page == Page::Trim && i == 0 {
+        let field = self.rows.get(i).map(|row| row.field);
+        if field == Some(Field::Playhead) {
             self.stop_sample();
         }
         if let Some(other) = self.invalid.filter(|x| *x != i)
@@ -804,7 +854,7 @@ impl Session {
             || next.at != self.form.at
             || (self.s.kind == Kind::Photo && next.r.output != self.form.r.output);
         self.form = next;
-        self.rows = rows;
+        let previous = std::mem::replace(&mut self.rows, rows);
         if let Some(color) = self.rows.get(i).and_then(Row::color) {
             // SAFETY: refresh only the swatch during text entry.
             unsafe {
@@ -816,29 +866,10 @@ impl Session {
         if combo {
             self.commit();
             self.rebuild()
-        } else if self.page == Page::Transform {
-            for (idx, f) in self.rows.iter().enumerate() {
-                if i != idx
-                    && matches!(
-                        f.label,
-                        "Width (px)"
-                            | "Height (px)"
-                            | "Resize (%)"
-                            | "Crop width (px)"
-                            | "Crop height (px)"
-                    )
-                {
-                    set(self.h, INPUT + idx as i32, &f.value)
-                }
-            }
+        } else if matches!(self.page, Page::Transform | Page::Export) {
+            self.sync_dependents(i, &previous);
         }
-        if self.page == Page::Export && !combo && self.form.r.output.mode == "custom" {
-            // SAFETY: keep the quality preset label in sync during text entry.
-            unsafe {
-                SendDlgItemMessageW(self.h, CHOICE + 1, CB_SETCURSEL, 5, 0);
-            }
-        }
-        if changed && !(self.framing && (self.form.precise || i == 0)) {
+        if changed && !(self.framing && (self.form.precise || field == Some(Field::CropRatio))) {
             if self.compare {
                 self.compare(false)
             }
@@ -1007,7 +1038,7 @@ impl Session {
 fn editor_keeps_its_surface_during_native_control_updates() {
     let _drawing = paint::Smoothing::start();
     let template = template(Kind::Photo, 9);
-    let state = RefCell::new(Session::new(Selection::default(), None, true).unwrap());
+    let state = Dialog::new(Session::new(Selection::default(), None, true).unwrap());
     // SAFETY: a hidden dialog with a private DC, no message pump or user input.
     // Nested background erases are synchronous while controls update.
     unsafe {
@@ -1027,7 +1058,7 @@ fn editor_keeps_its_surface_during_native_control_updates() {
         let ink = 0x00813042;
         SetPixel(dc, 15, 15, ink);
         {
-            let _updating = state.borrow_mut();
+            let _updating = state.session.borrow_mut();
             SendMessageW(h, WM_ERASEBKGND, dc as usize, 0);
         }
         let during = GetPixel(dc, 15, 15);
@@ -1039,8 +1070,8 @@ fn editor_keeps_its_surface_during_native_control_updates() {
             right: 25,
             bottom: 25,
         };
-        state.borrow_mut().present(dc, dirty);
-        let buffered = state.borrow().surface.is_some();
+        state.session.borrow_mut().present(dc, dirty);
+        let buffered = state.session.borrow().surface.is_some();
         let after = GetPixel(dc, 15, 15);
         let outside = GetPixel(dc, 30, 30);
         SendMessageW(h, WM_PRINTCLIENT, dc as usize, PRF_CLIENT as isize);
@@ -1078,7 +1109,7 @@ fn native_editor_layout_keeps_actions_and_controls_reachable() {
             )
             .unwrap();
             session.s.dim = (1200, 800);
-            let state = RefCell::new(session);
+            let state = Dialog::new(session);
             // SAFETY: all messages are synchronous. No user input or message
             // pump is needed to measure a native child or drive the editor.
             unsafe {
@@ -1090,7 +1121,7 @@ fn native_editor_layout_keeps_actions_and_controls_reachable() {
                     (&raw const state) as isize,
                 );
                 assert!(!h.is_null());
-                state.borrow_mut().state = State::Idle;
+                state.session.borrow_mut().state = State::Idle;
                 let mut window = RECT::default();
                 GetWindowRect(h, &mut window);
                 let hit = |x: u16, y: u16| {
@@ -1103,14 +1134,12 @@ fn native_editor_layout_keeps_actions_and_controls_reachable() {
                 assert_ne!(hit(590, 14), HTCAPTION as isize);
                 for (i, &page) in Page::pages(kind).iter().enumerate() {
                     SendMessageW(h, WM_COMMAND, (TAB + i as i32) as usize, 0);
-                    assert_eq!(state.borrow().page, page);
+                    assert_eq!(state.session.borrow().page, page);
                     let mut boxes: Vec<(i32, RECT)> = vec![];
                     let mut child = GetWindow(h, GW_CHILD);
                     while !child.is_null() {
                         let id = GetDlgCtrlID(child);
-                        if id != settings::DARK
-                            && GetWindowLongW(child, GWL_STYLE) as u32 & WS_VISIBLE != 0
-                        {
+                        if GetWindowLongW(child, GWL_STYLE) as u32 & WS_VISIBLE != 0 {
                             let mut r = RECT::default();
                             GetWindowRect(child, &mut r);
                             assert!(
@@ -1134,10 +1163,10 @@ fn native_editor_layout_keeps_actions_and_controls_reachable() {
                         child = GetWindow(child, GW_HWNDNEXT);
                     }
                     if page == Page::Trim {
-                        let bar = state.borrow().timeline();
+                        let bar = state.session.borrow().timeline();
                         let x = (bar.left + bar.right) / 2;
                         let y = (bar.top + bar.bottom) / 2;
-                        let mut d = state.borrow_mut();
+                        let mut d = state.session.borrow_mut();
                         d.pointer(WM_LBUTTONDOWN, x, y);
                         d.pointer(WM_LBUTTONUP, x, y);
                         assert!((d.form.at - 10.).abs() < 0.1);
@@ -1151,5 +1180,68 @@ fn native_editor_layout_keeps_actions_and_controls_reachable() {
                 DestroyWindow(h);
             }
         }
+    }
+}
+
+#[test]
+fn linked_resize_keeps_native_fields_and_recipe_in_sync() {
+    let template = template(Kind::Photo, 9);
+    let mut session = Session::new(Selection::default(), None, true).unwrap();
+    session.s.dim = (1200, 800);
+    session.form.dim = session.s.dim;
+    let state = Dialog::new(session);
+    // SAFETY: synchronous notifications on a hidden dialog. No message pump
+    // or export is needed to inspect the actual native edits.
+    unsafe {
+        let h = CreateDialogIndirectParamW(
+            GetModuleHandleW(null_mut()),
+            template.as_ptr().cast(),
+            null_mut(),
+            Some(callback),
+            (&raw const state) as isize,
+        );
+        assert!(!h.is_null());
+        state.session.borrow_mut().state = State::Idle;
+        SendMessageW(h, WM_COMMAND, (TAB + 1) as usize, 0);
+        let index = |field| {
+            state
+                .session
+                .borrow()
+                .rows
+                .iter()
+                .position(|r| r.field == field)
+                .unwrap() as i32
+        };
+        let width = INPUT + index(Field::Width);
+        let height = INPUT + index(Field::Height);
+        let resize = INPUT + index(Field::Resize);
+        let lock = SWITCH + index(Field::Lock);
+        let check = |w: u32, ht: u32, pct: &str| {
+            let s = state.session.borrow();
+            assert_eq!((s.form.r.edits.width, s.form.r.edits.height), (w, ht));
+            assert_eq!(text(h, width), w.to_string());
+            assert_eq!(text(h, height), ht.to_string());
+            assert_eq!(text(h, resize), pct);
+            assert!(s.form.linked);
+            assert_ne!(SendDlgItemMessageW(h, lock, BM_GETCHECK, 0, 0), 0);
+        };
+        set(h, resize, "50");
+        check(600, 0, "50");
+        set(h, width, "300");
+        check(300, 0, "25");
+        set(h, height, "400");
+        check(0, 400, "50");
+        set(h, width, "600");
+        check(600, 0, "50");
+        // Simulate the native auto-checkbox notification while the dialog is hidden.
+        SendDlgItemMessageW(h, lock, BM_SETCHECK, 0, 0);
+        SendMessageW(h, WM_COMMAND, lock as usize, GetDlgItem(h, lock) as isize);
+        assert!(!state.session.borrow().form.linked);
+        set(h, height, "250");
+        assert_eq!(text(h, width), "600");
+        assert_eq!(text(h, height), "250");
+        set(h, resize, "100");
+        check(0, 0, "100");
+        DestroyWindow(h);
     }
 }

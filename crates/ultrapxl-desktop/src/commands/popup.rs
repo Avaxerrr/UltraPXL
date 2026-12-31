@@ -1,8 +1,8 @@
 //! The system owns menu tracking, keyboard navigation, cancellation and
 //! accessibility. Customize only the rows, leaving their native strings intact.
 use crate::{
-    settings::paint::{Canvas, Mark, Smoothing, bgr, round_window, shortcut_columns},
     ui::Palette,
+    ui::dialog::{Canvas, Mark, Smoothing, bgr, round_window, shortcut_columns},
 };
 use windows_sys::Win32::{
     Foundation::{HWND, RECT, SIZE},

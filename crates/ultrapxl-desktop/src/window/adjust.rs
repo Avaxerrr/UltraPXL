@@ -3,8 +3,8 @@
 use super::*;
 use crate::{
     commands::Transport as Action,
-    settings::paint::{Canvas, Interaction},
     ui::adjustment::{Bounds, Kind, Part},
+    ui::dialog::{Canvas, Interaction},
 };
 use windows_sys::Win32::{System::SystemServices::SS_OWNERDRAW, UI::Controls::DRAWITEMSTRUCT};
 

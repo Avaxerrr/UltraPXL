@@ -207,12 +207,13 @@ pub(crate) fn shortcut_columns(label: &mut RECT, width: i32, gap: i32) -> RECT {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Face {
-    Navigation(bool),
-    Switch(bool),
+pub(crate) enum Face {
+    Navigation,
+    Switch,
     Primary,
     Secondary,
     Button,
+    FrameButton,
     Choice,
     Close,
 }
@@ -253,7 +254,7 @@ pub(super) struct Widget<'a> {
     pub interaction: Interaction,
     pub focus: bool,
     pub hide_mnemonic: bool,
-    pub frame: bool,
+    pub checked: bool,
 }
 
 impl Widget<'_> {
@@ -263,15 +264,22 @@ impl Widget<'_> {
         let focus = self.focus && enabled;
         let over = self.interaction == Interaction::Hover;
         let pressed = self.interaction == Interaction::Pressed;
-        let sheet = if self.frame { p.title } else { p.panel };
+        let sheet = match self.face {
+            Face::Navigation
+            | Face::Primary
+            | Face::Secondary
+            | Face::Close
+            | Face::FrameButton => p.title,
+            _ => p.panel,
+        };
         c.panel(rect, 0, sheet, sheet);
         let bg = self.interaction.fill(p, sheet);
         let ink = p.on_surface(bg, p.text);
         let label = self.label;
         let mut flags = if self.hide_mnemonic { DT_HIDEPREFIX } else { 0 };
         match self.face {
-            Face::Navigation(selected) => {
-                let ink = c.navigation(rect, p, self.interaction, selected, focus);
+            Face::Navigation => {
+                let ink = c.navigation(rect, p, self.interaction, self.checked, focus);
                 rect.left += c.px(16);
                 c.text(label, rect, ink, flags | DT_END_ELLIPSIS);
                 return;
@@ -296,7 +304,7 @@ impl Widget<'_> {
                 c.text(label, rect, ink, flags | DT_CENTER);
                 return;
             }
-            Face::Button | Face::Choice => {
+            Face::Button | Face::FrameButton | Face::Choice => {
                 let list = matches!(self.face, Face::Choice);
                 let fill = if over || pressed { bg } else { p.title };
                 c.panel(
@@ -321,7 +329,8 @@ impl Widget<'_> {
                     flags |= DT_CENTER;
                 }
             }
-            Face::Switch(on) => {
+            Face::Switch => {
+                let on = self.checked;
                 c.panel(rect, CONTROL_RADIUS, bg, if focus { p.accent } else { bg });
                 let left = c.px(7);
                 let track = RECT {

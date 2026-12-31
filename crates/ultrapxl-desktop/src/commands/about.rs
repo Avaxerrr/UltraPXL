@@ -3,12 +3,8 @@
 //! with the worker.
 use crate::{
     runtime::updates::{self, Status},
-    settings::{
-        CLOSE, REPORT,
-        layout::{BUTTON, STATIC, Template},
-        paint::{self, Canvas, Mark, area, bgr},
-    },
     shell::{self, wide},
+    ui::dialog::{self as paint, BUTTON, CLOSE, Canvas, Mark, STATIC, Template, area, bgr},
 };
 use std::{
     cell::RefCell,
@@ -36,6 +32,7 @@ const NAME: i32 = 201;
 const BUILD: i32 = 202;
 const STATUS: i32 = 203;
 const DETAIL: i32 = 204;
+const REPORT: i32 = 148;
 const RELEASES: i32 = 205;
 const PROFILE: i32 = 206;
 const AUTO: i32 = 207;

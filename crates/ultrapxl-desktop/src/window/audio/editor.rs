@@ -5,12 +5,8 @@ use super::{
     HWND, shell, with,
 };
 use crate::{
-    settings::{
-        CLOSE,
-        layout::{BUTTON, EDIT, STATIC, Template},
-        paint,
-    },
     ui::adjustment::Kind,
+    ui::dialog::{self as paint, BUTTON, CLOSE, EDIT, STATIC, Template},
 };
 use std::{cell::RefCell, ptr::null};
 use windows_sys::Win32::{

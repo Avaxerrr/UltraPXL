@@ -4,6 +4,10 @@
 
 The repository history groups 0.1.2 through 0.1.4 in one commit.
 
+## Unreleased
+
+- Keep Quick Edit’s width, height and proportions lock in sync when resizing photos and videos. Switching between width and height now clears the previous dimension to show automatic sizing.
+
 ## 0.3.0
 
 - Keep right-click menu shortcuts in a separate column and use consistent focus and selection styles across Settings, Quick Edit and playback dialogs.

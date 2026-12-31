@@ -247,19 +247,32 @@ pub(crate) fn is_project(path: &Path) -> bool {
 
 const PHOTOS: &[&str] = &["png", "jpg", "webp", "tif", "bmp", "avif", "jxl"];
 const AUDIO: &[&str] = &["flac", "wav", "mp3", "m4a", "aac", "opus", "ogg", "aiff"];
-const VIDEO: &[&str] = &["mp4", "mkv", "mov", "webm", "gif", "webp", "png"];
+const VIDEO: &[&str] = &["mp4", "mkv", "mov", "webm"];
+const FRAME_FORMATS: &[&str] = &["gif", "webp", "png"];
+
+// "auto" is the editor default. Remaining entries are explicit encoders,
+// independent of the wider set of codecs a container can copy unchanged.
+fn codecs(fmt: &str) -> &'static [&'static str] {
+    match fmt {
+        "mp4" => &["auto", "h264", "hevc", "av1"],
+        "mkv" => &["auto", "h264", "hevc", "av1", "vp9", "ffv1"],
+        "mov" => &["auto", "h264", "hevc", "prores"],
+        "webm" => &["auto", "vp9", "av1"],
+        "m4a" => &["auto", "aac", "alac"],
+        "wav" | "aiff" => &["auto", "pcm", "float"],
+        _ => &["auto"],
+    }
+}
 const MODES: &[&str] = &[
     "auto", "lossless", "high", "balanced", "small", "custom", "copy",
 ];
 fn formats(kind: Kind) -> impl Iterator<Item = &'static str> {
-    let ext = match kind {
-        Kind::Photo => PHOTOS,
-        Kind::Video => VIDEO,
-        Kind::Audio => AUDIO,
+    let groups: &[&[&str]] = match kind {
+        Kind::Photo => &[PHOTOS],
+        Kind::Video => &[VIDEO, FRAME_FORMATS, AUDIO],
+        Kind::Audio => &[AUDIO],
     };
-    ext.iter()
-        .chain(if kind == Kind::Video { AUDIO } else { &[] })
-        .copied()
+    groups.iter().flat_map(|group| group.iter().copied())
 }
 fn recommended(kind: Kind, src: &Path) -> Output {
     let input = src
@@ -293,7 +306,7 @@ impl Recipe {
         let o = &self.output;
         if !formats(kind).any(|v| v == o.format)
             || !MODES.contains(&o.mode.as_str())
-            || !fields::codecs(&o.format).contains(&o.codec.as_str())
+            || !codecs(&o.format).contains(&o.codec.as_str())
             || !["fast", "medium", "slow"].contains(&o.preset.as_str())
             || !["auto", "444", "422", "420"].contains(&o.chroma.as_str())
             || !["lanczos", "linear", "cubic", "nearest"].contains(&o.resize.as_str())

@@ -60,6 +60,12 @@ Moving control drawing into Rust widgets alone showed little change in a separat
 
 Compare all nine pages, both themes, shortcut recording and reset, keyboard focus, scrolling, hover, pressed and dropdown states, and the equalizer. All 17 captured pairs matched pixel for pixel. The offscreen test compares both drawing paths at 100%, 125%, 150% and 200%. These timings cover synchronous work. Display latency, live moves between monitors and assistive technology require separate checks.
 
+### Quick Edit resize and export fields
+
+Run `cargo test --locked -p ultrapxl-desktop editor::`. The hidden native dialog test uses a 1200 × 800 source. At 50%, the width should read 600 and the height 0 (automatic). Enter 300 for width, then 400 for height. The width must return to 0 and the percent to 50. Unlock proportions, set both dimensions, then enter 100%. Both fields should reset to 0 and the lock should turn on.
+
+The form tests cover rotated crops for photos and videos, label changes and slider precision. The export test checks the available encoder choices against the planner. These checks cover control state and planning. Use the [editor harness](../tools/Test-Editor.ps1) for project round trips and the separate export tests for encoded output.
+
 ### Shared dialog controls
 
 Compare the F1 selection and shortcut columns with Settings. Check the focus underline on editable values in Settings and Quick Edit. Verify that the caret and text selection remain native and that an invalid value keeps its warning color. Check the About panel, a dropdown, and the hover and pressed states of a switch before and after a theme change.

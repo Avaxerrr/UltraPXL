@@ -93,7 +93,7 @@ impl Session {
         {
             self.enable(id, !locked)
         }
-        set(self.h, IDCANCEL, if locked { "Cancel" } else { "Close" });
+        buttons::Toggle::Cancel.set(self.h, locked);
     }
     fn timer(&mut self) {
         // Re-arming on every mouse move would postpone live scrubbing
@@ -148,11 +148,7 @@ impl Session {
             self.worker.job.cancel();
             self.state = State::Idle;
         }
-        set(
-            self.h,
-            COMPARE,
-            if value { "Show edits" } else { "Original" },
-        );
+        buttons::Toggle::Compare.set(self.h, value);
         self.preview(0)
     }
     pub(super) fn preview(&mut self, delay: u64) {
@@ -612,7 +608,7 @@ impl Session {
     pub(super) fn stop_sample(&mut self) {
         if self.player.take().is_some() {
             visible(self.h, SCREEN, false);
-            set(self.h, SAMPLE, "Play preview");
+            buttons::Toggle::Preview.set(self.h, false);
             self.note.clear();
             if self.s.kind == Kind::Video {
                 self.refresh_at = Some(Instant::now());
@@ -651,7 +647,7 @@ impl Session {
             _file: file,
         });
         visible(self.h, SCREEN, self.s.kind == Kind::Video);
-        set(self.h, SAMPLE, "Stop preview");
+        buttons::Toggle::Preview.set(self.h, true);
         self.timer();
         Ok(())
     }

@@ -655,7 +655,8 @@ impl Session {
                 p.text,
                 0,
             );
-            if let Some((lo, hi)) = f.slider {
+            if let Some(slider) = f.slider {
+                let (lo, hi) = (slider.min, slider.max);
                 let mut track = area(h, SLIDER_START, y + 14, SLIDER_END, y + 15);
                 track.bottom = track.top + c.px(3);
                 let x = x_at(

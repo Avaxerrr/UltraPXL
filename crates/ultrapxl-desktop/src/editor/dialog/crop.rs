@@ -199,11 +199,7 @@ impl Session {
             return;
         }
         self.framing = on;
-        set(
-            self.h,
-            APPLY_CROP,
-            if on { "Apply crop" } else { "Edit crop" },
-        );
+        buttons::Toggle::Crop.set(self.h, on);
         if self.state == State::Preview {
             self.worker.job.cancel();
             self.state = State::Idle;

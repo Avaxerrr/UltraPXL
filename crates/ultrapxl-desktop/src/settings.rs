@@ -1,9 +1,10 @@
 //! Modal settings editor. All changes stay in a temporary copy until Save.
 mod equalizer;
 mod help;
-pub(crate) mod layout;
+mod layout;
 mod media;
-pub(crate) mod paint;
+mod paint;
+use crate::ui::dialog::{CLOSE, Smoothing};
 use crate::{
     commands::audio::keys::BINDINGS,
     commands::shortcuts::VIDEO as VIDEO_KEYS,
@@ -23,7 +24,7 @@ use windows_sys::Win32::{
     },
 };
 
-pub(crate) const DARK: i32 = 101;
+const DARK: i32 = 101;
 const TOP: i32 = 102;
 const GRID: i32 = 103;
 const STRIP: i32 = 104;
@@ -48,7 +49,6 @@ const LOOP: i32 = 118;
 const ZOOM: i32 = 119;
 const SYSTEM: i32 = 120;
 const MEMORY: i32 = 121;
-pub(crate) const CLOSE: i32 = 122;
 
 pub(crate) const GENERAL: i32 = 200;
 const PHOTOS: i32 = 201;
@@ -67,7 +67,7 @@ const RESUME_MUSIC: i32 = 144;
 const FRONT: i32 = 145;
 const HELP: i32 = 146;
 const PROFILE: i32 = 147;
-pub(crate) const REPORT: i32 = 148;
+const REPORT: i32 = 148;
 const PAGES: [&str; 9] = [
     "General",
     "Photos",
@@ -263,7 +263,7 @@ struct Draft {
 }
 pub fn show(owner: HWND, settings: Settings, initial: i32) -> Option<Settings> {
     let mut edit = Draft { settings, initial };
-    let _drawing = paint::Smoothing::start();
+    let _drawing = Smoothing::start();
     let template = layout::dialog(initial);
     // SAFETY: the DWORD-aligned template and the editable copy outlive this
     // synchronous native dialog. Only this thread uses the pointer.
@@ -927,7 +927,7 @@ mod tests {
     #[ignore = "shows Settings briefly to read pixels between native messages"]
     fn switches_defer_native_drawing_until_custom_paint() {
         use windows_sys::Win32::{Foundation::RECT, Graphics::Gdi::*};
-        let _drawing = paint::Smoothing::start();
+        let _drawing = Smoothing::start();
         let template = layout::dialog(GENERAL);
         let mut edit = Draft {
             settings: Settings::parse("", crate::prefs::system_dark()),

@@ -215,53 +215,8 @@ unsafe extern "system" fn paint_bar(
     }
 }
 
-#[test]
-fn scrollbar_tracks_the_shortcut_list_without_taking_input() {
-    let mut draft = Draft {
-        settings: Settings::parse("", true),
-        initial: SHORTCUTS,
-    };
-    // SAFETY: the hidden dialog owns its list and decoration for the entire
-    // test. All input is synchronous and the draft outlives the dialog.
-    unsafe {
-        let h = CreateDialogIndirectParamW(
-            GetModuleHandleW(null()),
-            layout::dialog(SHORTCUTS).as_ptr().cast(),
-            std::ptr::null_mut(),
-            Some(callback),
-            (&raw mut draft) as isize,
-        );
-        assert!(!h.is_null());
-        let list = GetDlgItem(h, ACTION);
-        let bar = GetDlgItem(h, BAR);
-        if high_contrast().is_none() {
-            assert!(!bar.is_null());
-            assert_ne!(GetWindowLongW(list, GWL_STYLE) as u32 & WS_CLIPSIBLINGS, 0);
-            assert_eq!(GetWindowLongW(bar, GWL_STYLE) as u32 & WS_TABSTOP, 0);
-            assert_eq!(
-                SendMessageW(bar, WM_NCHITTEST, 0, 0),
-                HTTRANSPARENT as isize
-            );
-            for scope in [0, 1, 2, 0] {
-                choose(h, SCOPE, scope);
-                actions(h, &draft.settings);
-                let mut bounds = RECT::default();
-                GetWindowRect(bar, &mut bounds);
-                let s = info(list).unwrap();
-                assert_ne!(EqualRect(&s.rcScrollBar, &bounds), 0);
-                assert_ne!(GetWindowLongW(bar, GWL_STYLE) as u32 & WS_VISIBLE, 0);
-                let last = SendMessageW(list, LB_GETCOUNT, 0, 0) - 1;
-                SendMessageW(list, LB_SETCURSEL, last as usize, 0);
-                assert!(info(list).unwrap().xyThumbTop > s.xyThumbTop);
-                page(h, GENERAL);
-                assert_eq!(GetWindowLongW(bar, GWL_STYLE) as u32 & WS_VISIBLE, 0);
-                page(h, SHORTCUTS);
-                assert_eq!(GetDlgItem(h, BAR), bar);
-                assert_eq!(SendMessageW(list, LB_GETCURSEL, 0, 0), last);
-            }
-        } else {
-            assert!(bar.is_null());
-        }
-        DestroyWindow(h);
-    }
+#[cfg(test)]
+pub(crate) fn test_bar(list: HWND) -> (HWND, Option<SCROLLBARINFO>) {
+    // SAFETY: the test owns this list and its containing dialog.
+    unsafe { (GetDlgItem(GetParent(list), BAR), info(list)) }
 }

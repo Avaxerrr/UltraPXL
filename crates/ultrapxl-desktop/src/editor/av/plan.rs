@@ -1,8 +1,6 @@
 //! One export plan powers both the confirmation and FFmpeg command.
-use super::super::{AUDIO, VIDEO};
+use super::super::{AUDIO, FRAME_FORMATS, VIDEO, codecs};
 use super::{Edits, Kind, Output, Recipe, Source};
-
-const FRAME_FORMATS: &[&str] = &["gif", "webp", "png"];
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Span {
@@ -32,15 +30,16 @@ pub(super) struct Plan<'a> {
 }
 
 fn video_codec(o: &Output, s: &Source) -> Result<&'static str, String> {
-    let compatible: &[&str] = match o.format.as_str() {
-        "mp4" => &["h264", "hevc", "av1"],
-        "mov" => &["h264", "hevc", "prores"],
-        "mkv" => &["h264", "hevc", "av1", "vp9", "ffv1"],
-        "webm" => &["vp9", "av1"],
-        "gif" => &["gif"],
-        "webp" => &["webp"],
-        "png" => &["png"],
-        _ => return Err("Choose a supported video format.".into()),
+    let compatible = if let Some(frame) = FRAME_FORMATS.iter().find(|&&f| f == o.format) {
+        std::slice::from_ref(frame)
+    } else if VIDEO.contains(&o.format.as_str()) {
+        let choices = &codecs(&o.format)[1..];
+        if choices.is_empty() {
+            return Err("Choose a supported video format.".into());
+        }
+        choices
+    } else {
+        return Err("Choose a supported video format.".into());
     };
     if o.codec == "auto" {
         if o.mode == "lossless" && o.format == "mkv" {
@@ -63,20 +62,29 @@ fn video_codec(o: &Output, s: &Source) -> Result<&'static str, String> {
 }
 
 fn audio_codec(o: &Output) -> Result<&'static str, String> {
-    let auto = o.codec == "auto";
-    Ok(match o.format.as_str() {
-        "wav" | "aiff" => match o.codec.as_str() {
-            "auto" | "pcm" => "pcm",
-            "float" => "float",
-            _ => return Err("Choose PCM or float for this format.".into()),
-        },
+    let format = o.format.as_str();
+    if AUDIO.contains(&format) && o.codec != "auto" {
+        return codecs(format)
+            .iter()
+            .copied()
+            .find(|&name| name == o.codec)
+            .ok_or_else(|| {
+                match format {
+                    "wav" | "aiff" => "Choose PCM or float for this format.",
+                    "m4a" => "Choose AAC or ALAC for M4A.",
+                    _ => "Choose the automatic encoder for this format.",
+                }
+                .into()
+            });
+    }
+    Ok(match format {
+        "wav" | "aiff" => "pcm",
         "flac" => "flac",
         "mp3" => "mp3",
         "aac" => "aac",
         "opus" | "webm" => "opus",
         "ogg" => "vorbis",
-        "m4a" if o.codec == "alac" || auto && o.mode == "lossless" => "alac",
-        "m4a" if !auto && o.codec != "aac" => return Err("Choose AAC or ALAC for M4A.".into()),
+        "m4a" if o.mode == "lossless" => "alac",
         "mkv" if o.mode == "lossless" => "flac",
         "mov" if o.mode == "lossless" => "alac",
         _ => "aac",
@@ -245,7 +253,7 @@ impl<'a> Plan<'a> {
     ) -> Result<Self, String> {
         let (e, o) = (&r.edits, &r.output);
         let f = o.format.as_str();
-        let want_video = VIDEO.contains(&f);
+        let want_video = VIDEO.contains(&f) || FRAME_FORMATS.contains(&f);
         let audio_only = AUDIO.contains(&f);
         if !audio_only && (!want_video || kind != Kind::Video || s.video.is_empty()) {
             return Err("Choose a compatible video or audio output.".into());
@@ -495,5 +503,33 @@ impl<'a> Plan<'a> {
             offset,
             total,
         })
+    }
+}
+
+#[test]
+fn editor_codec_choices_match_export_planning() {
+    let source = Source::default();
+    for &format in VIDEO.iter().chain(FRAME_FORMATS).chain(AUDIO) {
+        let options = codecs(format);
+        assert_eq!(options[0], "auto");
+        if VIDEO.contains(&format) {
+            assert!(options.len() > 1);
+        }
+        for &codec in options {
+            let output = Output {
+                format: format.into(),
+                codec: codec.into(),
+                ..Default::default()
+            };
+            let selected = if AUDIO.contains(&format) {
+                audio_codec(&output)
+            } else {
+                video_codec(&output, &source)
+            }
+            .unwrap();
+            if codec != "auto" {
+                assert_eq!(selected, codec);
+            }
+        }
     }
 }

@@ -1,7 +1,6 @@
 //! Read-only Settings help. Rich Edit owns wrapping, selection, copying and scrolling.
 use super::*;
-use layout::{BUTTON, HEADER, Template};
-use paint::{Canvas, bgr};
+use crate::ui::dialog::{self as paint, BUTTON, Canvas, HEADER, Template, bgr};
 use windows::Win32::{Foundation::COLORREF, UI::Controls::RichEdit as rich};
 use windows_sys::Win32::{
     Foundation::{FreeLibrary, POINT, RECT},

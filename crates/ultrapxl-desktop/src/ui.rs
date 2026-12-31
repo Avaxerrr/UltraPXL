@@ -1,6 +1,7 @@
 //! Native custom frame, image controls, and status. All dimensions are DIPs.
 mod access;
 pub use access::{Contrast, high_contrast};
+pub(crate) mod dialog;
 mod draw;
 mod inspection;
 pub use inspection::{Placement, Probe, Reference};

@@ -75,6 +75,8 @@ Choose **Crop** to see the full picture with a grid around the current selection
 
 **Apply crop** or **Enter** shows the result. **Edit crop** returns to the full image and lets you expand the same selection again. **Clear crop** restores the full frame. Changing tools, saving a project or exporting uses the current selection even if the grid is visible. Straightening, resizing and markup appear in the result preview.
 
+With **Lock proportions** on, type a width or a height. The other field shows **0** for automatic sizing. **Resize (%)** uses the cropped dimensions after rotation, updates the width and turns the lock back on. Enter **100** to restore the cropped size. To specify both dimensions independently, turn off **Lock proportions**.
+
 ### Photos
 
 Adjust exposure, brightness, contrast, saturation, temperature, highlights, shadows, sharpness and denoise. Crop precedes rotation, flips and straightening. Zero width or height derives that dimension automatically. Set the percentage for proportional resizing. Where available, page and animation frame indexes start at zero. Only one rendered page or frame is exported.

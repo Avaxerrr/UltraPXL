@@ -14,6 +14,94 @@ pub(super) fn slides(hwnd: HWND, start: bool) {
     }
     repaint(hwnd);
 }
+pub(super) fn slide_tick(hwnd: HWND) {
+    enum Advance {
+        Stop,
+        Next,
+        Restart,
+    }
+    let action = with(|a| {
+        let v = &a.viewer;
+        if !v.playing || v.loading {
+            return None;
+        }
+        if let Some(s) = v.video()
+            && v.error.is_none()
+            && !s.ended
+        {
+            return None;
+        }
+        a.slide_errors = if v.can_interact() || (v.video().is_some() && v.error.is_none()) {
+            0
+        } else {
+            a.slide_errors + 1
+        };
+        if v.gallery.len() < 2 || a.slide_errors >= v.gallery.len() {
+            Some(Advance::Stop)
+        } else if v.gallery.neighbor(1).is_some() {
+            Some(Advance::Next)
+        } else if a.prefs.loop_slides {
+            Some(Advance::Restart)
+        } else {
+            Some(Advance::Stop)
+        }
+    });
+    match action {
+        Some(Advance::Next) => dispatch(hwnd, Click(Next)),
+        Some(Advance::Restart) => dispatch(hwnd, Home),
+        Some(Advance::Stop) => slides(hwnd, false),
+        None => {}
+    }
+}
+
+/// Return false for an unbound key so Windows can handle it.
+pub(super) fn key_down(hwnd: HWND, key: u16, repeat: bool) -> bool {
+    if adjust::key(hwnd, key) || access::key(hwnd, key, repeat) {
+        return true;
+    }
+    let Some(cmd) = with(|a| {
+        let v = &a.viewer;
+        if let Some(s) = v.video()
+            && let Some(cmd) = commands::shortcuts::video_key(
+                key,
+                s.speed,
+                s.skip,
+                &a.prefs.shortcuts,
+                &a.prefs.video_keys,
+            )
+        {
+            return Some(cmd);
+        }
+        commands::key(
+            key,
+            &a.prefs.shortcuts,
+            v.view.can_pan() && v.can_interact(),
+            a.prefs.keep_zoom || v.comparing(),
+        )
+    }) else {
+        return false;
+    };
+    access::clear(hwnd);
+    if let Click(b @ (Next | Previous)) = cmd {
+        hold::keydown(hwnd, key, b, repeat);
+    } else if !repeat
+        || matches!(
+            cmd,
+            Click(ZoomIn | ZoomOut)
+                | Pan(..)
+                | Video(
+                    commands::Transport::Volume(_)
+                        | commands::Transport::Skip(_)
+                        | commands::Transport::Frame(_)
+                )
+        )
+    {
+        dispatch(hwnd, cmd);
+    }
+
+    true
+}
+
 pub(super) fn open(hwnd: HWND, path: PathBuf) {
     hold::cancel(hwnd);
     slides(hwnd, false);
