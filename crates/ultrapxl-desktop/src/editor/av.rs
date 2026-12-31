@@ -13,14 +13,21 @@ mod plan;
 mod process;
 mod source;
 
-pub fn info(src: &Path, job: &Job) -> Result<(u32, u32, f64, f64), String> {
+pub fn info(src: &Path, job: &Job) -> Result<(u32, u32, f64, f64, bool), String> {
     let s = Source::read(src, job)?;
-    Ok((s.width, s.height, s.seconds, s.fps))
+    Ok((
+        s.width,
+        s.height,
+        s.seconds,
+        s.fps,
+        s.color.transfer().is_some(),
+    ))
 }
 
 pub fn describe(src: &Path, kind: Kind, recipe: &Recipe, job: &Job) -> Result<String, String> {
     let s = Source::read(src, job)?;
-    let p = Plan::new(kind, recipe, &s, None)?;
+    let mut p = Plan::new(kind, recipe, &s, None)?;
+    encode::select_hardware(&mut p, job)?;
     encode::check(&p, job)?;
     let mut lines = Vec::new();
     let o = p.o;
@@ -34,7 +41,7 @@ pub fn describe(src: &Path, kind: Kind, recipe: &Recipe, job: &Job) -> Result<St
             _ => format!(
                 "{} re-encode{}",
                 v.to_uppercase(),
-                if o.hardware { " (NVIDIA)" } else { "" }
+                if p.hardware { " (NVIDIA)" } else { "" }
             ),
         };
         let padded = matches!(v, "h264" | "hevc" | "av1" | "vp9" | "prores");
@@ -47,6 +54,28 @@ pub fn describe(src: &Path, kind: Kind, recipe: &Recipe, job: &Job) -> Result<St
             adjust(p.width),
             adjust(p.height)
         ));
+        if v == "copy" && s.dolby && !matches!(o.format.as_str(), "mp4" | "mkv") {
+            lines.push(
+                "This container may lose Dolby Vision signaling. Use MP4 or MKV for stream copy."
+                    .into(),
+            );
+        }
+        if v != "copy" {
+            if o.hardware && !p.hardware {
+                lines.push("NVENC unavailable for these settings. Using software encoding.".into());
+            }
+            if let Some(transfer) = s.color.transfer() {
+                let name = if transfer == "smpte2084" { "PQ" } else { "HLG" };
+                lines.push(if o.tone_map {
+                    format!("{name} HDR will be tone-mapped to SDR (BT.709).")
+                } else {
+                    format!("Keeps {name} HDR (BT.2020). Dynamic HDR metadata is removed.")
+                });
+                if s.dolby {
+                    lines.push("Dolby Vision will be lost. Only the base picture is used.".into());
+                }
+            }
+        }
         if v != "copy" && v != "ffv1" {
             let bits = match v {
                 "webp" | "gif" => 8,
@@ -247,8 +276,38 @@ pub fn export(
     job: &Job,
 ) -> Result<(), String> {
     let s = Source::read(src, job)?;
-    let p = Plan::new(kind, recipe, &s, None)?;
-    render(src, &p, dest, job)
+    let mut p = Plan::new(kind, recipe, &s, None)?;
+    encode::select_hardware(&mut p, job)?;
+    render(src, &p, dest, job)?;
+    if s.dolby
+        && p.video == Some("copy")
+        && matches!(p.o.format.as_str(), "mp4" | "mkv")
+        && !Source::read(dest, job)?.dolby
+    {
+        return Err("Could not verify Dolby Vision in the copy. Try a different container.".into());
+    }
+    if s.color.transfer().is_some()
+        && matches!(
+            p.video,
+            Some("hevc" | "av1" | "h264" | "ffv1" | "vp9" | "prores")
+        )
+    {
+        // Some FFmpeg builds substitute a lower-precision pixel format.
+        // Check the private staged movie before the worker publishes it.
+        let out = Source::read(dest, job)?;
+        let valid = if p.o.tone_map {
+            out.color == source::Color::Sdr
+        } else {
+            out.color == s.color && out.video_bits >= 10 && out.full_range == s.full_range
+        };
+        if out.video.is_empty() || out.dolby || !valid {
+            return Err(
+                "Could not verify the exported color format. Try another codec or Stream copy."
+                    .into(),
+            );
+        }
+    }
+    Ok(())
 }
 
 pub fn sample(
@@ -275,6 +334,7 @@ pub fn sample(
         fps: r.output.fps,
         resize: r.output.resize,
         depth: 8,
+        tone_map: true,
         ..Output::default()
     };
     let p = Plan::new(kind, &r, &s, Some(time))?;
@@ -286,6 +346,7 @@ pub fn preview(
     recipe: &Recipe,
     time: f64,
     max: u32,
+    hdr: bool,
     job: &Job,
 ) -> Result<Preview, String> {
     let mut c = process::command()?;
@@ -294,6 +355,9 @@ pub fn preview(
     let side = max.clamp(1, 4096);
     let mut vf = filters::spatial(&recipe.edits, &recipe.output, Some(side));
     vf.push(format!("scale=w='min(iw,{side})':h='min(ih,{side})':force_original_aspect_ratio=decrease:flags=bilinear"));
+    if hdr {
+        vf.push(filters::TO_SDR.into());
+    }
     c.args([
         "-map",
         "0:V:0",
@@ -343,12 +407,19 @@ pub fn preview(
 /// Source timeline. A short clip needs just one decode pass. For long
 /// recordings use sequential, bounded keyframe seeks to avoid both a full
 /// scan and allocating ten decoder contexts at once.
-pub fn strip(src: &Path, duration: f64, job: &Job) -> Result<Preview, String> {
+pub fn strip(src: &Path, duration: f64, hdr: bool, job: &Job) -> Result<Preview, String> {
     const TILES: usize = 10;
     const HEIGHT: usize = 54;
     const ROW: usize = 96 * 4;
     const SIZE: usize = HEIGHT * ROW;
-    const FIT: &str = "scale=96:54:force_original_aspect_ratio=decrease:flags=bilinear,format=bgra,pad=96:54:(ow-iw)/2:(oh-ih)/2";
+    let tone = if hdr {
+        format!("{},", filters::TO_SDR)
+    } else {
+        String::new()
+    };
+    let fit = format!(
+        "scale=96:54:force_original_aspect_ratio=decrease:flags=bilinear,{tone}format=bgra,pad=96:54:(ow-iw)/2:(oh-ih)/2"
+    );
     if !duration.is_finite() || duration <= 0. {
         return Err("No known video duration.".into());
     }
@@ -364,7 +435,7 @@ pub fn strip(src: &Path, duration: f64, job: &Job) -> Result<Preview, String> {
         let (vf, count) = if batch {
             (
                 format!(
-                    "fps={:.9}:start_time=0:round=up,{FIT},tile=10x1",
+                    "fps={:.9}:start_time=0:round=up,{fit},tile=10x1",
                     10. / duration.max(0.01)
                 ),
                 TILES,
@@ -378,7 +449,7 @@ pub fn strip(src: &Path, duration: f64, job: &Job) -> Result<Preview, String> {
                 "-skip_frame",
                 "nokey",
             ]);
-            (FIT.to_owned(), 1)
+            (fit.clone(), 1)
         };
         process::input(&mut c, src, false)?;
         c.args([

@@ -6,6 +6,17 @@ These are development previews. The version numbers identify builds used in test
 
 ## Unreleased
 
+- Preserve HLG or PQ HDR when editing video into MP4, MOV, MKV or WebM. Quick Edit offers an explicit SDR conversion, previews in SDR and warns when edits remove Dolby Vision. Compatible MP4 and MKV stream copies now check for Dolby Vision signaling.
+- Fall back to software when the selected NVIDIA encoder cannot start with the requested video settings.
+- Fix Quick Edit reporting missing video dimensions for MOV files with grouped tracks. Portrait clips now open with the correct orientation.
+- Start video playback at 80% volume with sound on in new profiles. Preserve saved volume and mute choices.
+- Blend scrollbars into the shortcut lists, Settings help and licenses. The rounded thumb widens on hover and uses the accent color while dragging.
+- Read Settings help and licenses in the selected theme. Scroll through long sections, select text and copy it with Ctrl+C.
+- Reduce repaint time when switching Settings pages or toggling a switch.
+- Open Settings faster by creating hidden Video and Audio controls on the first visit to each page.
+- Fix Tab getting stuck in an open audio panel. Playback hints now show your assigned shortcuts.
+- Match the F1 guide to the shortcut list in Settings. Reserve space for key combinations and shorten long action names when needed.
+- Use the same focus underline, section headings and primary button feedback in Settings and Quick Edit.
 - Show media types such as PNG image, MP4 video and FLAC audio in Explorer. Older Windows defaults keep working with a category label.
 - Show actions and assigned keys together. Select an action and press the desired shortcut to record it.
 - Move **Reset section** and **Reset shortcuts** beside **Help** at the top of the settings page they affect.

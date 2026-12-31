@@ -98,6 +98,7 @@ pub(super) struct Form {
     pub selected: String,
     pub linked: bool,
     pub precise: bool,
+    pub hdr: bool,
     pub dim: (u32, u32),
     pub ext: String,
 }
@@ -118,6 +119,7 @@ impl Form {
             selected: String::new(),
             linked: true,
             precise: false,
+            hdr: false,
             dim: (0, 0),
             ext: String::new(),
         }
@@ -376,6 +378,9 @@ impl Form {
                     o.codec = "auto".into();
                     o.depth = 0;
                     o.hardware = false;
+                    if o.mode == "copy" {
+                        o.tone_map = false;
+                    }
                 }
                 let fmt = o.format.as_str();
                 if codecs(fmt).len() > 1 && o.mode != "copy" {
@@ -408,6 +413,15 @@ impl Form {
                     }
                 } else {
                     if o.mode != "copy" {
+                        if self.hdr && !AUDIO.contains(&fmt) {
+                            let mut choice = String::from(if o.tone_map {
+                                "Convert to SDR"
+                            } else {
+                                "Preserve HDR"
+                            });
+                            pick!("HDR output", choice, ["Preserve HDR", "Convert to SDR"]);
+                            o.tone_map = choice == "Convert to SDR";
+                        }
                         if AUDIO.contains(&fmt) {
                             if matches!(fmt, "flac" | "wav" | "aiff") || o.codec == "alac" {
                                 if matches!(fmt, "wav" | "aiff") {
@@ -509,6 +523,7 @@ fn all_panels_and_encoders_fit_the_editor() {
             for &p in Page::pages(k) {
                 let mut form = Form::new(Recipe::default(), 0.);
                 form.r.output.format = fmt.into();
+                form.hdr = k == Kind::Video;
                 let rows = form.rows(k, p, None).unwrap();
                 assert!(rows.len() <= 10);
                 for (i, row) in rows.iter().enumerate() {
@@ -518,4 +533,25 @@ fn all_panels_and_encoders_fit_the_editor() {
             }
         }
     }
+}
+
+#[test]
+fn hdr_output_is_clip_specific_and_cannot_override_stream_copy() {
+    let mut f = Form::new(Recipe::default(), 0.);
+    f.r.output.format = "mp4".into();
+    let rows = |f: &mut Form| f.rows(Kind::Video, Export, None).unwrap();
+    assert!(!rows(&mut f).iter().any(|row| row.label == "HDR output"));
+    f.hdr = true;
+    let fields = rows(&mut f);
+    let i = fields
+        .iter()
+        .position(|row| row.label == "HDR output")
+        .unwrap();
+    assert_eq!(fields[i].value, "Preserve HDR");
+    f.rows(Kind::Video, Export, Some((i, "Convert to SDR")))
+        .unwrap();
+    assert!(f.r.output.tone_map);
+    f.rows(Kind::Video, Export, Some((1, "copy"))).unwrap();
+    assert!(!f.r.output.tone_map);
+    assert!(!rows(&mut f).iter().any(|row| row.label == "HDR output"));
 }

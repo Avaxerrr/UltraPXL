@@ -49,7 +49,7 @@ Select file types during setup to enable **Edit with UltraPXL** in Explorer. Aud
 | | What you can do |
 | --- | --- |
 | [Photos](docs/interface.md#browsing-a-folder) | Hold **←** or **→** to browse in order. Press **Ctrl+1** for actual pixels or **C** to compare two images with linked zoom and pan. Inspect colors, EXIF and a histogram. |
-| [Video](docs/interface.md#video-playback) | Hover or drag the timeline to preview frames. Switch tracks, adjust subtitles, loop a section or use **F8** for picture in picture. First playback starts muted. Press **M** for sound. |
+| [Video](docs/interface.md#video-playback) | Hover or drag the timeline to preview frames. Switch tracks, adjust subtitles, loop a section or use **F8** for picture in picture. New profiles start at 80% volume with sound on. Press **M** to mute or unmute. |
 | [Audio](docs/interface.md#audio-playback) | Drop tracks or a local playlist. Press **Q** for the queue, **E** for the equalizer, **L** for lyrics and **F8** for the mini player. Music continues when minimized. |
 | [Quick Edit](docs/interface.md#quick-edit) | Press **Ctrl+Shift+E** to crop and adjust a photo, mark up a screenshot, trim a clip or extract audio. **Save edits** keeps a small `.upxl` project tied to the original. **Export** writes a separate file. |
 

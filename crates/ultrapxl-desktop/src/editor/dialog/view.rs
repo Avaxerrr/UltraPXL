@@ -3,51 +3,7 @@ use crate::ui::Palette;
 // GDI+ fills the rounded border and interior in separate passes. A
 // composited dialog can still expose these passes when native controls
 // repaint during a drag. Reuse one bitmap for the lifetime of this size.
-pub(super) struct Surface {
-    dc: HDC,
-    bitmap: HBITMAP,
-    original: HGDIOBJ,
-    size: (i32, i32),
-}
-impl Surface {
-    fn new(dest: HDC, size: (i32, i32)) -> Option<Self> {
-        // SAFETY: the destination DC is borrowed only during construction.
-        // The memory DC owns the selection until Drop restores it.
-        unsafe {
-            let dc = CreateCompatibleDC(dest);
-            if dc.is_null() {
-                return None;
-            }
-            let bitmap = CreateCompatibleBitmap(dest, size.0, size.1);
-            if bitmap.is_null() {
-                DeleteDC(dc);
-                return None;
-            }
-            let original = SelectObject(dc, bitmap);
-            if original.is_null() {
-                DeleteObject(bitmap);
-                DeleteDC(dc);
-                return None;
-            }
-            Some(Self {
-                dc,
-                bitmap,
-                original,
-                size,
-            })
-        }
-    }
-}
-impl Drop for Surface {
-    fn drop(&mut self) {
-        // SAFETY: deselect the bitmap before releasing either owned handle.
-        unsafe {
-            SelectObject(self.dc, self.original);
-            DeleteObject(self.bitmap);
-            DeleteDC(self.dc);
-        }
-    }
-}
+pub(super) use paint::Surface;
 
 pub(super) fn blend(a: u32, b: u32, percent: u32) -> u32 {
     let channel = |shift: u32| {
@@ -537,7 +493,7 @@ impl Session {
             Page::Presets => "Export presets",
             _ => self.page.title(),
         };
-        c.heading(heading, area(h, PANEL + 12, 32, W - 11, 51), p.text, 17);
+        c.section_heading(heading, area(h, PANEL + 12, 32, W - 11, 51), p);
         horizontal(PANEL + 12, 51, RIGHT);
         let media = self
             .s
@@ -744,19 +700,12 @@ impl Session {
             if f.options.is_empty() {
                 // SAFETY: handles are compared only.
                 let focused = unsafe { GetFocus() == GetDlgItem(h, INPUT + i as i32) };
-                let border = if self.invalid == Some(i) {
-                    p.warning
-                } else if focused {
-                    p.accent
-                } else {
-                    line
-                };
-                c.panel(area(h, input_x(f), y, RIGHT, y + 15), 6, p.title, border);
-                if focused {
-                    let mut underline = area(h, input_x(f) + 3, y + 15, RIGHT - 3, y + 15);
-                    underline.top -= c.px(2);
-                    solid(underline, border);
-                }
+                c.field(
+                    area(h, input_x(f), y, RIGHT, y + 15),
+                    p,
+                    focused,
+                    self.invalid == Some(i),
+                );
             }
         }
         let y = row_y(self.rows.len());

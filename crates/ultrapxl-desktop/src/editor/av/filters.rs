@@ -51,6 +51,15 @@ pub(super) fn spatial(e: &Edits, o: &Output, limit: Option<u32>) -> Vec<String> 
     vf
 }
 
+// Work in linear RGB before compressing highlights. Keep the intermediate
+// at high precision until FFmpeg converts to the encoder or preview format.
+pub(super) const TO_SDR: &str = concat!(
+    // Exact crops and aspect-fit previews may have odd dimensions.
+    "format=yuv444p16le,zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,",
+    "tonemap=tonemap=mobius:desat=2:peak=10,",
+    "zscale=t=bt709:m=bt709:r=limited:dither=error_diffusion,format=yuv444p16le"
+);
+
 fn video(p: &Plan) -> Vec<String> {
     let mut vf = spatial(p.e, p.o, p.sample.then_some(960));
     if p.speed != 1. {
@@ -66,6 +75,26 @@ fn video(p: &Plan) -> Vec<String> {
     }
     if matches!(p.video, Some("h264" | "hevc" | "av1" | "vp9" | "prores")) {
         vf.push("pad=ceil(iw/2)*2:ceil(ih/2)*2".into())
+    }
+    if p.s.color.transfer().is_some() && p.video.is_some_and(|v| v != "copy") {
+        if p.o.tone_map {
+            vf.push(TO_SDR.into());
+        }
+        // Per-frame enhancements and original peak levels no longer describe
+        // edited pixels. Do not attach them to the new picture.
+        for data in [
+            "DOVI_RPU_BUFFER",
+            "DOVI_METADATA",
+            "DYNAMIC_HDR_PLUS",
+            "DYNAMIC_HDR_VIVID",
+            "CONTENT_LIGHT_LEVEL",
+            "AMBIENT_VIEWING_ENVIRONMENT",
+        ] {
+            vf.push(format!("sidedata=mode=delete:type={data}"));
+        }
+        if p.o.tone_map {
+            vf.push("sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA".into());
+        }
     }
     vf
 }

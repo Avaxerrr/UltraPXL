@@ -30,7 +30,11 @@ fn preset_list(s: &Listening) -> impl Iterator<Item = (String, [i8; 10])> + '_ {
         .map(|&(name, bands)| (name.into(), bands))
         .chain(s.presets().flatten())
 }
-pub(super) fn init(hwnd: HWND, s: &Settings) {
+pub(super) fn ready(hwnd: HWND, page: i32) -> bool {
+    // SAFETY: each group is created atomically and lives until dialog close.
+    unsafe { !GetDlgItem(hwnd, if page == VIDEO { V_RATE } else { A_RATE }).is_null() }
+}
+pub(super) fn init(hwnd: HWND, s: &Settings, page: i32) {
     for (id, labels) in [
         (
             DECODER,
@@ -50,12 +54,19 @@ pub(super) fn init(hwnd: HWND, s: &Settings) {
             ],
         ),
     ] {
+        if section(id) != Some(page) {
+            continue;
+        }
         for label in labels {
             add(hwnd, id, label)
         }
     }
-    for style in CaptionStyle::ALL {
-        add(hwnd, CAPTION, style.name())
+    if page == VIDEO {
+        for style in CaptionStyle::ALL {
+            add(hwnd, CAPTION, style.name())
+        }
+        video(hwnd, s.playback);
+        return;
     }
     add(hwnd, FADE, "Gapless");
     for n in 1..=12 {
@@ -66,7 +77,6 @@ pub(super) fn init(hwnd: HWND, s: &Settings) {
     }
     add(hwnd, EQ, "Custom bands");
     equalizer::init(hwnd);
-    video(hwnd, s.playback);
     audio(hwnd, &s.listening, s.listening);
 }
 pub(super) fn video(h: HWND, p: Playback) {
@@ -150,31 +160,36 @@ fn volume(h: HWND, id: i32, old: u8) -> Result<u8, Error> {
         })
 }
 pub(super) fn collect(h: HWND, s: &mut Settings) -> Result<(), Error> {
-    let v = &mut s.playback;
-    v.rate = number(h, V_RATE, Kind::Speed)?;
-    v.skip = number(h, V_SKIP, Kind::Skip)?;
-    v.volume = volume(h, V_VOLUME, v.volume)?;
-    // Mute belongs to the player. Saving or resetting a page must not unmute it.
-    v.muted |= v.volume == 0;
-    v.autoplay = checked(h, AUTOPLAY);
-    v.precise = checked(h, MILLI);
-    v.remember = checked(h, RESUME);
-    v.software = index(h, DECODER) == 1;
-    v.hdr = VideoHdr::ALL
-        .get(index(h, VIDEO_HDR))
-        .copied()
-        .unwrap_or_default();
-    v.after = ENDINGS.get(index(h, AFTER)).copied().unwrap_or_default();
-    v.captions.style = CaptionStyle::ALL
-        .get(index(h, CAPTION))
-        .copied()
-        .unwrap_or_default();
-    v.captions.size = value(h, SIZE)
-        .parse()
-        .ok()
-        .filter(|x| (50..=200).contains(x))
-        .ok_or_else(|| (SIZE, "Enter a subtitle size from 50 to 200%.".into()))?;
-
+    s.listening.mixed = checked(h, MIXED);
+    if ready(h, VIDEO) {
+        let v = &mut s.playback;
+        v.rate = number(h, V_RATE, Kind::Speed)?;
+        v.skip = number(h, V_SKIP, Kind::Skip)?;
+        v.volume = volume(h, V_VOLUME, v.volume)?;
+        // Mute belongs to the player. Saving or resetting a page must not unmute it.
+        v.muted |= v.volume == 0;
+        v.autoplay = checked(h, AUTOPLAY);
+        v.precise = checked(h, MILLI);
+        v.remember = checked(h, RESUME);
+        v.software = index(h, DECODER) == 1;
+        v.hdr = VideoHdr::ALL
+            .get(index(h, VIDEO_HDR))
+            .copied()
+            .unwrap_or_default();
+        v.after = ENDINGS.get(index(h, AFTER)).copied().unwrap_or_default();
+        v.captions.style = CaptionStyle::ALL
+            .get(index(h, CAPTION))
+            .copied()
+            .unwrap_or_default();
+        v.captions.size = value(h, SIZE)
+            .parse()
+            .ok()
+            .filter(|x| (50..=200).contains(x))
+            .ok_or_else(|| (SIZE, "Enter a subtitle size from 50 to 200%.".into()))?;
+    }
+    if !ready(h, AUDIO) {
+        return Ok(());
+    }
     let a = &mut s.listening;
     a.rate = number(h, A_RATE, Kind::Speed)?;
     a.skip = number(h, A_SKIP, Kind::Skip)?;
@@ -182,7 +197,6 @@ pub(super) fn collect(h: HWND, s: &mut Settings) -> Result<(), Error> {
     a.muted |= a.volume == 0;
     a.spectrum = checked(h, SPECTRUM);
     a.remember = checked(h, REMEMBER);
-    a.mixed = checked(h, MIXED);
     a.audible_scrub = checked(h, AUDIBLE);
     a.scrub_ms = DELAYS.get(index(h, SCRUB)).copied().unwrap_or(90);
     a.fade = index(h, FADE).min(12) as u8;

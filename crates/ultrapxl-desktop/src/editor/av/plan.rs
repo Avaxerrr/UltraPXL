@@ -17,6 +17,7 @@ pub(super) struct Plan<'a> {
     pub spans: Vec<Span>,
     pub seconds: f64,
     pub speed: f64,
+    pub hardware: bool,
     pub video: Option<&'static str>,
     pub audio: Option<&'static str>,
     pub all_audio: bool,
@@ -44,6 +45,9 @@ fn video_codec(o: &Output, s: &Source) -> Result<&'static str, String> {
     if o.codec == "auto" {
         if o.mode == "lossless" && o.format == "mkv" {
             return Ok("ffv1");
+        }
+        if s.color.transfer().is_some() && !o.tone_map && compatible.contains(&"hevc") {
+            return Ok("hevc");
         }
         return Ok(compatible
             .iter()
@@ -270,7 +274,8 @@ impl<'a> Plan<'a> {
             || o.channels > 0
             || o.dither
             || o.limiter;
-        let changes_video = e.turns != 0
+        let changes_video = (s.color.transfer().is_some() && o.tone_map)
+            || e.turns != 0
             || e.flip_x
             || e.flip_y
             || e.crop.is_some()
@@ -334,8 +339,16 @@ impl<'a> Plan<'a> {
                 Some("copy")
             } else {
                 let v = video_codec(o, s)?;
-                if s.hdr && sample.is_none() {
-                    return Err("HDR or wide-gamut video requires stream copy. This editor does not tone-map or rewrite HDR metadata.".into());
+                if s.color == super::source::Color::UnknownHdr {
+                    return Err("Cannot identify a compatible HLG or PQ base layer. Use Stream copy to keep this video.".into());
+                }
+                if s.color.transfer().is_some() && !o.tone_map {
+                    if FRAME_FORMATS.contains(&f) {
+                        return Err("For GIF, WebP or PNG, set HDR output to Convert to SDR. Choose a movie format to preserve HDR.".into());
+                    }
+                    if o.depth == 8 {
+                        return Err("Preserve HDR needs Automatic or 10-bit depth. Choose Convert to SDR for 8-bit video.".into());
+                    }
                 }
                 if lossless && !matches!(v, "ffv1" | "png" | "webp") {
                     return Err("For lossless video encoding choose MKV with FFV1.".into());
@@ -371,10 +384,7 @@ impl<'a> Plan<'a> {
                         "Set just one of CRF, bitrate or target size. Use 0 for the others.".into(),
                     );
                 }
-                if o.hardware && !matches!(v, "h264" | "hevc" | "av1") {
-                    return Err("Hardware encoding requires H.264, HEVC or AV1.".into());
-                }
-                if o.depth == 10 && (o.hardware && v == "h264" || v == "webp" || v == "gif") {
+                if o.depth == 10 && matches!(v, "webp" | "gif") {
                     return Err("That encoder requires 8-bit output.".into());
                 }
                 Some(v)
@@ -460,6 +470,11 @@ impl<'a> Plan<'a> {
             spans,
             seconds,
             speed,
+            hardware: o.hardware
+                && matches!(video, Some("hevc" | "h264" | "av1"))
+                && matches!(o.chroma.as_str(), "auto" | "420")
+                && !(video == Some("h264")
+                    && (o.depth == 10 || (s.color.transfer().is_some() && !o.tone_map))),
             video,
             audio,
             all_audio,

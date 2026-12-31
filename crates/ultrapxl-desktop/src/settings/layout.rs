@@ -42,7 +42,14 @@ impl Template {
     }
 
     // A template class is either a predefined ordinal pair or a terminated class name.
-    fn control(&mut self, id: i32, class: &[u16], flags: u32, area: [u16; 4], label: &str) {
+    pub(super) fn control(
+        &mut self,
+        id: i32,
+        class: &[u16],
+        flags: u32,
+        area: [u16; 4],
+        label: &str,
+    ) {
         if self.0.len() % 2 == 1 {
             self.0.push(0);
         }
@@ -56,11 +63,31 @@ impl Template {
         self.0[4] += 1;
     }
 
-    fn label(&mut self, page: i32, area: [u16; 4], text: &str) {
-        self.item(1000 + page, STATIC, 0, area, text);
-    }
     fn button(&mut self, id: i32, area: [u16; 4], text: &str) {
         self.item(id, BUTTON, WS_TABSTOP, area, text);
+    }
+    pub(crate) fn finish(mut self) -> Vec<u32> {
+        // Both the DLGTEMPLATE and each control must start on a DWORD boundary.
+        self.0.push(0);
+        self.0
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|word| u32::from(word[0]) | (u32::from(word[1]) << 16))
+            .collect()
+    }
+}
+
+pub(super) const WIDTH: u16 = 452;
+pub(crate) const HEADER: u16 = 26;
+pub(super) const RESET_LEFT: u16 = 281;
+pub(super) const BOTTOM: u16 = 254;
+
+trait Fields {
+    fn create(&mut self, id: i32, class: &[u16], flags: u32, area: [u16; 4], text: &str);
+    fn item(&mut self, id: i32, class: u16, flags: u32, area: [u16; 4], text: &str);
+    fn label(&mut self, page: i32, area: [u16; 4], text: &str) {
+        self.item(1000 + page, STATIC, 0, area, text);
     }
     fn edit(&mut self, id: i32, x: u16, y: u16, w: u16) {
         self.item(
@@ -87,25 +114,176 @@ impl Template {
             "",
         );
     }
+}
 
-    pub(crate) fn finish(mut self) -> Vec<u32> {
-        // Both the DLGTEMPLATE and each control must start on a DWORD boundary.
-        self.0.push(0);
-        self.0
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|word| u32::from(word[0]) | (u32::from(word[1]) << 16))
-            .collect()
+impl Fields for Template {
+    fn create(&mut self, id: i32, class: &[u16], flags: u32, area: [u16; 4], text: &str) {
+        self.control(id, class, flags, area, text);
+    }
+    fn item(&mut self, id: i32, class: u16, flags: u32, area: [u16; 4], text: &str) {
+        self.item(id, class, flags, area, text);
     }
 }
 
-pub(super) const WIDTH: u16 = 452;
-pub(crate) const HEADER: u16 = 26;
-pub(super) const RESET_LEFT: u16 = 281;
-pub(super) const BOTTOM: u16 = 254;
+// Playback sections have many native controls, most of which are never
+// needed in a photo session. Create them once, in the dialog's tab order.
+struct Playback {
+    dialog: HWND,
+    after: HWND,
+    font: isize,
+    created: Vec<HWND>,
+    failed: bool,
+}
 
-fn transport(t: &mut Template, page: i32, ids: [i32; 3]) {
+impl Fields for Playback {
+    fn item(&mut self, id: i32, class: u16, flags: u32, bounds: [u16; 4], text: &str) {
+        self.create(
+            id,
+            &wide(match class {
+                BUTTON => "BUTTON",
+                EDIT => "EDIT",
+                STATIC => "STATIC",
+                COMBO => "COMBOBOX",
+                _ => unreachable!(),
+            }),
+            flags,
+            bounds,
+            text,
+        );
+    }
+
+    fn create(&mut self, id: i32, class: &[u16], flags: u32, [x, y, w, h]: [u16; 4], text: &str) {
+        if self.failed {
+            return;
+        }
+        let pos = paint::area(self.dialog, x, y, w, h);
+        // SAFETY: the parent owns the new control and its font. The class
+        // and label are terminated strings live for the entire call.
+        unsafe {
+            let child = CreateWindowExW(
+                WS_EX_NOPARENTNOTIFY,
+                class.as_ptr(),
+                wide(text).as_ptr(),
+                WS_CHILD | flags,
+                pos.left,
+                pos.top,
+                pos.right,
+                pos.bottom,
+                self.dialog,
+                id as usize as _,
+                GetModuleHandleW(null()),
+                std::ptr::null(),
+            );
+            if child.is_null() {
+                self.failed = true;
+                return;
+            }
+            self.created.push(child);
+            SendMessageW(child, WM_SETFONT, self.font as usize, 0);
+            if SetWindowPos(
+                child,
+                self.after,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE,
+            ) == 0
+            {
+                self.failed = true;
+            }
+            self.after = child;
+        }
+    }
+}
+
+pub(super) fn playback(dialog: HWND, section: i32) -> bool {
+    // SAFETY: borrow the live dialog font and insert after its Help button.
+    let mut t = unsafe {
+        Playback {
+            dialog,
+            after: GetDlgItem(dialog, HELP),
+            font: SendMessageW(dialog, WM_GETFONT, 0, 0),
+            created: Vec::new(),
+            failed: false,
+        }
+    };
+    playback_fields(&mut t, section);
+    if t.failed {
+        // SAFETY: roll back only the controls created in this attempt.
+        for child in t.created {
+            unsafe {
+                DestroyWindow(child);
+            }
+        }
+    }
+    !t.failed
+}
+
+fn playback_fields(t: &mut impl Fields, section: i32) {
+    if section == VIDEO {
+        transport(t, VIDEO, [V_RATE, V_SKIP, V_VOLUME]);
+        t.label(VIDEO, [134, 101, 99, 12], "Video decoding");
+        t.list(DECODER, 239, 98, 188);
+        t.label(VIDEO, [134, 123, 99, 12], "HDR processing");
+        t.list(VIDEO_HDR, 239, 120, 188);
+        t.label(VIDEO, [134, 145, 99, 12], "When a video ends");
+        t.list(AFTER, 239, 142, 188);
+        t.check(AUTOPLAY, [130, 163, 98, 16], "Play on open");
+        t.check(MILLI, [230, 163, 101, 16], "Milliseconds");
+        t.check(RESUME, [333, 163, 96, 16], "Resume");
+        t.label(VIDEO, [134, 187, 99, 12], "Subtitle style");
+        t.list(CAPTION, 239, 184, 188);
+        t.label(VIDEO, [134, 209, 99, 12], "Subtitle size (%)");
+        t.edit(SIZE, 239, 207, 82);
+        t.label(VIDEO, [332, 209, 92, 12], "50 to 200%");
+        t.label(
+            VIDEO,
+            [134, 228, 292, 18],
+            "Turning off Resume and saving clears all saved video positions.",
+        );
+    } else {
+        transport(t, AUDIO, [A_RATE, A_SKIP, A_VOLUME]);
+        for (id, x, label) in [
+            (FADE, 134, "Track transitions"),
+            (REPEAT, 235, "Repeat"),
+            (GAIN, 336, "ReplayGain"),
+        ] {
+            t.label(AUDIO, [x, 86, 91, 11], label);
+            t.list(id, x, 98, 91);
+        }
+        t.label(AUDIO, [134, 123, 100, 11], "Equalizer (±12 dB)");
+        t.list(EQ, 239, 120, 188);
+        let trackbar = equalizer::class();
+        for (i, hz) in crate::commands::audio::FREQ.into_iter().enumerate() {
+            let x = 132 + i as u16 * 30;
+            let label = if hz >= 1000 {
+                format!("{}k", hz / 1000)
+            } else {
+                hz.to_string()
+            };
+            t.item(1000 + AUDIO, STATIC, SS_CENTER, [x, 140, 27, 11], &label);
+            t.create(
+                BAND + i as i32,
+                &trackbar,
+                equalizer::STYLE,
+                [x, 152, 27, 55],
+                &format!("{hz} Hz gain (dB)"),
+            );
+        }
+        t.label(AUDIO, [134, 215, 57, 12], "Scrubbing");
+        t.list(SCRUB, 195, 212, 102);
+        t.check(AUDIBLE, [302, 212, 132, 16], "Audible previews");
+        t.check(SPECTRUM, [130, 232, 125, 16], "Show spectrum");
+        t.check(
+            REMEMBER,
+            [258, 232, 176, 16],
+            "Remember listening positions",
+        );
+    }
+}
+
+fn transport(t: &mut impl Fields, page: i32, ids: [i32; 3]) {
     for (i, label) in ["Speed (×)", "Seek step (s)", "Volume (%)"]
         .iter()
         .enumerate()
@@ -116,7 +294,7 @@ fn transport(t: &mut Template, page: i32, ids: [i32; 3]) {
     }
 }
 
-pub(super) fn dialog() -> Vec<u32> {
+pub(super) fn dialog(initial: i32) -> Vec<u32> {
     let mut t = Template::new("UltraPXL settings", WIDTH, 288, WS_EX_COMPOSITED);
     t.item(CLOSE, BUTTON, 0, [WIDTH - 28, 5, 18, 16], "Close");
     for (i, title) in PAGES.iter().enumerate() {
@@ -223,65 +401,9 @@ pub(super) fn dialog() -> Vec<u32> {
         "Use the graphics card to process compatible RAW files. UltraPXL uses the CPU when needed.",
     );
 
-    transport(&mut t, VIDEO, [V_RATE, V_SKIP, V_VOLUME]);
-    t.label(VIDEO, [134, 101, 99, 12], "Video decoding");
-    t.list(DECODER, 239, 98, 188);
-    t.label(VIDEO, [134, 123, 99, 12], "HDR processing");
-    t.list(VIDEO_HDR, 239, 120, 188);
-    t.label(VIDEO, [134, 145, 99, 12], "When a video ends");
-    t.list(AFTER, 239, 142, 188);
-    t.check(AUTOPLAY, [130, 163, 98, 16], "Play on open");
-    t.check(MILLI, [230, 163, 101, 16], "Milliseconds");
-    t.check(RESUME, [333, 163, 96, 16], "Resume");
-    t.label(VIDEO, [134, 187, 99, 12], "Subtitle style");
-    t.list(CAPTION, 239, 184, 188);
-    t.label(VIDEO, [134, 209, 99, 12], "Subtitle size (%)");
-    t.edit(SIZE, 239, 207, 82);
-    t.label(VIDEO, [332, 209, 92, 12], "50 to 200%");
-    t.label(
-        VIDEO,
-        [134, 228, 292, 18],
-        "Turning off Resume and saving clears all saved video positions.",
-    );
-
-    transport(&mut t, AUDIO, [A_RATE, A_SKIP, A_VOLUME]);
-    for (id, x, label) in [
-        (FADE, 134, "Track transitions"),
-        (REPEAT, 235, "Repeat"),
-        (GAIN, 336, "ReplayGain"),
-    ] {
-        t.label(AUDIO, [x, 86, 91, 11], label);
-        t.list(id, x, 98, 91);
+    if matches!(initial, VIDEO | AUDIO) {
+        playback_fields(&mut t, initial);
     }
-    t.label(AUDIO, [134, 123, 100, 11], "Equalizer (±12 dB)");
-    t.list(EQ, 239, 120, 188);
-    let trackbar = equalizer::class();
-    for (i, hz) in crate::commands::audio::FREQ.into_iter().enumerate() {
-        let x = 132 + i as u16 * 30;
-        let label = if hz >= 1000 {
-            format!("{}k", hz / 1000)
-        } else {
-            hz.to_string()
-        };
-        t.item(1000 + AUDIO, STATIC, SS_CENTER, [x, 140, 27, 11], &label);
-        t.control(
-            BAND + i as i32,
-            &trackbar,
-            equalizer::STYLE,
-            [x, 152, 27, 55],
-            &format!("{hz} Hz gain (dB)"),
-        );
-    }
-    t.label(AUDIO, [134, 215, 57, 12], "Scrubbing");
-    t.list(SCRUB, 195, 212, 102);
-    t.check(AUDIBLE, [302, 212, 132, 16], "Audible previews");
-    t.check(SPECTRUM, [130, 232, 125, 16], "Show spectrum");
-    t.check(
-        REMEMBER,
-        [258, 232, 176, 16],
-        "Remember listening positions",
-    );
-
     t.label(SHORTCUTS, [134, 56, 74, 12], "Controls for");
     t.list(SCOPE, 215, 53, 212);
     t.label(SHORTCUTS, [134, 76, 166, 11], "&Action");
@@ -289,7 +411,8 @@ pub(super) fn dialog() -> Vec<u32> {
     t.item(
         ACTION,
         0x83, // LISTBOX
-        WS_TABSTOP
+        WS_CLIPSIBLINGS
+            | WS_TABSTOP
             | WS_VSCROLL
             | (LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32,
         [134, 89, 293, 126],

@@ -20,9 +20,14 @@ pub struct Sound {
 }
 impl Default for Sound {
     fn default() -> Self {
+        Playback::default().into()
+    }
+}
+impl From<Playback> for Sound {
+    fn from(playback: Playback) -> Self {
         Self {
-            volume: 80,
-            muted: true,
+            volume: playback.volume,
+            muted: playback.muted,
         }
     }
 }
@@ -663,10 +668,7 @@ impl Movie {
 }
 impl Viewer {
     pub fn load_playback(&mut self, playback: Playback) {
-        self.sound = Sound {
-            volume: playback.volume,
-            muted: playback.muted,
-        };
+        self.sound = playback.into();
         self.autoplay = playback.autoplay;
         self.video_rate = playback.rate;
         self.caption_prefs = playback.captions;

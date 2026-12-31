@@ -29,6 +29,74 @@ When testing the [information panel](interface.md#files-and-settings), use a lon
 
 In Settings, check that **? Help** follows the selected section and resetting Performance leaves Photos unchanged. Verify an existing audio shortcut on **I** still works after upgrading.
 
+### Settings redraw benchmark
+
+Compare optimized builds against `9194ddc` in the same Windows Sandbox session at 125% scale, using an empty viewer and the same portable preferences. Discard the first run of each build and alternate launch order for six more pairs. After warming the pages, time 16 synchronous full redraws, 40 alternating check states with redraw, then two circuits of all nine pages. The table shows median per-operation times across runs. CPU time covers the whole sequence.
+
+| Operation | Original | Shared widgets and tiled panels |
+| --- | ---: | ---: |
+| Full redraw | 14.05 ms | 6.52 ms |
+| Switch state and redraw | 18.90 ms | 8.35 ms |
+| Page change | 18.67 ms | 12.52 ms |
+| Process CPU time | 1,258 ms | 609 ms |
+| Private memory with Settings open | 46.75 MiB | 46.81 MiB |
+
+Moving control drawing into Rust widgets alone showed little change in a separate comparison (12.53 to 12.15 ms per full redraw). Most of the improvement came from drawing a small rounded tile and extending its straight edges. Each large surface uses a temporary bitmap, a device context and nine copies. Small panels, overlapping borders and failed copies retain full-path drawing. A further 72 page changes and 90 redraws left both builds at 28 GDI and 182 USER handles.
+
+Compare all nine pages, both themes, shortcut recording and reset, keyboard focus, scrolling, hover, pressed and dropdown states, and the equalizer. All 17 captured pairs matched pixel for pixel. The offscreen test compares both drawing paths at 100%, 125%, 150% and 200%. These timings cover synchronous work. Display latency, live moves between monitors and assistive technology require separate checks.
+
+### Shared dialog controls
+
+Compare the F1 selection and shortcut columns with Settings. Check the focus underline on editable values in Settings and Quick Edit. Verify that the caret and text selection remain native and that an invalid value keeps its warning color. Check the About panel, a dropdown, and the hover and pressed states of a switch before and after a theme change.
+
+In a Windows Sandbox comparison at 125% scale, the About image and the switch hover, press and dropdown captures matched exactly. No bright flashes were detected in 300 scrollbar samples per build during three drags using the red-channel check above. This samples one point. It cannot exclude transient artifacts elsewhere. Six alternating pairs measured 8.53 to 8.35 ms per switch update and 12.59 to 12.69 ms per page change. Both builds kept the same GDI and USER handle counts after the stress loop.
+
+The first comparison measured 6.27 to 6.60 ms per General repaint and 46.74 to 47.13 MiB of private memory with Settings open. A repeat used eight new alternating pairs. Warm each page with three redraws, then average 36 synchronous redraws per page and compare medians across pairs. General went from 6.41 to 6.48 ms, Audio from 9.72 to 9.80 ms and Keyboard shortcuts from 5.48 to 5.64 ms. The small extra cost buys consistent selection, focus and text layout. The shared widgets did not produce a further speedup.
+
+A separate optimized Windows probe compared the current drawing path with a Direct2D DC render target, reusing a factory, target and brush. Each draw bound the DC, drew the background and two rounded fills, then ended the draw. The table gives median microseconds per draw across six alternating batches on the same memory DC.
+
+| Area at 125% | Current drawing | Direct2D DC target | Draws per batch |
+| --- | ---: | ---: | ---: |
+| 904 × 720 panel | 345 | 1,476 | 40 |
+| 220 × 38 control | 86 | 877 | 500 |
+| 146 × 42 control | 76 | 977 | 500 |
+
+The DC path changed edge pixels and took longer for all three sizes. The viewer's Direct2D swap chain was outside this test. A separate redraw cost check on a hovered switch took 8.5 ms for 12 synchronous repaints and 48.7 ms for 72. This estimates the work of six frames per transition without measuring animation smoothness. Hover feedback remains immediate.
+
+### Settings startup and audio keyboard navigation
+
+Compare Preview 9 and Preview 10 release builds in Windows Sandbox at 125% scale. Launch the portable viewer without a file and press Ctrl+comma. Measure until the visible dialog responds to a synchronous message. After one warm-up pair, alternate build order across six pairs. The table gives medians. A first visit starts on General, goes to Video and then to Audio. Repeat visits cycle through all pages after warm-up.
+
+| Measurement | Preview 9 | Preview 10 |
+| --- | ---: | ---: |
+| Open Settings on General | 144.94 ms | 96.24 ms |
+| First visit to Video | 13.74 ms | 34.91 ms |
+| First visit to Audio | 22.21 ms | 56.91 ms |
+| Page change after warm-up | 12.48 ms | 11.17 ms |
+| General redraw | 6.23 ms | 6.53 ms |
+| Switch and redraw | 8.29 ms | 8.33 ms |
+| USER handles before visiting playback pages | 183 | 114 |
+| Idle private memory before opening Settings | 46.07 MiB | 45.99 MiB |
+| Peak working set during the run | 53.73 MiB | 53.69 MiB |
+
+Deferring hidden playback controls moves some work to the first visit. Opening both pages in succession can use up the entire initial saving. The active playback page is created with the dialog when opening Settings during playback. During silent MP4 playback the median fell from 153.83 to 123.59 ms across five openings per build. During silent MP3 playback, the first five openings went from 136.69 to 144.46 ms. Adding three more runs of five openings per build brought the combined medians to 135.15 and 119.74 ms. These figures measure dialog responsiveness. They do not measure decoding, frame presentation or audio start time.
+
+All 19 screenshot pairs matched, including direct playback entry, both themes, hover, pressed, dropdown, scrolling, reset and equalizer states. After 72 more page changes and 90 redraws, both builds remained at 28 GDI and 182 USER handles. A separate bitmap cache saved only about 0.15 ms per full redraw in an instrumented trial and was dropped. Check live monitor changes and assistive technology separately.
+
+For keyboard regression checks, open each audio panel and use Tab and Shift+Tab to cross the close button and reach the other controls. Check that a stationary pointer does not override the focused hint. Change the play shortcut and verify the hint shows it alongside Space. In Settings, change playback values, switch pages, then save. Repeat without visiting either playback page and verify that saved values are preserved.
+
+### Settings help and licenses
+
+Open **? Help** from each Settings page. Use F1 inside Settings to check that the right topic opens, then press F1 again to check that the dialog does not open recursively. Text should start unselected. Try Ctrl+A, Ctrl+C, Ctrl+Home and Ctrl+End. Check the close button with the mouse and with Tab and Space. Escape should return to the draft. Change the theme without saving and open Help again. In About, scroll to the optional runtime notices at the end of the licenses.
+
+Preview 11 passed these checks in Windows Sandbox at 125% scale. After 24 additional opens and closes, the viewer stayed at 35 GDI and 190 USER handles. The release executable grew by 12 KiB compared with Preview 10. The hidden dialog test checks that a system color notification preserves selection and scroll position. Live high-contrast changes, screen readers and moving between monitors with different scaling still need separate checks.
+
+### Scrollbars in shortcut lists and Settings help
+
+Compare Preview 11 and Preview 12 in Windows Sandbox at 125% scaling. In Keyboard shortcuts, drag the thumb down 72 pixels, then to the bottom. Scroll up one wheel notch, press End, then Home. Both builds reached the same top row indices (6, 14, 11, 14 and 0). Dragging preserved the selection. Check all three shortcut groups, both themes, the F1 guide, the general Settings page after leaving the list, and a scrollable license. Confirm that text remains selectable.
+
+Across three more drags, all 300 samples three pixels from the right and 30 pixels below the top of the dark track matched the panel background. This check covers one location. The drawing window costs one USER handle per decorated dialog. Another 72 page changes and 90 redraws left the viewer at 28 GDI and 183 USER handles. High contrast, assistive technology and live monitor transitions need separate checks. Dropdown popups keep their native scrollbars.
+
 ## Distribution preview
 
 The initial 0.2.0 viewer imported `VCRUNTIME140.dll` and failed to start on a Windows installation without it. The [dependency check](../tools/Resolve-NativeRuntime.ps1) rejected that executable. The rebuilt x64 viewer, setup, mpv and FFmpeg passed the import check. In both an extracted portable copy and an isolated all-users install, a Sigma fp DNG decoded through LibRaw at 1936 × 1090. The running viewer loaded both LibRaw DLLs and all four VC++ and OpenMP dependencies from its own `raw` directory.
@@ -1113,6 +1181,10 @@ Reject a change that risks file loss, shows obsolete content, blocks the window 
 
 ## Quick Edit in the Windows app
 
+Test a portrait HEVC MOV whose video stream appears in several FFmpeg track reference groups. Quick Edit should recognize a single 1080 × 1920 video from the 1920 × 1080 source with a −90° display matrix. Check that cover art stays separate and that repeated audio and subtitle streams appear once in input index order. The HDR export restriction still applies.
+
+In a comparison with Preview 12, 11 grouped HLG MOV files failed the dimensions check while an HLG MP4 and an SDR MP4 opened. Preview 13 opened all 13 and generated a portrait preview and a ten-frame timeline for each. Separate generated samples included a PQ MP4, a rotated SDR MOV, AVI, WebM, MKV, M4V, TS, M2TS, audio files and still images. These checks cover opening and orientation. They do not establish HDR color fidelity after re-encoding.
+
 Run [Test-Editor.ps1](../tools/Test-Editor.ps1) with the [development setup](../CONTRIBUTING.md). The test uses a temporary profile, generates silent media, drives native controls, saves and reopens projects and compares original file hashes. Use `-PhotoOnly` for the photo path without a playback runtime. For the extra encoder checks run `cargo test --release --locked -p ultrapxl-desktop -- --ignored editor:: --test-threads=1` with FFmpeg installed beside the release build under `video`.
 
 In a separate native dialog check, a 960 × 540 pattern with exposure, crop and an arrow exported as a 658 × 317 PNG. The compression test reported 15.3 KiB and the exported copy was 15,687 bytes. A 1.25–3.75 second selection with a brightness change produced 1280 × 720 H.264 with stereo AAC at 48 kHz. The container reported 2.52 seconds including stream timing offsets. The same selection with +0.25 dB gain exported to 2.50 seconds of stereo FLAC. All three files decoded and their originals retained identical SHA-256 hashes. These checks cover file output and timing. The silent UI fixtures do not measure listening quality.
@@ -1165,4 +1237,8 @@ The software encoder comparison used the first 12 frames of a 192 × 128, 24 fps
 
 For a 48 kHz mono FLAC sweep, WAV trim and removal matched the selected source samples exactly after decoding to signed 32-bit PCM. The first half-second also matched exactly after ALAC, floating-point WAV and PCM AIFF export. MP3, AAC, M4A AAC, Vorbis and Opus decoded with the expected peak range. Other checks covered 44.1 kHz stereo conversion with dither, a normalized FLAC with fades, gain, limiting and attached artwork, audio extraction, blocked source overwrite, malformed input and cancelling a running FFmpeg child.
 
-**Limits.** Stream-copy trims can retain material outside the selection at keyframe or packet boundaries. Use precise encoding for private cuts. Removing an interior section joins the first audio track. Timing changes can omit incompatible subtitles. Frame stepping based on nominal frame rate is approximate for variable-rate sources. The review checks available encoders and reports known conversions from FFmpeg input diagnostics. Tagged PQ/BT.2020 test video was allowed for stream copy and rejected for resizing. Untagged HDR cannot be reliably identified. Hardware encoding requires a working NVIDIA encoder and driver. The software checks above do not cover NVENC.
+**HDR editing.** A Windows x64 run with the same FFmpeg build decoded 78 short outputs, including three playable previews. Inputs included 11 portrait HEVC Dolby Vision 8.4 MOV clips, an 8-bit HLG MP4, a tagged PQ fixture and additional MOV, MP4, M4V, MKV, WebM, TS and M2TS inputs. The checks covered resize, crop, rotation and color adjustment. Re-encoded HDR movies retained the original BT.2020 HLG or PQ signal at 10 bits across HEVC, H.264 High 10, AV1, VP9, ProRes HQ and FFV1. Explicit SDR conversion produced BT.709 movies, GIF, animated WebP and PNG exports. A separate odd-sized crop and turn produced 1754 × 932 HEVC in both HLG and SDR with AAC audio.
+
+On this system, HEVC and AV1 started with NVENC. H.264 High 10 used software when NVENC was requested. The hardware check encodes a blank frame before review and export. A later device failure can still interrupt a job. Quick Edit checks the temporary movie's reported color format before publishing an HDR conversion. MP4 and MKV stream copies of a Dolby Vision 8.4 sample retained a readable configuration record. A MOV copy lost the record. Re-encoding discarded Dolby Vision enhancements.
+
+**Limits.** These tests check decodability, precision and signaling. They do not establish display accuracy, dynamic metadata fidelity or compatibility with every player. Converting 8-bit HLG to 10 bits cannot restore missing detail. Tone mapping uses a fixed peak and needs FFmpeg with zscale, tonemap and sidedata filters. Untagged HDR cannot be reliably identified. Stream-copy trims can retain material outside the selection at keyframe or packet boundaries. Use precise encoding for private cuts. Removing an interior section joins the first audio track. Timing changes can omit incompatible subtitles. Frame stepping based on nominal frame rate is approximate for variable-rate sources.

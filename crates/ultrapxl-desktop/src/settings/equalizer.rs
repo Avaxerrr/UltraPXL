@@ -1,7 +1,7 @@
 //! Each native trackbar exposes the actual signed gain to assistive technology.
 //! Draw and hit-test from the same geometry so positive gain is above zero.
 use super::*;
-use paint::Canvas;
+use paint::{Canvas, widgets::Track};
 use windows_sys::Win32::{
     Foundation::RECT,
     Graphics::Gdi::*,
@@ -56,84 +56,20 @@ pub(super) fn read(h: HWND) -> [i8; 10] {
     })
 }
 
-struct Track {
-    bounds: RECT,
-    top: i32,
-    bottom: i32,
-}
-
-impl Track {
-    fn new(hwnd: HWND) -> Self {
-        let mut bounds = RECT::default();
-        // SAFETY: this is the live trackbar client area, in scaled pixels.
-        unsafe { GetClientRect(hwnd, &mut bounds) };
-        let top = bounds.bottom / 12;
-        let bottom = (bounds.bottom * 3 / 4).max(top + 1);
-        Self {
-            bounds,
-            top,
-            bottom,
-        }
-    }
-
-    fn gain(&self, y: i32) -> isize {
-        let span = self.bottom - self.top;
-        let distance = y.clamp(self.top, self.bottom) - self.top;
-        (12 - (distance * 24 + span / 2) / span) as isize
-    }
-
-    fn y(&self, gain: i32) -> i32 {
-        self.top + ((12 - gain) * (self.bottom - self.top) + 12) / 24
-    }
+fn track(hwnd: HWND) -> Track {
+    let mut bounds = RECT::default();
+    // SAFETY: this is the live trackbar client area, in scaled pixels.
+    unsafe { GetClientRect(hwnd, &mut bounds) };
+    Track::new(bounds)
 }
 
 fn draw(hwnd: HWND, dc: HDC) {
-    let track = Track::new(hwnd);
-    let c = Canvas::new(hwnd, dc);
-    // SAFETY: query only. Both the parent and the slider outlive this paint.
-    let (gain, focus, dark) = unsafe {
-        (
-            SendMessageW(hwnd, TBM_GETPOS, 0, 0) as i32,
-            GetFocus() == hwnd,
-            checked(GetParent(hwnd), DARK),
-        )
-    };
-    let p = paint::colors(dark);
-    c.panel(track.bounds, 0, p.panel, p.panel);
-    if focus {
-        c.panel(track.bounds, 5, p.panel, p.accent);
+    // SAFETY: query only. Both the parent and slider outlive this paint.
+    unsafe {
+        let gain = SendMessageW(hwnd, TBM_GETPOS, 0, 0) as i32;
+        let palette = paint::colors(checked(GetParent(hwnd), DARK));
+        track(hwnd).draw(&Canvas::new(hwnd, dc), palette, gain, GetFocus() == hwnd);
     }
-    let x = track.bounds.right / 2;
-    let rect = |r, top, bottom| RECT {
-        left: x - r,
-        right: x + r,
-        top,
-        bottom,
-    };
-    let y = track.y(gain);
-    let zero = track.y(0);
-    let line = c.px(2);
-    c.panel(rect(line, track.top, track.bottom), 2, p.edge, p.edge);
-    c.panel(rect(c.px(7), zero, zero + c.px(1)), 0, p.muted, p.muted);
-    if gain != 0 {
-        c.panel(rect(line, y.min(zero), y.max(zero)), 2, p.accent, p.accent);
-    }
-    let r = c.px(5);
-    c.panel(rect(r, y - r, y + r), 5, p.accent, p.accent);
-    let value = if gain > 0 {
-        format!("+{gain}")
-    } else {
-        gain.to_string()
-    };
-    c.text(
-        &value.encode_utf16().collect::<Vec<_>>(),
-        RECT {
-            top: track.bottom + r,
-            ..track.bounds
-        },
-        p.text,
-        DT_CENTER,
-    );
 }
 
 unsafe extern "system" fn control(
@@ -189,7 +125,7 @@ unsafe extern "system" fn control(
             }
             _ => return DefSubclassProc(hwnd, msg, wp, lp),
         }
-        let gain = Track::new(hwnd).gain((lp >> 16) as i16 as i32);
+        let gain = track(hwnd).gain((lp >> 16) as i16 as i32);
         if gain != SendMessageW(hwnd, TBM_GETPOS, 0, 0) {
             // TBM_SETPOSNOTIFY requires newer common controls. Explicitly
             // issue the same notification on all supported Windows themes.

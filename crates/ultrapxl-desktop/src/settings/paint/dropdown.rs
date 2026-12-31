@@ -18,6 +18,20 @@ pub(crate) fn list_theme(list: HWND, dark: bool) {
     unsafe { SetWindowTheme(list, theme, null()) };
 }
 
+pub(super) fn size(combo: HWND, row: i32) {
+    // SAFETY: the dropdown and the selected value share a native combo.
+    // Leave room for the border around the closed selection.
+    unsafe {
+        SendMessageW(combo, CB_SETITEMHEIGHT, 0, row as isize);
+        SendMessageW(
+            combo,
+            CB_SETITEMHEIGHT,
+            usize::MAX,
+            (row - 6).max(1) as isize,
+        );
+    }
+}
+
 fn popup(combo: HWND) -> Option<HWND> {
     let mut info = COMBOBOXINFO {
         cbSize: size_of::<COMBOBOXINFO>() as u32,
@@ -46,13 +60,14 @@ fn changing_the_list_theme_preserves_scroll_and_selection() {
     unsafe {
         let dialog = CreateDialogIndirectParamW(
             GetModuleHandleW(null()),
-            layout::dialog().as_ptr().cast(),
+            layout::dialog(draft.initial).as_ptr().cast(),
             std::ptr::null_mut(),
             Some(callback),
             (&raw mut draft) as isize,
         );
         assert!(!dialog.is_null());
         let actions = GetDlgItem(dialog, ACTION);
+        page(dialog, AUDIO);
         let transitions = popup(GetDlgItem(dialog, FADE)).unwrap();
         for (section, list) in [(SHORTCUTS, actions), (AUDIO, transitions)] {
             page(dialog, section);

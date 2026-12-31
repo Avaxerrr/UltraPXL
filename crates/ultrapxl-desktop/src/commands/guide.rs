@@ -8,7 +8,6 @@ use crate::{
         paint::{self, Canvas, bgr},
     },
     shell::wide,
-    ui::Palette,
 };
 use windows_sys::Win32::{
     Foundation::{HWND, RECT},
@@ -26,7 +25,6 @@ const LISTBOX: u16 = 0x83;
 
 struct Guide {
     dark: bool,
-    colors: Palette,
     rows: Vec<Vec<u16>>,
 }
 
@@ -34,7 +32,6 @@ impl Guide {
     fn new(text: &str, dark: bool) -> Self {
         Self {
             dark,
-            colors: paint::colors(dark),
             rows: text.lines().filter(|s| !s.is_empty()).map(wide).collect(),
         }
     }
@@ -46,7 +43,8 @@ fn template() -> Vec<u32> {
     dialog.item(
         LIST,
         LISTBOX,
-        WS_TABSTOP
+        WS_CLIPSIBLINGS
+            | WS_TABSTOP
             | WS_VSCROLL
             | (LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT | LBS_HASSTRINGS) as u32,
         [10, HEADER + 4, 310, 208],
@@ -74,35 +72,6 @@ pub fn show_help(hwnd: HWND, bindings: &Settings, dark: bool) {
     }
 }
 
-fn draw_row(item: &DRAWITEMSTRUCT, row: &[u16], colors: Palette) {
-    let dc = item.hDC;
-    let mut rect = item.rcItem;
-    let selected = item.itemState & ODS_SELECTED != 0;
-    let mut parts = row.splitn(2, |&c| c == 9);
-    let name = parts.next().unwrap_or_default();
-    let hint = parts.next();
-    let (bg, fg, detail) = if selected {
-        (colors.accent, colors.on_accent, colors.on_accent)
-    } else if hint.is_some() {
-        (colors.panel, colors.text, colors.muted)
-    } else {
-        (colors.title, colors.accent, colors.accent)
-    };
-    let canvas = Canvas::new(item.hwndItem, dc);
-    canvas.row(
-        rect,
-        if selected { colors.panel } else { bg },
-        selected.then_some(bg),
-    );
-    let pad = (rect.bottom - rect.top) / 2;
-    rect.left += pad;
-    rect.right -= pad;
-    canvas.text(name, rect, fg, DT_NOPREFIX);
-    if let Some(keys) = hint {
-        canvas.text(keys, rect, detail, DT_NOPREFIX | DT_RIGHT);
-    }
-}
-
 unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> isize {
     // SAFETY: the dialog's user data refers only to the immutable guide in show_help.
     unsafe {
@@ -115,7 +84,7 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
         match msg {
             WM_INITDIALOG => {
                 paint::frame_init(hwnd, guide.dark);
-                paint::list_theme(GetDlgItem(hwnd, LIST), guide.dark);
+                paint::reading_list(GetDlgItem(hwnd, LIST), guide.dark);
                 let mut row = RECT {
                     bottom: 16,
                     ..Default::default()
@@ -128,14 +97,29 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
                 SendDlgItemMessageW(hwnd, LIST, LB_SETCURSEL, 0, 0);
                 1
             }
+            WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => {
+                paint::reading_list(GetDlgItem(hwnd, LIST), guide.dark);
+                RedrawWindow(
+                    hwnd,
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
+                );
+                1
+            }
             WM_CTLCOLORLISTBOX => {
-                SetDCBrushColor(wp as HDC, bgr(guide.colors.panel));
+                SetDCBrushColor(wp as HDC, bgr(paint::colors(guide.dark).panel));
                 GetStockObject(DC_BRUSH) as isize
             }
             WM_DRAWITEM if wp == LIST as usize && lp != 0 => {
                 let item = &*(lp as *const DRAWITEMSTRUCT);
                 if let Some(row) = guide.rows.get(item.itemID as usize) {
-                    draw_row(item, &row[..row.len() - 1], guide.colors);
+                    Canvas::new(item.hwndItem, item.hDC).shortcut_row(
+                        item.rcItem,
+                        &row[..row.len() - 1],
+                        item.itemState & ODS_SELECTED != 0,
+                        paint::colors(guide.dark),
+                    );
                 }
                 1
             }
