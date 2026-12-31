@@ -9,7 +9,7 @@
 
 Open a file and start browsing its folder. Compare two shots at full resolution, scrub a video to find a frame, or listen to an album while you work. UltraPXL works offline without an account, a library import or a background indexing service.
 
-**[Download Windows installer · 89.7 MiB](https://github.com/Avaxerrr/UltraPXL/releases/download/v0.2.0/UltraPXL-0.2.0-Setup-x64.exe)** &nbsp; · &nbsp; **[Download portable ZIP · 100.1 MiB](https://github.com/Avaxerrr/UltraPXL/releases/download/v0.2.0/UltraPXL-0.2.0-Portable-x64.zip)**
+**[Download Windows installer · 89.9 MiB](https://github.com/Avaxerrr/UltraPXL/releases/download/v0.3.0/UltraPXL-0.3.0-Setup-x64.exe)** &nbsp; · &nbsp; **[Download portable ZIP · 100.2 MiB](https://github.com/Avaxerrr/UltraPXL/releases/download/v0.3.0/UltraPXL-0.3.0-Portable-x64.zip)**
 
 **Windows 10 and 11 x64** · [Website](https://avaxerrr.github.io/UltraPXL/) · [Get started](#get-started) · [Formats](docs/formats.md) · [Keyboard shortcuts](docs/interface.md#input-defaults) · [Privacy](PRIVACY.md)
 
@@ -23,16 +23,16 @@ Open a file and start browsing its folder. Compare two shots at full resolution,
 
 ## Get started
 
-**v0.2.0** · [Release notes and checksums](https://github.com/Avaxerrr/UltraPXL/releases/tag/v0.2.0) · [Build from source](CONTRIBUTING.md#build-on-windows)
+**v0.3.0** · [Release notes and checksums](https://github.com/Avaxerrr/UltraPXL/releases/tag/v0.3.0) · [Build from source](CONTRIBUTING.md#build-on-windows)
 
-**Testing the next version?** [0.3.0 Beta 1](https://github.com/Avaxerrr/UltraPXL/releases/tag/v0.3.0-beta.1) is an optional preview. Download it manually from 0.2.0. In the beta, open **Settings → About → Version and updates** to [include future previews](docs/interface.md#about-and-updates).
+To try future betas and release candidates, open **Settings → About → Version and updates** and [enable preview updates](docs/interface.md#about-and-updates). Stable updates are the default.
 
 Choose one download. Both editions include camera RAW decoding, playback and editing tools.
 
 | Edition | How to run it | Settings and updates |
 | --- | --- | --- |
-| **Setup** | Run `UltraPXL-0.2.0-Setup-x64.exe`. Choose **Just me** or **All users**, shortcuts and **Open with** file types. | Each account has its own settings. Just me supports verified updates on exit. All users requires an administrator to install and update. |
-| **Portable** | Extract all of `UltraPXL-0.2.0-Portable-x64.zip` to a writable folder and run `UltraPXL.exe`. | Settings stay in the adjacent `Data` folder. Updates are manual. |
+| **Setup** | Run `UltraPXL-0.3.0-Setup-x64.exe`. Choose **Just me** or **All users**, shortcuts and **Open with** file types. | Each account has its own settings. Just me supports verified updates on exit. All users requires an administrator to install and update. |
+| **Portable** | Extract all of `UltraPXL-0.3.0-Portable-x64.zip` to a writable folder and run `UltraPXL.exe`. | Settings stay in the adjacent `Data` folder. Updates are manual. |
 
 Keep the `raw` and `video` folders beside the viewer. To change install scope, uninstall the previous copy first. Your personal settings stay in place.
 
@@ -57,7 +57,7 @@ Open JPEG, PNG, WebP, GIF, TIFF, HEIC, AVIF, JPEG XL, SVG, camera RAW, MP4, MKV,
 
 ## Lightweight for everyday viewing
 
-UltraPXL uses Rust, Win32 and Direct2D. In v0.2.0 the viewer executable is **16.7 MiB**. The extracted portable package is **249.1 MiB** including the media tools. Browsing a folder of photos doesn't start a video player or an export process.
+UltraPXL uses Rust, Win32 and Direct2D. In v0.3.0 the viewer executable is **17.0 MiB**. The extracted portable package is **249.5 MiB** including the media tools. Browsing a folder of photos doesn't start a video player or an export process.
 
 - Nearby images preload in the background. Under memory pressure UltraPXL reduces that work first, preserving full-resolution inspection and folder order.
 - A 50 MP photo alone can require about 191 MiB for a single decoded buffer. Large images, video and exports require more memory than an idle window.

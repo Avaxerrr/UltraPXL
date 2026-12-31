@@ -1024,11 +1024,11 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "ultrapxl-core"
-version = "0.3.0-beta.1"
+version = "0.3.0"
 
 [[package]]
 name = "ultrapxl-desktop"
-version = "0.3.0-beta.1"
+version = "0.3.0"
 dependencies = [
  "crc32fast",
  "kamadak-exif",
@@ -1049,7 +1049,7 @@ dependencies = [
 
 [[package]]
 name = "ultrapxl-image"
-version = "0.3.0-beta.1"
+version = "0.3.0"
 dependencies = [
  "ab_glyph",
  "flate2",

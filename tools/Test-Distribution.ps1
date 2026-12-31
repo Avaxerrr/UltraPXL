@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Directory,
-    [string]$Version = '0.3.0-beta.1',
+    [string]$Version = '0.3.0',
     [string]$PreviousSetup,
     [switch]$Signed
 )

@@ -134,8 +134,8 @@ On the release machine, build with `-Sign` to create a detached installer signat
 
 ```powershell
 .\tools\New-Distribution.ps1 -OutputDirectory .\target\dist\candidate -Sign
-.\tools\Test-Distribution.ps1 -Directory .\target\dist\candidate -Version 0.3.0-beta.1 -Signed
-$env:ULTRAPXL_TEST_SETUP = (Resolve-Path .\target\dist\candidate\UltraPXL-0.3.0-beta.1-Setup-x64.exe).Path
+.\tools\Test-Distribution.ps1 -Directory .\target\dist\candidate -Version 0.3.0 -Signed
+$env:ULTRAPXL_TEST_SETUP = (Resolve-Path .\target\dist\candidate\UltraPXL-0.3.0-Setup-x64.exe).Path
 cargo test -p ultrapxl-desktop --locked release_signer_matches_updater -- --ignored
 ```
 

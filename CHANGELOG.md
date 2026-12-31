@@ -2,9 +2,9 @@
 
 [Project home](README.md) · [Roadmap](docs/product.md) · [Test methods](docs/verification.md)
 
-These are development previews. The version numbers identify builds used in testing. The repository history groups 0.1.2 through 0.1.4 in one commit.
+The repository history groups 0.1.2 through 0.1.4 in one commit.
 
-## Unreleased
+## 0.3.0
 
 - Keep right-click menu shortcuts in a separate column and use consistent focus and selection styles across Settings, Quick Edit and playback dialogs.
 - Match the audio and video playback icons and volume boost indicator. Mark zero on the player equalizer and keep selected rows readable in Windows contrast themes.
