@@ -574,11 +574,15 @@ pub(super) fn draw(
             Line(i) => a.source.line() == Some(i),
             _ => false,
         };
-        let ink = if active || hot { c.accent } else { c.text };
-        if (hot || active) && !matches!(id, Seek | Toggle | Volume) {
-            p.fill(r, 6., if hot { c.hover } else { c.pressed })
+        let mut ink = if active || hot { c.accent } else { c.text };
+        // Search and EQ draw several colors on the panel, including labels outside the track.
+        let outline = hot && m.contrast.is_some() && matches!(id, FindTrack | Eq(_));
+        if (hot || active) && !outline && !matches!(id, Seek | Toggle | Volume) {
+            let fill = if hot { c.hover } else { c.pressed };
+            p.fill(r, 6., fill);
+            ink = c.on_surface(fill, ink);
         }
-        if a.focus == Some(id) {
+        if outline || a.focus == Some(id) {
             p.border(r, 6., c.accent, 1.5)
         }
         let center = |s: &str| p.center(s, Style::Label, ink, x, y);
@@ -587,19 +591,7 @@ pub(super) fn draw(
             Seek => timeline(p, c, a, r),
             Toggle => {
                 p.dot(x, y, if hot { 23. } else { 21. }, c.accent);
-                p.center(
-                    if a.ended {
-                        "\u{e72c}"
-                    } else if a.paused || !a.ready {
-                        "\u{e768}"
-                    } else {
-                        "\u{e769}"
-                    },
-                    Style::Icon,
-                    c.on_accent,
-                    x,
-                    y,
-                );
+                icons::playback(p, m, c, x, y, a.ended, a.paused || !a.ready)?;
             }
             Prev => icon("\u{e892}"),
             Next => icon("\u{e893}"),
@@ -610,45 +602,25 @@ pub(super) fn draw(
             } else {
                 "\u{e8ee}"
             }),
-            Skip(s) => {
-                let d = s.signum() as f32;
-                p.arc(
-                    (x + 9.53 * d, y - 4.5),
-                    (x, y - 10.),
-                    11.,
-                    d > 0.,
-                    true,
-                    ink,
-                )?;
-                p.polygon(
-                    &[(x - d, y - 14.), (x + 5. * d, y - 10.), (x - d, y - 6.)],
-                    ink,
-                )?;
-                p.center(&s.abs().to_string(), Style::Meta, ink, x, y + 1.);
-            }
-            Mute => icon(if a.prefs.muted {
-                "\u{e74f}"
-            } else if a.prefs.volume < 34 {
-                "\u{e993}"
-            } else if a.prefs.volume < 67 {
-                "\u{e994}"
-            } else {
-                "\u{e995}"
-            }),
+            Skip(s) => icons::skip(p, x, y, s, ink)?,
+            Mute => icons::speaker(p, x, y, a.prefs.volume.into(), a.prefs.muted, ink, c)?,
             Volume => {
-                let level = a.prefs.volume as f32 / 200.;
-                let x = r.left + (r.right - r.left) * level;
-                let color = if a.prefs.muted {
-                    c.disabled
-                } else if level > 0.5 {
-                    c.boost
-                } else {
-                    c.accent
-                };
-                p.fill(rect(r.left, y - 2., r.right - r.left, 4.), 2., c.edge);
-                p.fill(rect(r.left, y - 2., x - r.left, 4.), 2., color);
-                p.fill(rect((r.left + r.right) / 2., y - 4., 1., 8.), 0., c.muted);
-                p.dot(x, y, 5., color);
+                let level = adjustment::volume_fraction(a.prefs.volume.into());
+                let width = r.right - r.left;
+                let mid = r.left + width * 0.5;
+                let x = r.left + width * level;
+                let color = c.volume_ink(a.prefs.volume.into(), a.prefs.muted);
+                p.fill(rect(r.left, y - 2., width, 4.), 2., c.edge);
+                p.fill(
+                    rect(r.left, y - 2., x.min(mid) - r.left, 4.),
+                    2.,
+                    if a.prefs.muted { c.disabled } else { c.accent },
+                );
+                if x > mid {
+                    p.fill(rect(mid, y - 2., x - mid, 4.), 2., color);
+                }
+                p.fill(rect(mid, y - 5., 1., 10.), 0., c.muted);
+                p.dot(x, y, if hot { 7. } else { 6. }, color);
             }
             Mini => icon(if m.mini { "\u{e73f}" } else { "\u{e8a7}" }),
             Menu => icons::glyph(p, Button::Menu, x, y, ink, c.panel, m)?,
@@ -659,7 +631,7 @@ pub(super) fn draw(
             Show(Panel::Lyrics) => center("Lyrics"),
             Show(Panel::Equalizer) => center("Equalizer"),
             SavePlaylist => center("Save"),
-            FindTrack => queue::field(p, c, a, r),
+            FindTrack => queue::field(p, c, a, r, outline),
             ClearSearch => icon("\u{e711}"),
             Add(_) => center("+ Add track"),
             Select(i) => queue::row(p, c, a, r, i, ink),
@@ -688,18 +660,16 @@ pub(super) fn draw(
             Eq(i) => {
                 let b = a.prefs.bands[i];
                 let h = r.bottom - r.top - 16.;
-                let cy = y - h * b as f32 / 24.;
+                let cy = r.bottom - 8. - h * adjustment::eq_fraction(b);
+                let fg = c.accent;
+                let muted = c.muted;
                 p.fill(rect(x - 2., y - h / 2., 4., h), 2., c.edge);
-                p.fill(rect(x - 2., cy.min(y), 4., (cy - y).abs()), 2., c.accent);
-                p.dot(x, cy, 5., c.accent);
-                p.center(&format!("{b:+}"), Style::Meta, ink, x, r.top - 9.);
-                let f = FREQ[i];
+                p.fill(rect(x - 7., y, 14., 1.), 0., muted);
+                p.fill(rect(x - 2., cy.min(y), 4., (cy - y).abs()), 2., fg);
+                p.dot(x, cy, 5., fg);
+                p.center(&adjustment::gain_label(b), Style::Meta, ink, x, r.top - 9.);
                 p.center(
-                    &if f >= 1000 {
-                        format!("{}k", f / 1000)
-                    } else {
-                        f.to_string()
-                    },
+                    &adjustment::frequency(FREQ[i]),
                     Style::Meta,
                     c.muted,
                     x,

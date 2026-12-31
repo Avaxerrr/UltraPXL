@@ -18,6 +18,7 @@ use windows_sys::Win32::{
     System::LibraryLoader::GetModuleHandleW,
     UI::{
         Controls::{EM_SETLIMITTEXT, EM_SETSEL},
+        Input::KeyboardAndMouse::GetFocus,
         WindowsAndMessaging::*,
     },
 };
@@ -35,7 +36,7 @@ struct Edit {
 }
 
 fn speed(value: &str) -> Option<u16> {
-    Kind::Speed.parse(&value.trim().replace(',', "."))
+    Kind::Speed.parse(value.trim())
 }
 
 impl Edit {
@@ -190,7 +191,15 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
                 1
             }
             WM_COMMAND => {
-                match (wp as u16 as i32, (wp >> 16) as u32) {
+                let event = (wp as u16 as i32, (wp >> 16) as u32);
+                if matches!(
+                    event,
+                    (FIELD, EN_CHANGE | EN_SETFOCUS | EN_KILLFOCUS) | (IDOK, 0)
+                ) {
+                    let frame = paint::area(hwnd, 14, 43, WIDTH - 14, 62);
+                    InvalidateRect(hwnd, &frame, 1);
+                }
+                match event {
                     (IDOK, 0) => {
                         let mut buf = [0u16; 25];
                         let n = GetDlgItemTextW(hwnd, FIELD, buf.as_mut_ptr(), buf.len() as i32);
@@ -216,11 +225,7 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
             }
             WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT => {
                 let dc = wp as HDC;
-                let bg = if msg == WM_CTLCOLOREDIT {
-                    p.panel
-                } else {
-                    p.title
-                };
+                let bg = p.title;
                 let ink = if GetDlgCtrlID(lp as HWND) == NOTE {
                     p.warning
                 } else {
@@ -234,11 +239,11 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
             WM_ERASEBKGND => {
                 paint::frame(hwnd, msg, wp, lp, edit.title, edit.dark);
                 if !matches!(edit.action, DeletePreset(_)) {
-                    paint::Canvas::new(hwnd, wp as HDC).panel(
+                    paint::Canvas::new(hwnd, wp as HDC).field(
                         paint::area(hwnd, 14, 43, WIDTH - 14, 62),
-                        6,
-                        p.panel,
-                        p.accent,
+                        p,
+                        GetFocus() == GetDlgItem(hwnd, FIELD),
+                        GetWindowTextLengthW(GetDlgItem(hwnd, NOTE)) != 0,
                     );
                 }
                 1

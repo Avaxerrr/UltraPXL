@@ -14,6 +14,21 @@ The update tests compare numbered betas in reverse publication order, exclude dr
 
 ## Information panels and settings
 
+**Shared controls, Preview 16.** Windows Sandbox at 125% scaling ran Preview 15 and 16 in alternating order. After one warm-up per build, ten measured runs each gave these medians. Each run opened the welcome window and Settings, visited all pages, then measured 16 redraws, 40 switch changes and two passes through nine pages.
+
+| Measure | Preview 15 | Preview 16 |
+| --- | ---: | ---: |
+| Window ready for messages | 462.8 ms | 462.0 ms |
+| Settings ready for messages | 99.7 ms | 95.9 ms |
+| Redraw | 6.27 ms | 6.28 ms |
+| Page change | 11.66 ms | 11.46 ms |
+| Private memory with Settings open | 46.82 MiB | 47.10 MiB |
+| Peak working set | 53.86 MiB | 53.77 MiB |
+
+The ranges overlapped. Neither build accumulated GDI or USER handles during the measured loop. An earlier six-pair run overlapped compilation and other tests and included a 4.1 s startup outlier. The table uses the isolated repeat. These timings measure message handling in a VM and exclude media loading.
+
+Separate checks covered the menu and Settings, keyboard input on an equalizer band, the audio speed error state and applying 1.25× video speed with a decimal comma. Windows high contrast checks included the selected queue row and the Quick Edit tool rail. Live monitor changes, screen readers and input method composition still need separate checks.
+
 - In **Keyboard shortcuts**, scroll to the last row, focus **Shortcut** and press a key combination. Check that the selection and scroll position stay put. Test Esc, Tab, a conflicting key, Clear and a single-group reset. Check the saved combination in F1 and in the viewer.
 - In **Audio**, drag a band up and down, use the arrow keys to adjust it by 1 dB and choose **Flat**. Check that all ten values return to zero. Save and reopen a custom setting. Test with audio muted and video unmuted, then reverse the two. Check that changing another setting leaves both mute states alone.
 - In the shortcut list, F1 guide and long Settings and Quick Edit dropdowns, hover over the scrollbar, drag the thumb, use the wheel and press Page Down. Check the track and focus outline in both themes and high contrast.

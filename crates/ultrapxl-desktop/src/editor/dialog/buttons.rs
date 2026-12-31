@@ -101,7 +101,6 @@ pub(super) fn draw(parent: HWND, item: &DRAWITEMSTRUCT) -> bool {
     }
     let enabled = item.itemState & ODS_DISABLED == 0;
     let state = paint::Interaction::new(enabled, item.itemState & ODS_SELECTED != 0, over);
-    let pressed = state == paint::Interaction::Pressed;
     let over = state == paint::Interaction::Hover;
     let focused = item.itemState & ODS_FOCUS != 0 && item.itemState & ODS_NOFOCUSRECT == 0;
     let tool = (TAB..TAB + 6).contains(&id);
@@ -115,39 +114,20 @@ pub(super) fn draw(parent: HWND, item: &DRAWITEMSTRUCT) -> bool {
         active || id == COMPARE && name == "Show edits" || id == SAMPLE && name == "Stop preview";
     let primary = (id == IDOK || id == APPLY_CROP && name == "Apply crop") && enabled;
     c.panel(r, 0, sheet, sheet);
-    if primary {
+    let ink = if primary {
         c.primary(r, p, state, focused);
-    } else {
-        let fill = if pressed {
-            p.pressed
-        } else if highlighted {
-            view::blend(sheet, p.accent, if over { 24 } else { 15 })
-        } else if over {
-            p.hover
-        } else if matches!(id, SAMPLE | EXTRA | EXTRA2) {
-            view::blend(sheet, p.text, 7)
-        } else {
-            sheet
-        };
-        if fill != sheet || focused {
-            c.panel(
-                r,
-                if tool { 9 } else { 6 },
-                fill,
-                if focused { p.accent } else { fill },
-            );
-        }
-    }
-    let ink = if !enabled {
-        p.disabled
-    } else if primary {
         p.on_accent
-    } else if highlighted {
-        p.accent
-    } else if tool && !over {
-        p.muted
+    } else if tool {
+        let color = c.navigation(r, p, state, active, focused);
+        if enabled && !active && !over && state == paint::Interaction::Rest {
+            p.muted
+        } else {
+            color
+        }
+    } else if matches!(id, SAMPLE | EXTRA | EXTRA2) && !highlighted {
+        c.secondary(r, p, state, focused)
     } else {
-        p.text
+        c.action(r, p, state, focused, highlighted)
     };
     if id == IDCANCEL {
         if name == "Cancel" {
@@ -192,19 +172,6 @@ pub(super) fn draw(parent: HWND, item: &DRAWITEMSTRUCT) -> bool {
             ink,
             DT_CENTER,
         );
-        if active {
-            c.panel(
-                RECT {
-                    left: 0,
-                    right: c.px(3),
-                    top: r.bottom / 3,
-                    bottom: r.bottom * 2 / 3,
-                },
-                2,
-                p.accent,
-                p.accent,
-            );
-        }
         return true;
     }
     let glyph = match id {

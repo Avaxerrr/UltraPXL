@@ -1,6 +1,7 @@
 //! Dialog widgets. Render a snapshot on any dialog canvas without querying
 //! the window tree, handling messages or owning native resources.
 use super::{Canvas, Mark, Palette, RECT};
+use crate::ui::adjustment;
 use windows_sys::Win32::Graphics::Gdi::{
     DT_CENTER, DT_END_ELLIPSIS, DT_HIDEPREFIX, DT_NOPREFIX, DT_RIGHT, GetTextExtentPoint32W,
 };
@@ -32,6 +33,79 @@ impl Canvas {
             };
             self.panel(inner, 4, fill, p.on_accent);
         }
+    }
+
+    /// Sidebar items and the editor tool rail keep their own contents.
+    /// The same selection, disabled and keyboard focus treatments surround them.
+    pub(crate) fn navigation(
+        &self,
+        rect: RECT,
+        p: Palette,
+        state: Interaction,
+        selected: bool,
+        focus: bool,
+    ) -> u32 {
+        if selected {
+            self.highlight(rect, p);
+            if focus {
+                let outline = RECT {
+                    left: rect.left + self.px(3),
+                    right: rect.right - self.px(3),
+                    top: rect.top + 1,
+                    bottom: rect.bottom - 1,
+                };
+                self.panel(outline, 5, p.hover, p.accent);
+            }
+            return p.on_surface(p.hover, p.accent);
+        }
+        self.action(rect, p, state, focus, false)
+    }
+
+    pub(crate) fn action(
+        &self,
+        rect: RECT,
+        p: Palette,
+        state: Interaction,
+        focus: bool,
+        selected: bool,
+    ) -> u32 {
+        let fill = state.fill(p, if selected { p.hover } else { p.title });
+        if selected || focus || matches!(state, Interaction::Hover | Interaction::Pressed) {
+            self.panel(
+                rect,
+                CONTROL_RADIUS,
+                fill,
+                if focus { p.accent } else { fill },
+            );
+        }
+        let ink = if state == Interaction::Disabled {
+            p.disabled
+        } else if selected {
+            p.accent
+        } else {
+            p.text
+        };
+        p.on_surface(fill, ink)
+    }
+
+    pub(crate) fn secondary(&self, rect: RECT, p: Palette, state: Interaction, focus: bool) -> u32 {
+        let fill = state.fill(p, p.panel);
+        let edge = if focus {
+            p.accent
+        } else if state == Interaction::Hover {
+            p.muted
+        } else {
+            p.edge
+        };
+        self.panel(rect, CONTROL_RADIUS, fill, edge);
+        p.on_surface(
+            fill,
+            if state == Interaction::Disabled {
+                p.disabled
+            } else {
+                p.text
+            },
+        )
     }
 
     pub(crate) fn section_heading(&self, title: &str, rect: RECT, p: Palette) {
@@ -121,7 +195,7 @@ impl Canvas {
     }
 }
 
-fn shortcut_columns(label: &mut RECT, width: i32, gap: i32) -> RECT {
+pub(crate) fn shortcut_columns(label: &mut RECT, width: i32, gap: i32) -> RECT {
     let available = (label.right - label.left).max(0);
     let gap = gap.min(available / 4);
     let key = RECT {
@@ -152,6 +226,14 @@ pub(crate) enum Interaction {
 }
 
 impl Interaction {
+    fn fill(self, p: Palette, rest: u32) -> u32 {
+        match self {
+            Self::Pressed => p.pressed,
+            Self::Hover => p.hover,
+            _ => rest,
+        }
+    }
+
     pub(crate) fn new(enabled: bool, pressed: bool, over: bool) -> Self {
         if !enabled {
             Self::Disabled
@@ -183,47 +265,19 @@ impl Widget<'_> {
         let pressed = self.interaction == Interaction::Pressed;
         let sheet = if self.frame { p.title } else { p.panel };
         c.panel(rect, 0, sheet, sheet);
-        let bg = match self.interaction {
-            Interaction::Pressed => p.pressed,
-            Interaction::Hover => p.hover,
-            _ => sheet,
-        };
-        let ink = if bg == p.accent { p.on_accent } else { p.text };
+        let bg = self.interaction.fill(p, sheet);
+        let ink = p.on_surface(bg, p.text);
         let label = self.label;
         let mut flags = if self.hide_mnemonic { DT_HIDEPREFIX } else { 0 };
         match self.face {
             Face::Navigation(selected) => {
-                if selected {
-                    c.highlight(rect, p);
-                } else if over || pressed || focus {
-                    c.panel(rect, CONTROL_RADIUS, bg, if focus { p.accent } else { bg });
-                }
-                if focus && selected {
-                    let outline = RECT {
-                        left: rect.left + c.px(3),
-                        right: rect.right - c.px(3),
-                        top: rect.top + 1,
-                        bottom: rect.bottom - 1,
-                    };
-                    c.panel(outline, 5, p.hover, p.accent);
-                }
+                let ink = c.navigation(rect, p, self.interaction, selected, focus);
                 rect.left += c.px(16);
-                c.text(
-                    label,
-                    rect,
-                    if selected && p.hover == p.accent {
-                        p.on_accent
-                    } else if selected {
-                        p.accent
-                    } else {
-                        ink
-                    },
-                    flags | DT_END_ELLIPSIS,
-                );
+                c.text(label, rect, ink, flags | DT_END_ELLIPSIS);
                 return;
             }
             Face::Close => {
-                c.panel(rect, CONTROL_RADIUS, bg, if focus { p.accent } else { bg });
+                let ink = c.action(rect, p, self.interaction, focus, false);
                 c.mark(rect.right / 2, cy, ink, Mark::Close);
                 return;
             }
@@ -237,15 +291,14 @@ impl Widget<'_> {
                 c.text(label, rect, p.on_accent, flags | DT_CENTER);
                 return;
             }
-            Face::Secondary | Face::Button | Face::Choice => {
+            Face::Secondary => {
+                let ink = c.secondary(rect, p, self.interaction, focus);
+                c.text(label, rect, ink, flags | DT_CENTER);
+                return;
+            }
+            Face::Button | Face::Choice => {
                 let list = matches!(self.face, Face::Choice);
-                let fill = if over || pressed {
-                    bg
-                } else if matches!(self.face, Face::Secondary) {
-                    p.panel
-                } else {
-                    p.title
-                };
+                let fill = if over || pressed { bg } else { p.title };
                 c.panel(
                     rect,
                     CONTROL_RADIUS,
@@ -327,13 +380,15 @@ impl Track {
     }
 
     pub(crate) fn gain(&self, y: i32) -> isize {
-        let span = self.bottom - self.top;
-        let distance = y.clamp(self.top, self.bottom) - self.top;
-        (12 - (distance * 24 + span / 2) / span) as isize
+        let fraction =
+            (self.bottom - y.clamp(self.top, self.bottom)) as f32 / (self.bottom - self.top) as f32;
+        adjustment::eq_gain(fraction) as isize
     }
 
     fn y(&self, gain: i32) -> i32 {
-        self.top + ((12 - gain) * (self.bottom - self.top) + 12) / 24
+        self.top
+            + ((1. - adjustment::eq_fraction(gain as i8)) * (self.bottom - self.top) as f32).round()
+                as i32
     }
     pub(crate) fn draw(&self, c: &Canvas, p: Palette, gain: i32, focus: bool) {
         c.panel(self.bounds, 0, p.panel, p.panel);
@@ -357,11 +412,7 @@ impl Track {
         }
         let r = c.px(5);
         c.panel(rect(r, y - r, y + r), 5, p.accent, p.accent);
-        let value = if gain > 0 {
-            format!("+{gain}")
-        } else {
-            gain.to_string()
-        };
+        let value = adjustment::gain_label(gain as i8);
         c.text(
             &value.encode_utf16().collect::<Vec<_>>(),
             RECT {

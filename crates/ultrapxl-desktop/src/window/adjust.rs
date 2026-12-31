@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     commands::Transport as Action,
-    settings::paint::Canvas,
+    settings::paint::{Canvas, Interaction},
     ui::adjustment::{Bounds, Kind, Part},
 };
 use windows_sys::Win32::{System::SystemServices::SS_OWNERDRAW, UI::Controls::DRAWITEMSTRUCT};
@@ -469,25 +469,7 @@ pub fn draw(item: &DRAWITEMSTRUCT) {
         bottom: canvas.px(y + h),
     };
     canvas.background(item.hwndItem, c);
-    // SAFETY: the borrowed DC is live for this draw. Restore its font before deletion.
-    unsafe {
-        let font = CreateFontW(
-            -canvas.px(13),
-            0,
-            0,
-            0,
-            FW_NORMAL as i32,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET as u32,
-            0,
-            0,
-            CLEARTYPE_QUALITY as u32,
-            0,
-            w!("Segoe UI"),
-        );
-        let old = SelectObject(dc, font);
+    canvas.overlay_text(false, || {
         let text = |label: &str, r: Bounds, ink: u32, flags: u32| {
             canvas.text(
                 &label.encode_utf16().collect::<Vec<_>>(),
@@ -524,7 +506,7 @@ pub fn draw(item: &DRAWITEMSTRUCT) {
                 let cy = y + h / 2;
                 let width = w - 16;
                 let frac = if volume {
-                    value as f32 / 200.
+                    ui::adjustment::volume_fraction(value)
                 } else {
                     (value as f32 - 25.) / 375.
                 };
@@ -550,7 +532,11 @@ pub fn draw(item: &DRAWITEMSTRUCT) {
                     canvas.panel(rect([mid, cy - 7, 1, 14]), 0, c.muted, c.muted);
                 }
                 let radius = if hover { 7 } else { 6 };
-                let color = if volume && muted { c.muted } else { ink };
+                let color = if volume {
+                    c.volume_ink(value, muted)
+                } else {
+                    ink
+                };
                 canvas.panel(
                     rect([left + filled - radius, cy - radius, 2 * radius, 2 * radius]),
                     radius,
@@ -561,24 +547,26 @@ pub fn draw(item: &DRAWITEMSTRUCT) {
             }
             let selected = part == Part::Preset(value);
             let field = part == Part::Field;
-            let fill = if selected {
-                c.accent
-            } else if hover {
-                c.hover
+            let state = Interaction::new(true, false, hover);
+            let color = if field {
+                let invalid = input
+                    .as_ref()
+                    .is_some_and(|s| !s.is_empty() && kind.parse(s).is_none());
+                canvas.field(rect(r), c, input.is_some(), invalid);
+                if input.is_none() { c.muted } else { c.text }
+            } else if selected {
+                canvas.primary(rect(r), c, state, false);
+                c.on_accent
+            } else if part == Part::Apply {
+                canvas.secondary(rect(r), c, state, false)
             } else {
-                c.panel
+                let color = canvas.action(rect(r), c, state, false, false);
+                if volume && !hover {
+                    if muted { c.muted } else { ink }
+                } else {
+                    color
+                }
             };
-            let invalid = input
-                .as_ref()
-                .is_some_and(|s| !s.is_empty() && kind.parse(s).is_none());
-            let border = if field && input.is_some() {
-                if invalid { c.warning } else { c.accent }
-            } else if field {
-                c.edge
-            } else {
-                fill
-            };
-            canvas.panel(rect(r), 6, fill, border);
             let label = match part {
                 Part::Field => input.as_ref().map_or_else(
                     || {
@@ -598,18 +586,7 @@ pub fn draw(item: &DRAWITEMSTRUCT) {
                 Part::Reset => "Reset".into(),
                 Part::Slider => unreachable!(),
             };
-            let color = if selected {
-                c.on_accent
-            } else if volume {
-                if muted { c.muted } else { ink }
-            } else if field && input.is_none() {
-                c.muted
-            } else {
-                c.text
-            };
             text(&label, r, color, DT_CENTER);
         });
-        SelectObject(dc, old);
-        DeleteObject(font);
-    }
+    });
 }

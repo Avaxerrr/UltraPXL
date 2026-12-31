@@ -6,6 +6,10 @@ These are development previews. The version numbers identify builds used in test
 
 ## Unreleased
 
+- Keep right-click menu shortcuts in a separate column and use consistent focus and selection styles across Settings, Quick Edit and playback dialogs.
+- Match the audio and video playback icons and volume boost indicator. Mark zero on the player equalizer and keep selected rows readable in Windows contrast themes.
+- Show hours in Quick Edit for long tracks and clips.
+
 - Keep the Quick Edit playhead and time readout in sync with audio and video previews. Stop at the current position, skip removed sections and replay from the beginning of the selection when it ends.
 
 - Preserve HLG or PQ HDR when editing video into MP4, MOV, MKV or WebM. Quick Edit offers an explicit SDR conversion, previews in SDR and warns when edits remove Dolby Vision. Compatible MP4 and MKV stream copies now check for Dolby Vision signaling.

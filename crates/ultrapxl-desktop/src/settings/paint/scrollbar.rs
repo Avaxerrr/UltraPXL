@@ -186,14 +186,8 @@ unsafe extern "system" fn paint_bar(
                     c.panel(r, 0, p.panel, p.panel);
                     let mid = r.right / 2;
                     let over = hot || active;
-                    let half = c.px(if over { 3 } else { 2 });
-                    let ink = if active {
-                        p.accent
-                    } else if hot {
-                        p.muted
-                    } else {
-                        p.disabled
-                    };
+                    let (radius, ink) = p.scroll_thumb(hot, active);
+                    let half = c.px(radius);
                     if over {
                         c.mark(mid, s.dxyLineButton / 2, p.muted, Mark::Up);
                         c.mark(mid, r.bottom - s.dxyLineButton / 2, p.muted, Mark::Down);
@@ -205,7 +199,7 @@ unsafe extern "system" fn paint_bar(
                             top: s.xyThumbTop,
                             bottom: s.xyThumbBottom,
                         },
-                        if over { 3 } else { 2 },
+                        radius,
                         ink,
                         ink,
                     );

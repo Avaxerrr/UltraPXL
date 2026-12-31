@@ -228,29 +228,9 @@ fn draw(
     }
     r.top = bottom;
     let text = wide(label);
-    // SAFETY: restore the borrowed font before deleting our caption font.
-    unsafe {
-        let font = CreateFontW(
-            -canvas.px(13),
-            0,
-            0,
-            0,
-            FW_SEMIBOLD as i32,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET as u32,
-            0,
-            0,
-            CLEARTYPE_QUALITY as u32,
-            0,
-            w!("Segoe UI"),
-        );
-        let old = SelectObject(dc, font);
-        canvas.text(&text[..text.len() - 1], r, colors.text, DT_CENTER);
-        SelectObject(dc, old);
-        DeleteObject(font);
-    }
+    canvas.overlay_text(true, || {
+        canvas.text(&text[..text.len() - 1], r, colors.text, DT_CENTER)
+    });
 }
 
 #[test]

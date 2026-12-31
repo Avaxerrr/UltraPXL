@@ -1,7 +1,7 @@
 //! Resolution-independent glyphs. Coordinates are relative to the center of a button.
 use super::{
     Button, Model,
-    draw::{Paint, rect},
+    draw::{Paint, Style, rect},
 };
 use windows::core::Result;
 
@@ -204,6 +204,105 @@ pub(super) fn glyph(
         }
         Retry | Zoom | Transport | Seek | Mute | Clock | Rewind | Forward | Rate | Loop
         | Captions | Tracks => {}
+    }
+    Ok(())
+}
+
+pub(super) fn skip(p: &Paint<'_>, x: f32, y: f32, seconds: i32, ink: u32) -> Result<()> {
+    let d = seconds.signum() as f32;
+    let seconds = seconds.unsigned_abs();
+    p.arc(
+        (x + 9.53 * d, y - 4.5),
+        (x, y - 10.),
+        11.,
+        d > 0.,
+        true,
+        ink,
+    )?;
+    p.polygon(
+        &[(x - d, y - 14.), (x + 5. * d, y - 10.), (x - d, y - 6.)],
+        ink,
+    )?;
+    p.center(
+        &seconds.to_string(),
+        if seconds > 99 {
+            Style::Skip
+        } else {
+            Style::Meta
+        },
+        ink,
+        x,
+        y + 1.,
+    );
+    Ok(())
+}
+
+pub(super) fn speaker(
+    p: &Paint<'_>,
+    x: f32,
+    y: f32,
+    volume: u16,
+    muted: bool,
+    ink: u32,
+    c: &super::Palette,
+) -> Result<()> {
+    let at = |a: f32, b: f32| (x + a, y + b);
+    let line = |a, b, d, e| p.segment(at(a, b), at(d, e), ink, 1.65);
+    p.polygon(
+        &[
+            at(-9., -3.),
+            at(-6., -3.),
+            at(-1., -7.),
+            at(-1., 7.),
+            at(-6., 3.),
+            at(-9., 3.),
+        ],
+        ink,
+    )?;
+    if muted {
+        line(3., -3., 9., 3.);
+        line(3., 3., 9., -3.);
+    } else {
+        let waves = match volume {
+            0..=33 => 1,
+            34..=66 => 2,
+            _ => 3,
+        };
+        let color = if volume > 100 && ink != c.on_accent {
+            c.boost
+        } else {
+            ink
+        };
+        for i in 0..waves {
+            let h = 2.6 + 2.2 * i as f32;
+            let dx = 1.6 + 2.65 * i as f32;
+            p.arc(at(dx, -h), at(dx, h), h * 1.5, true, false, color)?;
+        }
+    }
+
+    Ok(())
+}
+
+pub(super) fn playback(
+    p: &Paint<'_>,
+    m: &Model<'_>,
+    c: &super::Palette,
+    x: f32,
+    y: f32,
+    ended: bool,
+    paused: bool,
+) -> Result<()> {
+    if ended {
+        glyph(p, Button::Right, x, y, c.on_accent, c.accent, m)?;
+    } else if paused {
+        p.polygon(
+            &[(x - 4., y - 7.), (x + 7., y), (x - 4., y + 7.)],
+            c.on_accent,
+        )?;
+    } else {
+        for dx in [-5., 1.5] {
+            p.fill(rect(x + dx, y - 6., 3.5, 12.), 1., c.on_accent);
+        }
     }
     Ok(())
 }

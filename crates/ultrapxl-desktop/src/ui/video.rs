@@ -2,7 +2,7 @@
 use super::*;
 use Button::*;
 pub(super) const HEIGHT: f32 = 78.;
-pub(super) fn clock(seconds: f64, precise: bool) -> String {
+pub(crate) fn clock(seconds: f64, precise: bool) -> String {
     let ms = (seconds.max(0.) * 1000.).round() as u64;
     let t = if precise {
         ms / 1000
@@ -263,60 +263,26 @@ pub(super) fn button(p: &Paint<'_>, m: &Model<'_>, c: &Palette, b: &Control) -> 
                 if hot { 18. } else { 16. },
                 if b.enabled { c.accent } else { c.disabled },
             );
-            if s.ended {
-                icons::glyph(p, Right, x, y, c.on_accent, c.accent, m)?;
-            } else if s.paused || !b.enabled {
-                p.polygon(&[at(-4., -7.), at(7., 0.), at(-4., 7.)], c.on_accent)?;
-            } else {
-                for dx in [-5., 1.5] {
-                    p.fill(rect(x + dx, y - 6., 3.5, 12.), 1., c.on_accent);
-                }
-            }
+            icons::playback(p, m, c, x, y, s.ended, s.paused || !b.enabled)?;
         }
-        Mute => {
-            p.polygon(
-                &[
-                    at(-9., -3.),
-                    at(-6., -3.),
-                    at(-1., -7.),
-                    at(-1., 7.),
-                    at(-6., 3.),
-                    at(-9., 3.),
-                ],
+        Mute => icons::speaker(
+            p,
+            x,
+            y,
+            s.sound.volume.into(),
+            s.sound.muted || !s.audio(),
+            ink,
+            c,
+        )?,
+        Rewind | Forward => {
+            let seconds = i32::from(s.skip);
+            icons::skip(
+                p,
+                x,
+                y,
+                if b.id == Forward { seconds } else { -seconds },
                 ink,
             )?;
-            if s.sound.muted || !s.audio() {
-                line(3., -3., 9., 3.);
-                line(3., 3., 9., -3.);
-            } else {
-                let waves = match s.sound.volume {
-                    0..=33 => 1,
-                    34..=66 => 2,
-                    _ => 3,
-                };
-                let color = if s.sound.volume > 100 { c.boost } else { ink };
-                for i in 0..waves {
-                    let h = 2.6 + 2.2 * i as f32;
-                    let dx = 1.6 + 2.65 * i as f32;
-                    p.arc(at(dx, -h), at(dx, h), h * 1.5, true, false, color)?;
-                }
-            }
-        }
-        Rewind | Forward => {
-            let d = if b.id == Forward { 1. } else { -1. };
-            p.arc(at(9.53 * d, -4.5), at(0., -10.), 11., d > 0., true, ink)?;
-            p.polygon(&[at(-d, -14.), at(5. * d, -10.), at(-d, -6.)], ink)?;
-            p.center(
-                &s.skip.to_string(),
-                if s.skip > 99 {
-                    Style::Skip
-                } else {
-                    Style::Meta
-                },
-                ink,
-                x,
-                y + 1.,
-            );
         }
         Rate => p.center(
             &format!("{}×", s.speed as f32 / 100.),

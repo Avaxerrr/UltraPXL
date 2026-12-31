@@ -55,10 +55,10 @@ pub(super) fn layout(
     rows
 }
 
-pub(super) fn field(p: &Paint<'_>, c: &Palette, a: &Player, r: Rect) {
+pub(super) fn field(p: &Paint<'_>, c: &Palette, a: &Player, r: Rect, outline: bool) {
     let y = (r.top + r.bottom) / 2.;
     let focused = a.focus == Some(FindTrack);
-    if !focused {
+    if !focused && !outline {
         p.border(r, 6., c.edge, 1.);
     }
     p.center("\u{e721}", Style::Icon, c.muted, r.left + 17., y);
@@ -125,7 +125,11 @@ pub(super) fn row(p: &Paint<'_>, c: &Palette, a: &Player, r: Rect, i: usize, ink
     p.center(
         &(i + 1).to_string(),
         Style::Meta,
-        if active { ink } else { c.muted },
+        if active || a.hover == Some(Select(i)) || a.pressed == Some(Select(i)) {
+            ink
+        } else {
+            c.muted
+        },
         r.left + gutter / 2.,
         y,
     );

@@ -564,3 +564,21 @@ fn listening_controls_remain_separate_and_reachable() {
         }
     }
 }
+
+#[test]
+fn highlighted_controls_keep_readable_ink_and_scrollbar_states() {
+    for dark in [true, false] {
+        let mut p = Palette::new(dark);
+        assert_eq!(p.on_surface(p.hover, p.text), p.text);
+        assert_eq!(p.volume_ink(110, false), p.boost);
+        assert_eq!(p.volume_ink(180, true), p.disabled);
+        assert_eq!(p.scroll_thumb(true, true), (3, p.accent));
+        assert_eq!(p.scroll_thumb(false, false), (2, p.disabled));
+        p.hover = p.accent;
+        p.pressed = p.accent;
+        assert_eq!(p.on_surface(p.hover, p.accent), p.on_accent);
+        assert_eq!(p.on_surface(p.pressed, p.text), p.on_accent);
+        assert_eq!(p.scroll_thumb(false, false), (2, p.muted));
+    }
+    assert_eq!(media_clock(3661.125, true), "1:01:01.125");
+}

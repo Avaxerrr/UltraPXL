@@ -79,7 +79,9 @@ impl<'a> Information<'a> {
         let width = r.right - r.left;
         let x = r.left + 14.;
         if let Some(bar) = self.thumb() {
-            p.fill(bar, 2., c.muted);
+            // This indicates position only. There is no thumb capture here.
+            let (radius, ink) = c.scroll_thumb(false, false);
+            p.fill(bar, radius as f32, ink);
         }
         let skip = self.offset.min(self.limit());
         let mut cy = r.top + 55.;

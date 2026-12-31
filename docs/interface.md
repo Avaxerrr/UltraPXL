@@ -44,7 +44,7 @@ Press **Ctrl+,** from the welcome screen or viewer. During playback the dialog o
 | File associations | Inspect recognized extensions and open Windows Default apps. Windows manages the actual associations. |
 | About | See the version, check for the optional playback engine, view licenses, visit the developer’s GitHub profile or open the update dialog. |
 
-Audio and video remember their mute states separately. Use the speaker button in each player to mute or unmute. Saved volume tops out at 100%. Higher gain is temporary. Turning off resume and saving clears positions for that media type.
+Audio and video remember their mute states separately. Use the speaker button in each player to mute or unmute. Saved volume tops out at 100%. Higher gain is temporary. The center mark on the player volume slider is 100%. The portion above it uses a separate color in light and dark themes. The center tick on each equalizer band marks 0 dB. Turning off resume and saving clears positions for that media type.
 
 To restore defaults, use **Reset section** beside **Help** at the top of the current section. Audio keeps your named EQ presets. In **Keyboard shortcuts**, **Reset shortcuts** restores only the selected group. Choose **Save** to apply the changes or **Cancel** to discard them.
 

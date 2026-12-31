@@ -13,6 +13,7 @@ mod layout;
 #[cfg(test)]
 mod tests;
 mod video;
+pub(crate) use video::clock as media_clock;
 pub(crate) fn video_time(t: f64) -> String {
     video::clock(t, false)
 }
@@ -127,6 +128,36 @@ pub(crate) struct Palette {
 }
 
 impl Palette {
+    /// Windows high contrast can use the highlight color for hover and press.
+    pub(crate) fn on_surface(&self, background: u32, normal: u32) -> u32 {
+        if background == self.accent {
+            self.on_accent
+        } else {
+            normal
+        }
+    }
+    pub(crate) fn volume_ink(&self, level: u16, muted: bool) -> u32 {
+        if muted {
+            self.disabled
+        } else if level > 100 {
+            self.boost
+        } else {
+            self.accent
+        }
+    }
+
+    pub(crate) fn scroll_thumb(&self, hot: bool, active: bool) -> (i32, u32) {
+        let radius = if hot || active { 3 } else { 2 };
+        let color = if active {
+            self.accent
+        } else if hot || self.hover == self.accent {
+            self.muted
+        } else {
+            self.disabled
+        };
+        (radius, color)
+    }
+
     pub(crate) fn new(dark: bool) -> Self {
         if dark {
             Self {

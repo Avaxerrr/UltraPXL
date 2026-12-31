@@ -12,7 +12,7 @@ pub(crate) use controls::{hovered, track_hover};
 use dropdown::list_theme;
 pub(crate) use scrollbar::reading_list;
 pub(crate) use shapes::{Mark, Smoothing};
-pub(crate) use widgets::Interaction;
+pub(crate) use widgets::{Interaction, shortcut_columns};
 use windows_sys::Win32::{
     Foundation::{POINT, RECT},
     Graphics::{Dwm::*, Gdi::*},
@@ -241,6 +241,38 @@ impl Canvas {
         }
         self.sheet(bounds, p.title, p);
         bounds
+    }
+
+    /// Playback popovers have no dialog font. Respect the system smoothing setting.
+    pub(crate) fn overlay_text(&self, semibold: bool, draw: impl FnOnce()) {
+        // SAFETY: this canvas borrows a live DC for the whole drawing callback.
+        unsafe {
+            let weight = if semibold { FW_SEMIBOLD } else { FW_NORMAL };
+            let font = CreateFontW(
+                -self.px(13),
+                0,
+                0,
+                0,
+                weight as i32,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET as u32,
+                0,
+                0,
+                DEFAULT_QUALITY as u32,
+                0,
+                windows_sys::w!("Segoe UI"),
+            );
+            if font.is_null() {
+                draw();
+                return;
+            }
+            let previous = SelectObject(self.dc, font);
+            draw();
+            SelectObject(self.dc, previous);
+            DeleteObject(font);
+        }
     }
 
     pub(crate) fn heading(&self, title: &str, r: RECT, ink: u32, height: i32) {

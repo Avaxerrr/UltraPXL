@@ -331,7 +331,7 @@ fn mouse(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
                     ))
                 }
                 Eq(i) => {
-                    let b = (fraction * 24.).round() as i8 - 12;
+                    let b = crate::ui::adjustment::eq_gain(fraction);
                     if p.prefs.bands[i] != b {
                         action = Some(Band(i, b))
                     }

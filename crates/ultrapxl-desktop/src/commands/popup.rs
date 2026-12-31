@@ -1,7 +1,7 @@
 //! The system owns menu tracking, keyboard navigation, cancellation and
 //! accessibility. Customize only the rows, leaving their native strings intact.
 use crate::{
-    settings::paint::{Canvas, Mark, Smoothing, bgr, round_window},
+    settings::paint::{Canvas, Mark, Smoothing, bgr, round_window, shortcut_columns},
     ui::Palette,
 };
 use windows_sys::Win32::{
@@ -23,6 +23,7 @@ struct Row {
     index: u32,
     label: Vec<u16>,
     hint: Vec<u16>,
+    hint_width: i32,
     submenu: bool,
     width: u32,
     height: u32,
@@ -105,11 +106,24 @@ impl Popup {
                 let label = parts.next().unwrap_or_default();
                 let hint = parts.next().unwrap_or_default();
                 let mut size = SIZE::default();
-                GetTextExtentPoint32W(dc, text.as_ptr(), text.len() as i32, &mut size);
+                // Measure the two columns with the selected system menu font.
+                // A literal tab has no reliable width in GetTextExtentPoint32.
+                GetTextExtentPoint32W(dc, label.as_ptr(), label.len() as i32, &mut size);
+                let mut key = SIZE::default();
+                if !hint.is_empty() {
+                    GetTextExtentPoint32W(dc, hint.as_ptr(), hint.len() as i32, &mut key);
+                }
+                let width = size.cx
+                    + self.px(34 + if item.hSubMenu.is_null() { 18 } else { 34 })
+                    + if hint.is_empty() {
+                        0
+                    } else {
+                        self.px(22) + key.cx
+                    };
                 let height = if item.fType & MFT_SEPARATOR != 0 {
                     self.px(9)
                 } else {
-                    self.px(31).max(size.cy + self.px(10))
+                    self.px(32).max(size.cy.max(key.cy) + self.px(10))
                 };
                 item.fMask = MIIM_FTYPE | MIIM_DATA;
                 item.fType |= MFT_OWNERDRAW;
@@ -121,7 +135,8 @@ impl Popup {
                         label: label.to_vec(),
                         hint: hint.to_vec(),
                         submenu: !item.hSubMenu.is_null(),
-                        width: (size.cx + self.px(if hint.is_empty() { 54 } else { 78 })) as u32,
+                        hint_width: key.cx,
+                        width: width as u32,
                         height: height as u32,
                     });
                 }
@@ -161,18 +176,24 @@ impl Popup {
         if row.submenu {
             c.mark(rect.right - c.px(16), y, ink(p.text), Mark::Right);
         }
-        rect.left += c.px(33);
-        rect.right -= c.px(17);
+        rect.left += c.px(34);
+        rect.right -= c.px(if row.submenu { 34 } else { 18 });
         let hide = if item.itemState & ODS_NOACCEL != 0 {
             DT_HIDEPREFIX
         } else {
             0
         };
-        c.text(&row.label, rect, ink(p.text), hide);
         if !row.hint.is_empty() {
             let color = if active { p.accent } else { p.muted };
-            c.text(&row.hint, rect, ink(color), DT_RIGHT | DT_NOPREFIX);
+            let keys = shortcut_columns(&mut rect, row.hint_width, c.px(22));
+            c.text(
+                &row.hint,
+                keys,
+                ink(color),
+                DT_RIGHT | DT_NOPREFIX | DT_END_ELLIPSIS,
+            );
         }
+        c.text(&row.label, rect, ink(p.text), hide | DT_END_ELLIPSIS);
     }
 
     fn mnemonic(&self, menu: HMENU, key: u16) -> Option<isize> {
@@ -354,6 +375,8 @@ fn themed_rows_preserve_native_labels_checks_and_menu_keys() {
         let row = &popup.rows[0];
         assert_eq!(String::from_utf16_lossy(&row.hint), "Ctrl+O");
         assert!(row.height > popup.rows.last().unwrap().height);
+        assert!(row.hint_width > 0);
+        assert!(row.width as i32 >= row.hint_width + popup.px(74));
         let draw = DRAWITEMSTRUCT {
             hDC: dc,
             itemState: ODS_SELECTED | ODS_CHECKED,

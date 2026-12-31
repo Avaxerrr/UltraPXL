@@ -1,5 +1,5 @@
 use super::*;
-use crate::ui::Palette;
+use crate::ui::{Palette, media_clock};
 // GDI+ fills the rounded border and interior in separate passes. A
 // composited dialog can still expose these passes when native controls
 // repaint during a drag. Reuse one bitmap for the lifetime of this size.
@@ -19,8 +19,7 @@ pub(super) fn label(c: &Canvas, s: &str, r: RECT, ink: u32, align: u32) {
     c.text(&text, r, ink, DT_NOPREFIX | DT_END_ELLIPSIS | align)
 }
 fn clock(sec: f64) -> String {
-    let ms = (sec * 1000.).round() as u64;
-    format!("{:02}:{:02}.{:03}", ms / 60000, (ms / 1000) % 60, ms % 1000)
+    media_clock(sec, true)
 }
 pub(super) fn x_at(r: RECT, x: f64) -> i32 {
     r.left + ((r.right - r.left) as f64 * x.clamp(0., 1.)).round() as i32

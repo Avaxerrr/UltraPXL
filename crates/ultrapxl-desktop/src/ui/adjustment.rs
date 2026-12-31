@@ -1,5 +1,34 @@
-//! Compact video popovers. Use the same DIP rectangles for paint and input.
+//! Shared media scales and video popover geometry for painting and input.
 use crate::viewer::VideoStatus;
+
+/// The same bottom-to-top scale drives both equalizers.
+pub(crate) fn eq_gain(fraction: f32) -> i8 {
+    (fraction.clamp(0., 1.) * 24.).round() as i8 - 12
+}
+
+pub(crate) fn eq_fraction(db: i8) -> f32 {
+    f32::from(db.clamp(-12, 12) + 12) / 24.
+}
+
+pub(crate) fn frequency(hz: u32) -> String {
+    if hz >= 1000 {
+        format!("{}k", hz / 1000)
+    } else {
+        hz.to_string()
+    }
+}
+
+pub(crate) fn gain_label(db: i8) -> String {
+    if db > 0 {
+        format!("+{db}")
+    } else {
+        db.to_string()
+    }
+}
+
+pub(crate) fn volume_fraction(level: u16) -> f32 {
+    f32::from(level.min(200)) / 200.
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -53,7 +82,7 @@ impl Kind {
         match self {
             Self::Skip => text.parse().ok().filter(|s| (1..=999).contains(s)),
             Self::Speed => {
-                let (whole, frac) = text.split_once('.').unwrap_or((text, ""));
+                let (whole, frac) = text.split_once(['.', ',']).unwrap_or((text, ""));
                 if frac.len() > 2 || !frac.bytes().all(|b| b.is_ascii_digit()) {
                     return None;
                 }
@@ -136,12 +165,31 @@ impl Kind {
 mod tests {
     use super::*;
     #[test]
+    fn shared_audio_scales_round_trip() {
+        for db in -12..=12 {
+            assert_eq!(eq_gain(eq_fraction(db)), db);
+        }
+        assert_eq!((eq_gain(-1.), eq_gain(2.)), (-12, 12));
+        assert_eq!(gain_label(0), "0");
+        assert_eq!(frequency(16000), "16k");
+        assert_eq!(volume_fraction(100), 0.5);
+        assert_eq!(volume_fraction(250), 1.);
+    }
+    #[test]
     fn decimal_input_and_slider_limits() {
         use Kind::*;
-        for (input, expected) in [("1.13", 113), ("1.5", 150), (".25", 25), ("4", 400)] {
+        for (input, expected) in [
+            ("1.13", 113),
+            ("1.5", 150),
+            ("1,25", 125),
+            (".25", 25),
+            ("4", 400),
+        ] {
             assert_eq!(Speed.parse(input), Some(expected));
         }
-        for input in ["0", "4.01", "1.222", "..", "1e2", "-1", "NaN", "65535"] {
+        for input in [
+            "0", "4.01", "1.222", "1,2.3", "..", "1e2", "-1", "NaN", "65535",
+        ] {
             assert_eq!(Speed.parse(input), None);
         }
         assert_eq!(Skip.parse("999"), Some(999));

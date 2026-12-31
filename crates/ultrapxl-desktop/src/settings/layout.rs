@@ -257,11 +257,7 @@ fn playback_fields(t: &mut impl Fields, section: i32) {
         let trackbar = equalizer::class();
         for (i, hz) in crate::commands::audio::FREQ.into_iter().enumerate() {
             let x = 132 + i as u16 * 30;
-            let label = if hz >= 1000 {
-                format!("{}k", hz / 1000)
-            } else {
-                hz.to_string()
-            };
+            let label = crate::ui::adjustment::frequency(hz);
             t.item(1000 + AUDIO, STATIC, SS_CENTER, [x, 140, 27, 11], &label);
             t.create(
                 BAND + i as i32,
