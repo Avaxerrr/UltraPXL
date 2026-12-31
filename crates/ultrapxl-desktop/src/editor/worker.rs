@@ -69,7 +69,7 @@ pub(super) enum Done {
     Ready(Box<Initial>),
     Image(Preview, Option<u64>, Box<[u32; 128]>, Option<(u32, u32)>),
     Audio,
-    Sample(Scratch),
+    Sample(Scratch, av::SampleTimeline),
     Saved(PathBuf),
     Review(String),
     Exported(PathBuf, String),
@@ -233,9 +233,9 @@ fn process(req: &Request) -> Result<Done, String> {
                 &std::env::temp_dir(),
                 if k == Kind::Audio { "m4a" } else { "mp4" },
             )?;
-            av::sample(src, k, r, *time, &tmp.path, job)?;
+            let timeline = av::sample(src, k, r, *time, &tmp.path, job)?;
             check()?;
-            Ok(Done::Sample(tmp))
+            Ok(Done::Sample(tmp, timeline))
         }
         Task::Compression => {
             let tmp = Scratch::new(&std::env::temp_dir(), &r.output.format)?;

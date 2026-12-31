@@ -6,6 +6,8 @@ These are development previews. The version numbers identify builds used in test
 
 ## Unreleased
 
+- Keep the Quick Edit playhead and time readout in sync with audio and video previews. Stop at the current position, skip removed sections and replay from the beginning of the selection when it ends.
+
 - Preserve HLG or PQ HDR when editing video into MP4, MOV, MKV or WebM. Quick Edit offers an explicit SDR conversion, previews in SDR and warns when edits remove Dolby Vision. Compatible MP4 and MKV stream copies now check for Dolby Vision signaling.
 - Fall back to software when the selected NVIDIA encoder cannot start with the requested video settings.
 - Fix Quick Edit reporting missing video dimensions for MOV files with grouped tracks. Portrait clips now open with the correct orientation.

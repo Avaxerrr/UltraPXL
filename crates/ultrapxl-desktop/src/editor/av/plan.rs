@@ -204,6 +204,14 @@ fn ranges(
         })
     }
     if let Some(t) = sample {
+        // Play again at the end of the retained selection starts it over.
+        let last = ranges.last().unwrap().end;
+        let end = if last > 0. { last } else { duration };
+        let t = if end > 0. && t >= end - 0.001 && t <= duration.max(end) + 0.001 {
+            ranges[0].begin
+        } else {
+            t
+        };
         let mut remaining = 6. * speed;
         let mut result = vec![];
         for span in &ranges {

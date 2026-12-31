@@ -1,11 +1,10 @@
 use super::*;
-use crate::runtime::media::TrackedChild;
-use std::{
-    os::windows::{ffi::OsStringExt, process::CommandExt},
-    process::{Command, Stdio},
-};
+use crate::runtime::media::{self, PreviewClock, TrackedChild};
+use std::{os::windows::ffi::OsStringExt, process::Stdio};
 pub(super) struct Player {
     child: TrackedChild,
+    clock: PreviewClock,
+    timeline: av::SampleTimeline,
     _file: worker::Scratch,
 }
 impl Drop for Player {
@@ -247,7 +246,7 @@ impl Session {
                 }
             }
             Done::Audio => {}
-            Done::Sample(file) => match self.play(file) {
+            Done::Sample(file, timeline) => match self.play(file, timeline) {
                 Ok(()) => self.status("Playing a short preview", false),
                 Err(e) => self.status(e, true),
             },
@@ -374,18 +373,30 @@ impl Session {
                 }
             }
         }
-        if let Some(p) = &mut self.player
-            && let Some(status) = p.child.try_wait().ok().flatten()
-        {
-            self.stop_sample();
-            self.status(
-                if status.success() {
-                    ""
-                } else {
-                    "Preview playback failed."
-                },
-                !status.success(),
-            );
+        if let Some(p) = &mut self.player {
+            let mut position = p.clock.poll().map(|at| p.timeline.position(at));
+            let finished = match p.child.try_wait() {
+                Ok(None) => None,
+                Ok(Some(status)) => Some(status.success()),
+                Err(_) => Some(false),
+            };
+            if finished == Some(true) {
+                position = Some(p.timeline.end());
+            }
+            if let Some(at) = position {
+                self.sample_position(at);
+            }
+            if let Some(success) = finished {
+                self.stop_sample();
+                self.status(
+                    if success {
+                        ""
+                    } else {
+                        "Preview playback failed."
+                    },
+                    !success,
+                );
+            }
         }
         if self.player.is_none()
             && self.refresh_at.is_none()
@@ -573,27 +584,51 @@ impl Session {
             self.run(Task::Sample(self.form.at), State::Sample)
         }
     }
+    pub(super) fn sample_position(&mut self, at: f64) {
+        let at = (at * 1000.).round() / 1000.;
+        if at == self.form.at {
+            return;
+        }
+        self.form.at = at;
+        if self.page == Page::Trim
+            && let Some(row) = self.rows.first_mut()
+        {
+            row.value = at.to_string();
+            set(self.h, INPUT, &row.value);
+        }
+        // Include the cap even at the first and last pixel of the track.
+        let (top, bottom) = if self.s.kind == Kind::Audio {
+            (96, 222)
+        } else {
+            (226, 276)
+        };
+        let dirty = area(self.h, RAIL + 8, top, PANEL - 8, bottom);
+        // SAFETY: refresh the timeline and readout without rebuilding controls.
+        unsafe {
+            InvalidateRect(self.h, &dirty, 0);
+        }
+    }
+
     pub(super) fn stop_sample(&mut self) {
         if self.player.take().is_some() {
             visible(self.h, SCREEN, false);
             set(self.h, SAMPLE, "Play preview");
+            self.note.clear();
+            if self.s.kind == Kind::Video {
+                self.refresh_at = Some(Instant::now());
+                self.timer();
+            }
             self.invalidate();
         }
     }
-    fn play(&mut self, file: worker::Scratch) -> Result<(), String> {
-        let mpv = std::env::current_exe()
-            .map_err(|e| e.to_string())?
-            .with_file_name("video")
-            .join("mpv.exe");
-        let mut cmd = Command::new(mpv);
+    fn play(&mut self, file: worker::Scratch, timeline: av::SampleTimeline) -> Result<(), String> {
+        let mut cmd = media::player_command().map_err(|e| e.to_string())?;
+        let clock =
+            PreviewClock::attach(&mut cmd).map_err(|e| format!("Cannot track preview. {e}"))?;
         cmd.args([
-            "--no-config",
-            "--load-scripts=no",
+            "--player-operation-mode=cplayer",
             "--sub-auto=no",
             "--audio-file-auto=no",
-            "--no-terminal",
-            "--osc=no",
-            "--input-default-bindings=no",
             "--volume=55",
         ]);
         if self.s.kind == Kind::Audio {
@@ -605,12 +640,16 @@ impl Session {
         }
         cmd.arg("--")
             .arg(&file.path)
-            .creation_flags(0x08000000)
-            .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         let child = TrackedChild::spawn(&mut cmd).map_err(|e| format!("Cannot start mpv. {e}"))?;
-        self.player = Some(Player { child, _file: file });
+        self.sample_position(timeline.position(0.));
+        self.player = Some(Player {
+            child,
+            clock,
+            timeline,
+            _file: file,
+        });
         visible(self.h, SCREEN, self.s.kind == Kind::Video);
         set(self.h, SAMPLE, "Stop preview");
         self.timer();

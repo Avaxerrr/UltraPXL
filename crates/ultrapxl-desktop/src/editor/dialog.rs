@@ -760,6 +760,9 @@ impl Session {
         self.invalidate()
     }
     fn change(&mut self, i: usize, v: &str, combo: bool) {
+        if self.page == Page::Trim && i == 0 {
+            self.stop_sample();
+        }
         if let Some(other) = self.invalid.filter(|x| *x != i)
             && let Some(row) = self.rows.get(other)
         {
@@ -1138,6 +1141,11 @@ fn native_editor_layout_keeps_actions_and_controls_reachable() {
                         d.pointer(WM_LBUTTONDOWN, x, y);
                         d.pointer(WM_LBUTTONUP, x, y);
                         assert!((d.form.at - 10.).abs() < 0.1);
+                        let before = d.form.r.clone();
+                        d.sample_position(12.3451);
+                        assert_eq!(text(h, INPUT), "12.345");
+                        assert_eq!(d.rows[0].value, "12.345");
+                        assert_eq!(d.form.r, before);
                     }
                 }
                 DestroyWindow(h);

@@ -83,7 +83,8 @@ Adjust exposure, brightness, contrast, saturation, temperature, highlights, shad
 
 ### Video and audio
 
-Drag the timeline handles or enter start and end in seconds. An end of 0 means through the end. Choose **Keep range** to trim or **Remove range** to cut out the middle. Click the timeline to position the playhead. In video, comma and period step by the nominal frame interval outside text fields. Accuracy varies with frame timing and indexes. **Play preview** renders up to six seconds from the playhead. It uses the optional mpv runtime and can produce sound.
+Drag the timeline handles or enter start and end in seconds. An end of 0 means through the end. Choose **Keep range** to trim or **Remove range** to cut out the middle. Click the timeline to position the playhead. In video, comma and period step by the nominal frame interval outside text fields. Accuracy varies with frame timing and indexes.
+**Play preview** renders up to six seconds from the playhead. It uses the optional mpv runtime and can produce sound. The playhead follows the source time at the selected speed and jumps over removed sections. **Stop preview** leaves it at the current position. Press Play again to continue. At the end of the retained material, Play starts over from the first retained section.
 
 - Movies support crop, rotation, flips, resize, brightness, contrast, saturation, speed, gain, mute, normalization and fades. Choose MP4, MKV, MOV, WebM, animated WebP, GIF or a PNG frame from the selection start. Choosing an audio format extracts sound.
 - Audio supports trims, speed, gain, normalization, fades, tags and JPEG or PNG covers. Choose FLAC, WAV, MP3, M4A, AAC, Opus, Ogg or AIFF. Tag and cover support vary by container.
