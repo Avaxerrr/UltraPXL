@@ -3,7 +3,7 @@ pub(super) mod ipc;
 use serde_json::{Value, json};
 use std::{
     fs::{File, OpenOptions},
-    io::{self, Write},
+    io::{self, Read, Write},
     os::windows::{
         fs::OpenOptionsExt,
         io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle},
@@ -181,7 +181,63 @@ pub(super) fn send(pipe: &mut impl Write, cmd: Value) -> io::Result<()> {
     writeln!(pipe, "{}", json!({"command":cmd,"request_id":0}))
 }
 
-pub(super) fn player_command() -> io::Result<Command> {
+/// A short-lived mpv preview uses the same private pipe as normal playback.
+/// Only one small subscription is written, before the child is launched.
+pub(crate) struct PreviewClock {
+    pipe: File,
+    pending: Vec<u8>,
+}
+
+impl PreviewClock {
+    pub(crate) fn attach(command: &mut Command) -> io::Result<Self> {
+        let (mut server, client) = pipe()?;
+        send(&mut server, json!(["observe_property", 1, "time-pos"]))?;
+        command.arg("--input-ipc-client=fd://0").stdin(client);
+        Ok(Self {
+            pipe: server,
+            pending: Vec::new(),
+        })
+    }
+
+    /// Only consume bytes already queued for this reader. The editor must
+    /// never wait for mpv to decode a frame or finish a partial JSON line.
+    pub(crate) fn poll(&mut self) -> Option<f64> {
+        let n = available(&self.pipe).ok()?.min(65536);
+        if n == 0 {
+            return None;
+        }
+        let start = self.pending.len();
+        self.pending.resize(start + n, 0);
+        if self.pipe.read_exact(&mut self.pending[start..]).is_err() {
+            self.pending.clear();
+            return None;
+        }
+        let mut latest = None;
+        let mut consumed = 0;
+        for line in self.pending.split_inclusive(|&b| b == b'\n') {
+            if !line.ends_with(b"\n") {
+                break;
+            }
+            consumed += line.len();
+            if let Ok(v) = serde_json::from_slice::<Value>(line)
+                && v["event"] == "property-change"
+                && v["name"] == "time-pos"
+                && let Some(t) = v["data"].as_f64()
+                && t.is_finite()
+                && t >= 0.
+            {
+                latest = Some(t);
+            }
+        }
+        self.pending.drain(..consumed);
+        if self.pending.len() > 65536 {
+            self.pending.clear();
+        }
+        latest
+    }
+}
+
+pub(crate) fn player_command() -> io::Result<Command> {
     let mut command = Command::new(
         std::env::current_exe()?
             .with_file_name("video")

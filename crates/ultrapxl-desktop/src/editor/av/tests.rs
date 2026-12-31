@@ -124,6 +124,44 @@ fn hdr_hardware_selection_keeps_ten_bits_on_cpu_fallback() {
 }
 
 #[test]
+fn preview_clock_follows_kept_spans_at_the_rendered_speed() {
+    let source = Source {
+        seconds: 210.98,
+        audio: vec!["opus".into()],
+        ..Default::default()
+    };
+    let timeline = |r: &Recipe, time| {
+        let p = Plan::new(Kind::Audio, r, &source, Some(time)).unwrap();
+        SampleTimeline {
+            spans: p.spans,
+            speed: p.speed,
+        }
+    };
+    let mut r = format_recipe("m4a");
+    r.edits.start = 8.258;
+    r.edits.end = 131.862;
+    let clip = timeline(&r, 128.133);
+    assert_eq!(clip.position(0.), 128.133);
+    assert_eq!(clip.position(1.), 129.133);
+    assert_eq!(clip.position(6.), 131.862);
+    assert_eq!(timeline(&r, clip.end()).position(0.), 8.258);
+    r.edits.cut = true;
+    r.edits.start = 2.;
+    r.edits.end = 5.;
+    r.edits.speed = 200;
+    let clip = timeline(&r, 1.);
+    assert_eq!(clip.position(0.25), 1.5);
+    assert_eq!(clip.position(0.5), 5.);
+    assert_eq!(clip.position(1.), 6.);
+    assert_eq!(clip.end(), 16.);
+    r.edits.speed = 50;
+    let clip = timeline(&r, 3.);
+    assert_eq!(clip.position(0.), 5.);
+    assert_eq!(clip.position(3.), 6.5);
+    assert_eq!(clip.end(), 8.);
+}
+
+#[test]
 fn cuts_and_ranges_obey_source_time_and_speed() {
     let s = Source {
         seconds: 20.,

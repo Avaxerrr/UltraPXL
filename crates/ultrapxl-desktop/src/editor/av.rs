@@ -310,6 +310,30 @@ pub fn export(
     Ok(())
 }
 
+/// Map the rendered clip's playback clock back to the source timeline.
+/// A preview can cross the join left by a removed section.
+pub(super) struct SampleTimeline {
+    spans: Vec<plan::Span>,
+    speed: f64,
+}
+
+impl SampleTimeline {
+    pub fn position(&self, elapsed: f64) -> f64 {
+        let mut remaining = elapsed * self.speed;
+        for span in &self.spans {
+            let length = span.end - span.begin;
+            if remaining < length {
+                return (span.begin + remaining).min(span.end);
+            }
+            remaining -= length;
+        }
+        self.end()
+    }
+    pub fn end(&self) -> f64 {
+        self.spans.last().unwrap().end
+    }
+}
+
 pub fn sample(
     src: &Path,
     kind: Kind,
@@ -317,7 +341,7 @@ pub fn sample(
     time: f64,
     dest: &Path,
     job: &Job,
-) -> Result<(), String> {
+) -> Result<SampleTimeline, String> {
     let s = Source::read(src, job)?;
     let mut r = recipe.clone();
     r.output = Output {
@@ -338,7 +362,11 @@ pub fn sample(
         ..Output::default()
     };
     let p = Plan::new(kind, &r, &s, Some(time))?;
-    render(src, &p, dest, job)
+    render(src, &p, dest, job)?;
+    Ok(SampleTimeline {
+        spans: p.spans,
+        speed: p.speed,
+    })
 }
 
 pub fn preview(

@@ -111,3 +111,36 @@ fn timed_out_read_releases_the_pipe_for_commands_and_late_replies() {
     drop(player);
     assert!(worker.receive(&mut buf, true).is_err());
 }
+
+#[test]
+fn preview_poll_waits_for_complete_lines_and_uses_the_latest_position() {
+    let (pipe, client) = super::pipe().unwrap();
+    let mut clock = super::PreviewClock {
+        pipe,
+        pending: Vec::new(),
+    };
+    let mut player = Connection(client);
+    assert_eq!(clock.poll(), None);
+    player
+        .write_all(br#"{"event":"property-change","name":"time-pos","data":1."#)
+        .unwrap();
+    assert_eq!(clock.poll(), None);
+    player.write_all(b"5}\n").unwrap();
+    assert_eq!(clock.poll(), Some(1.5));
+    for (name, t) in [
+        ("time-pos", 2.),
+        ("time-pos", 3.),
+        ("duration", 6.),
+        ("time-pos", -1.),
+    ] {
+        writeln!(
+            player,
+            "{}",
+            serde_json::json!({"event":"property-change","name":name,"data":t})
+        )
+        .unwrap();
+    }
+    assert_eq!(clock.poll(), Some(3.));
+    drop(player);
+    assert_eq!(clock.poll(), None);
+}
